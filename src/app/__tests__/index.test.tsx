@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, expect, it, jest } from '@jest/globals';
 import { act, render, screen, userEvent } from '@testing-library/react-native';
+import { Text } from 'react-native';
 
 import HomeScreen from '../index';
+import { SessionProvider, useSession } from '../../session/SessionContext';
 import {
   type JellyfinApi,
   authenticateQuickConnect,
@@ -32,6 +34,21 @@ const pollQuickConnectMock = jest.mocked(pollQuickConnect);
 const authenticateQuickConnectMock = jest.mocked(authenticateQuickConnect);
 const clearAccessTokenMock = jest.mocked(clearAccessToken);
 
+function SessionProbe() {
+  const { session } = useSession();
+
+  return <Text>{session ? `Session: ${session.user.Name ?? session.user.Id}` : 'No session'}</Text>;
+}
+
+function renderHomeScreen() {
+  return render(
+    <SessionProvider>
+      <HomeScreen />
+      <SessionProbe />
+    </SessionProvider>,
+  );
+}
+
 beforeEach(() => {
   jest.clearAllMocks();
 
@@ -57,7 +74,7 @@ afterEach(() => {
 });
 
 it('starts with a blank editable server URL and example placeholder', () => {
-  render(<HomeScreen />);
+  renderHomeScreen();
 
   const input = screen.getByLabelText('Jellyfin server URL');
 
@@ -72,7 +89,7 @@ it('starts with a blank editable server URL and example placeholder', () => {
 async function connectToServer(serverUrl = 'http://192.0.2.10:8096', waitForUsers = true) {
   const user = userEvent.setup();
 
-  render(<HomeScreen />);
+  renderHomeScreen();
 
   const input = screen.getByLabelText('Jellyfin server URL');
   await user.clear(input);
@@ -93,7 +110,7 @@ it('shows validation when connecting with a blank server URL', async () => {
     throw new Error('Enter a Jellyfin server URL.');
   });
 
-  render(<HomeScreen />);
+  renderHomeScreen();
 
   await user.press(screen.getByRole('button', { name: 'Connect' }));
 
@@ -117,7 +134,7 @@ it('loads public users for an edited server URL', async () => {
 it('keeps native TextInput changes in React state before connecting', async () => {
   const user = userEvent.setup();
 
-  render(<HomeScreen />);
+  renderHomeScreen();
   const input = screen.getByLabelText('Jellyfin server URL');
 
   await user.type(input, 'http://jellyfin.local:809');
@@ -145,7 +162,7 @@ it('shows connection failure and lets the user change server', async () => {
 
   getServerInfoMock.mockRejectedValueOnce(new Error('Network down'));
 
-  render(<HomeScreen />);
+  renderHomeScreen();
 
   await user.press(screen.getByRole('button', { name: 'Connect' }));
 
@@ -160,7 +177,7 @@ it('starts Quick Connect when selecting a user and completes after polling', asy
   jest.useFakeTimers();
   const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
 
-  render(<HomeScreen />);
+  renderHomeScreen();
   await user.press(screen.getByRole('button', { name: 'Connect' }));
   await user.press(await screen.findByText('Alex'));
 
@@ -173,8 +190,28 @@ it('starts Quick Connect when selecting a user and completes after polling', asy
   });
 
   expect(await screen.findByText('Connected as Alex')).toBeTruthy();
+  expect(screen.getByText('Session: Alex')).toBeTruthy();
   expect(pollQuickConnectMock).toHaveBeenCalledWith(api, 'secret-1');
   expect(authenticateQuickConnectMock).toHaveBeenCalledWith(api, 'secret-1');
+});
+
+it('clears the session when changing server after authentication', async () => {
+  jest.useFakeTimers();
+  const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+
+  renderHomeScreen();
+  await user.press(screen.getByRole('button', { name: 'Connect' }));
+  await user.press(await screen.findByText('Alex'));
+
+  await act(async () => {
+    jest.advanceTimersByTime(2_000);
+  });
+
+  expect(await screen.findByText('Session: Alex')).toBeTruthy();
+
+  await user.press(screen.getByRole('button', { name: 'Change server' }));
+
+  expect(screen.getByText('No session')).toBeTruthy();
 });
 
 it('cancels Quick Connect polling and returns to the user list', async () => {
@@ -183,7 +220,7 @@ it('cancels Quick Connect polling and returns to the user list', async () => {
 
   pollQuickConnectMock.mockResolvedValue({ Authenticated: false, Secret: 'secret-1' });
 
-  render(<HomeScreen />);
+  renderHomeScreen();
   await user.press(screen.getByRole('button', { name: 'Connect' }));
   await user.press(await screen.findByText('Alex'));
   expect(await screen.findByRole('button', { name: 'Cancel' })).toHaveProperty('props.focusable', true);
@@ -206,7 +243,7 @@ it('shows a timeout after polling for 5 minutes', async () => {
 
   pollQuickConnectMock.mockResolvedValue({ Authenticated: false, Secret: 'secret-1' });
 
-  render(<HomeScreen />);
+  renderHomeScreen();
   await user.press(screen.getByRole('button', { name: 'Connect' }));
   await user.press(await screen.findByText('Alex'));
 
@@ -228,7 +265,7 @@ it('rejects Quick Connect when the authorized user does not match the selected u
     User: { Id: 'user-2', Name: 'Sam' },
   });
 
-  render(<HomeScreen />);
+  renderHomeScreen();
   await user.press(screen.getByRole('button', { name: 'Connect' }));
   await user.press(await screen.findByText('Alex'));
 
@@ -238,6 +275,7 @@ it('rejects Quick Connect when the authorized user does not match the selected u
 
   expect(await screen.findByText('Quick Connect was authorized as Sam, not Alex.')).toBeTruthy();
   expect(clearAccessTokenMock).toHaveBeenCalledWith(api);
+  expect(screen.getByText('No session')).toBeTruthy();
 });
 
 it('shows Quick Connect start errors', async () => {

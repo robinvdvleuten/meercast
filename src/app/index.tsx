@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 
 import { useServerSetupFlow } from '../hooks/useServerSetupFlow';
+import { useSession } from '../session/SessionContext';
 
 type ServerUrlInputProps = {
   canEdit: boolean;
@@ -68,6 +69,7 @@ const ServerUrlInput = memo(function ServerUrlInput({
 
 export default function HomeScreen() {
   const { actions, state } = useServerSetupFlow();
+  const { session } = useSession();
   const [focusedControl, setFocusedControl] = useState<string | null>(null);
   const canEditServer = state.status === 'editingServer' || state.status === 'failed';
   const serverUrlDraftRef = useRef(state.serverUrl);
@@ -172,7 +174,7 @@ export default function HomeScreen() {
 
           {state.status === 'authenticated' ? (
             <View style={styles.quickConnectPanel}>
-              <Text style={styles.successText}>Connected as {state.authenticatedUserName ?? 'Jellyfin user'}</Text>
+              <Text style={styles.successText}>Connected as {session?.user.Name ?? 'Jellyfin user'}</Text>
               <Text style={styles.mutedText}>Your Quick Connect session is stored in memory for this run.</Text>
             </View>
           ) : null}
