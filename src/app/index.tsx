@@ -53,7 +53,7 @@ export default function HomeScreen() {
           <View style={styles.result}>
             <Text style={styles.errorLabel}>Connection failed</Text>
             <Text style={styles.errorText}>{connectionState.message}</Text>
-            <Pressable style={styles.retryButton} onPress={connect}>
+            <Pressable accessibilityRole="button" style={styles.retryButton} onPress={connect}>
               <Text style={styles.retryButtonText}>Retry</Text>
             </Pressable>
           </View>
