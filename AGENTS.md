@@ -15,6 +15,7 @@ This is a small Expo Router React Native app using Expo SDK 56, React 19.2, and 
 - `src/index.ts` is the app entrypoint from `package.json`. It sets up the React Native URL polyfill, then imports `expo-router/entry`.
 - `src/app/` contains Expo Router screens. `src/app/index.tsx` is the initial route.
 - `src/app/__tests__/` contains tests for app route components. Keep tests in a sibling `__tests__` directory next to the code they exercise.
+- `src/hooks/` contains shared React hooks. `src/hooks/useServerSetupFlow.ts` owns the server setup state machine and Quick Connect polling.
 - `src/jellyfin/` contains Jellyfin integration code. `src/jellyfin/client.ts` owns SDK setup and public server info fetching.
 - `src/jellyfin/__tests__/` contains Jellyfin helper tests.
 - `assets/` contains Expo icons and splash assets.
@@ -22,18 +23,31 @@ This is a small Expo Router React Native app using Expo SDK 56, React 19.2, and 
 
 ## Current Jellyfin Scope
 
-The current app only proves unauthenticated connectivity to the Jellyfin public demo server:
+The current app supports an initial Jellyfin setup flow:
 
-https://demo.jellyfin.org/stable
+- Enter a Jellyfin server URL. The default value is blank, but example servers such as `https://demo.jellyfin.org/stable` or `http://192.0.2.10:8096` are supported.
+- Fetch public system info and public users from the entered server.
+- Select a public user and start Quick Connect.
+- Poll Quick Connect every 2 seconds for up to 5 minutes.
+- Authenticate with the Quick Connect secret once the server reports the request as authorized.
+- Treat the selected public user as the intended account; reject Quick Connect if the authorized user id does not match the selected user id.
 
-The connection is considered successful when public system info is fetched and the UI renders the server name/version. Do not add authentication, Quick Connect, token storage, media browsing, or custom server URL input unless explicitly requested.
+Authentication is memory-only for now. Do not add token persistence, media browsing, library fetching, playback, or native prebuild changes unless explicitly requested.
+
+## tvOS Interaction Requirements
+
+All user interactions must work with a tvOS remote. Interactive controls need explicit focusability where React Native TV does not infer it reliably, visible focus styling, and sensible preferred focus for the next logical action.
+
+Native text entry on tvOS is sensitive to React rerenders. When using a controlled `TextInput`, keep `onChangeText` and `value` together, but avoid routing every keystroke through broad screen or flow state that rerenders unrelated UI while the native tvOS keyboard is active. Prefer isolating the editable draft in a small component, committing it to shared flow state on submit/end editing or on the action that consumes it. Do not replace native tvOS text entry with a custom keyboard unless explicitly requested.
 
 Jellyfin SDK notes:
 
 - Use `@jellyfin/sdk`.
 - `axios` is required by the SDK.
 - React Native needs URL/URLSearchParams polyfills; this is centralized in `src/index.ts`.
-- Prefer keeping Jellyfin SDK details behind `src/jellyfin/client.ts` so later Quick Connect work can reuse the same boundary.
+- Keep Jellyfin SDK details behind `src/jellyfin/client.ts`.
+- Quick Connect is a device-login flow, not a public-user API parameter; selected-user matching is app-level validation.
+- Keep server setup UI state and polling orchestration in `src/hooks/useServerSetupFlow.ts`; route components should primarily render state and dispatch actions.
 
 ## Testing Conventions
 
@@ -50,7 +64,8 @@ Follow Testing Library/Kent C. Dodds style:
 - Prefer `screen.getByText`, `screen.findByText`, and role/name queries where available.
 - Use `userEvent` for user interactions.
 - Mock network/SDK boundaries; do not hit the real Jellyfin demo server from unit tests.
-- Keep component tests focused on visible states: loading, success, failure, retry.
+- Keep component tests focused on visible states: server editing, loading, user list, Quick Connect code/polling, success, failure, retry/change server, cancel, timeout, and mismatch.
+- For tvOS interactions, assert remote-focus props on controls where behavior depends on focusability, and cover controlled native `TextInput` draft behavior when editing state is intentionally isolated to prevent rerender glitches.
 
 ## Commands
 

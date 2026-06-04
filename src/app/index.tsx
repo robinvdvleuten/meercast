@@ -1,65 +1,243 @@
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import { type ServerInfo, getServerInfo } from '../jellyfin/client';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 
-type ConnectionState =
-  | { status: 'loading' }
-  | { status: 'connected'; serverInfo: ServerInfo }
-  | { status: 'failed'; message: string };
+import { useServerSetupFlow } from '../hooks/useServerSetupFlow';
 
-export default function HomeScreen() {
-  const [connectionState, setConnectionState] = useState<ConnectionState>({ status: 'loading' });
+type ServerUrlInputProps = {
+  canEdit: boolean;
+  onCommit: (serverUrl: string) => void;
+  onDraftChange: (serverUrl: string) => void;
+  serverUrl: string;
+};
 
-  const connect = useCallback(async () => {
-    setConnectionState({ status: 'loading' });
-
-    try {
-      const serverInfo = await getServerInfo();
-      setConnectionState({ status: 'connected', serverInfo });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unable to reach the Jellyfin demo server.';
-
-      setConnectionState({ status: 'failed', message });
-    }
-  }, []);
+const ServerUrlInput = memo(function ServerUrlInput({
+  canEdit,
+  onCommit,
+  onDraftChange,
+  serverUrl,
+}: ServerUrlInputProps) {
+  const [draftServerUrl, setDraftServerUrl] = useState(serverUrl);
 
   useEffect(() => {
-    void connect();
-  }, [connect]);
+    setDraftServerUrl(serverUrl);
+    onDraftChange(serverUrl);
+  }, [onDraftChange, serverUrl]);
+
+  const commitDraft = useCallback(() => {
+    onCommit(draftServerUrl);
+  }, [draftServerUrl, onCommit]);
+
+  const updateDraft = useCallback(
+    (nextServerUrl: string) => {
+      setDraftServerUrl(nextServerUrl);
+      onDraftChange(nextServerUrl);
+    },
+    [onDraftChange],
+  );
+
+  return (
+    <TextInput
+      accessibilityLabel="Jellyfin server URL"
+      autoCapitalize="none"
+      autoComplete="url"
+      autoCorrect={false}
+      editable={canEdit}
+      focusable={canEdit}
+      keyboardType="url"
+      onChangeText={updateDraft}
+      onEndEditing={commitDraft}
+      onSubmitEditing={commitDraft}
+      placeholder="http://jellyfin.local:8096"
+      placeholderTextColor="#737373"
+      selectionColor="#0a84ff"
+      style={styles.input}
+      textContentType="URL"
+      value={draftServerUrl}
+    />
+  );
+});
+
+export default function HomeScreen() {
+  const { actions, state } = useServerSetupFlow();
+  const [focusedControl, setFocusedControl] = useState<string | null>(null);
+  const canEditServer = state.status === 'editingServer' || state.status === 'failed';
+  const serverUrlDraftRef = useRef(state.serverUrl);
+  const updateServerUrlDraft = useCallback((serverUrl: string) => {
+    serverUrlDraftRef.current = serverUrl;
+  }, []);
+  const connectToServer = useCallback(() => {
+    void actions.connectToServer(serverUrlDraftRef.current);
+  }, [actions]);
 
   return (
     <View style={styles.container}>
-      <View style={styles.content}>
-        <Text style={styles.eyebrow}>Meercast</Text>
-        <Text style={styles.title}>Jellyfin demo connection</Text>
+      <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+        <View style={styles.content}>
+          <Text style={styles.title}>Meercast</Text>
 
-        {connectionState.status === 'loading' ? (
-          <View style={styles.statusRow}>
-            <ActivityIndicator />
-            <Text style={styles.statusText}>Connecting to the Jellyfin demo server...</Text>
+          <View style={styles.section}>
+            <Text style={styles.label}>Jellyfin server</Text>
+            <ServerUrlInput
+              canEdit={canEditServer}
+              onCommit={actions.setServerUrl}
+              onDraftChange={updateServerUrlDraft}
+              serverUrl={state.serverUrl}
+            />
           </View>
-        ) : null}
 
-        {connectionState.status === 'connected' ? (
-          <View style={styles.result}>
-            <Text style={styles.successLabel}>Connected</Text>
-            <Text style={styles.serverName}>{connectionState.serverInfo.ServerName ?? 'Jellyfin demo server'}</Text>
-            <Text style={styles.serverVersion}>Version {connectionState.serverInfo.Version ?? 'unknown'}</Text>
-          </View>
-        ) : null}
+          {state.status === 'loadingServer' ? (
+            <View style={styles.statusRow}>
+              <ActivityIndicator color="#ffffff" />
+              <Text style={styles.mutedText}>Loading server and public users...</Text>
+            </View>
+          ) : null}
 
-        {connectionState.status === 'failed' ? (
-          <View style={styles.result}>
-            <Text style={styles.errorLabel}>Connection failed</Text>
-            <Text style={styles.errorText}>{connectionState.message}</Text>
-            <Pressable accessibilityRole="button" style={styles.retryButton} onPress={connect}>
-              <Text style={styles.retryButtonText}>Retry</Text>
-            </Pressable>
+          {state.connectedServer ? (
+            <View style={styles.section}>
+              <Text style={styles.label}>Jellyfin users</Text>
+              <Text style={styles.serverDetails}>
+                {state.connectedServer.serverInfo.ServerName ?? 'Jellyfin server'}
+                {state.connectedServer.serverInfo.Version ? ` · ${state.connectedServer.serverInfo.Version}` : ''}
+              </Text>
+
+              {state.connectedServer.users.length ? (
+                <View style={styles.userList}>
+                  {state.connectedServer.users.map((user, index) => {
+                    const isSelected = state.selectedUser?.Id === user.Id;
+                    const focusId = `user-${user.Id ?? user.Name ?? index}`;
+                    const isFocused = focusedControl === focusId;
+
+                    return (
+                      <Pressable
+                        accessibilityLabel={`Select ${user.Name ?? 'Jellyfin user'}`}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: isSelected }}
+                        focusable={state.status === 'serverReady'}
+                        hasTVPreferredFocus={state.status === 'serverReady' && index === 0}
+                        key={user.Id ?? user.Name}
+                        onBlur={() => {
+                          setFocusedControl((currentFocus) => (currentFocus === focusId ? null : currentFocus));
+                        }}
+                        onFocus={() => {
+                          setFocusedControl(focusId);
+                        }}
+                        onPress={() => {
+                          actions.selectUser(user);
+                        }}
+                        style={[
+                          styles.userRow,
+                          isSelected ? styles.selectedUserRow : null,
+                          isFocused ? styles.focusedControl : null,
+                        ]}
+                      >
+                        <View style={styles.avatar}>
+                          <Text style={styles.avatarText}>◎</Text>
+                        </View>
+                        <View style={styles.userText}>
+                          <Text style={styles.userName}>{user.Name ?? 'Unnamed user'}</Text>
+                          <Text style={styles.userMeta}>Requires Quick Connect once</Text>
+                        </View>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              ) : (
+                <Text style={styles.mutedText}>No public users are available on this server.</Text>
+              )}
+            </View>
+          ) : null}
+
+          {state.status === 'quickConnectPending' && state.quickConnectSession && state.selectedUser ? (
+            <View style={styles.quickConnectPanel}>
+              <Text style={styles.label}>Quick Connect code</Text>
+              <Text style={styles.quickConnectCode}>{state.quickConnectSession.code}</Text>
+              <Text style={styles.mutedText}>
+                Authorize this code in Jellyfin for {state.selectedUser.Name ?? 'the selected user'}.
+              </Text>
+              <View style={styles.statusRow}>
+                <ActivityIndicator color="#ffffff" />
+                <Text style={styles.mutedText}>Waiting for authorization...</Text>
+              </View>
+            </View>
+          ) : null}
+
+          {state.status === 'authenticated' ? (
+            <View style={styles.quickConnectPanel}>
+              <Text style={styles.successText}>Connected as {state.authenticatedUserName ?? 'Jellyfin user'}</Text>
+              <Text style={styles.mutedText}>Your Quick Connect session is stored in memory for this run.</Text>
+            </View>
+          ) : null}
+
+          {state.message ? (
+            <Text style={state.status === 'failed' ? styles.errorText : styles.messageText}>{state.message}</Text>
+          ) : null}
+
+          <View style={styles.actions}>
+            {state.status === 'editingServer' || state.status === 'failed' ? (
+              <Pressable
+                accessibilityRole="button"
+                focusable
+                hasTVPreferredFocus
+                onBlur={() => {
+                  setFocusedControl((currentFocus) => (currentFocus === 'connect' ? null : currentFocus));
+                }}
+                onFocus={() => {
+                  setFocusedControl('connect');
+                }}
+                onPress={connectToServer}
+                style={[styles.primaryButton, focusedControl === 'connect' ? styles.focusedControl : null]}
+              >
+                <Text style={styles.primaryButtonText}>Connect</Text>
+              </Pressable>
+            ) : null}
+
+            {state.status === 'quickConnectPending' ? (
+              <Pressable
+                accessibilityRole="button"
+                focusable
+                hasTVPreferredFocus
+                onBlur={() => {
+                  setFocusedControl((currentFocus) => (currentFocus === 'cancel' ? null : currentFocus));
+                }}
+                onFocus={() => {
+                  setFocusedControl('cancel');
+                }}
+                onPress={actions.cancelQuickConnect}
+                style={[styles.secondaryButton, focusedControl === 'cancel' ? styles.focusedControl : null]}
+              >
+                <Text style={styles.secondaryButtonText}>Cancel</Text>
+              </Pressable>
+            ) : null}
+
+            {state.status === 'serverReady' || state.status === 'authenticated' || state.status === 'failed' ? (
+              <Pressable
+                accessibilityRole="button"
+                focusable
+                onBlur={() => {
+                  setFocusedControl((currentFocus) => (currentFocus === 'change-server' ? null : currentFocus));
+                }}
+                onFocus={() => {
+                  setFocusedControl('change-server');
+                }}
+                onPress={actions.editServer}
+                style={[styles.secondaryButton, focusedControl === 'change-server' ? styles.focusedControl : null]}
+              >
+                <Text style={styles.secondaryButtonText}>Change server</Text>
+              </Pressable>
+            ) : null}
           </View>
-        ) : null}
-      </View>
-      <StatusBar style="auto" />
+        </View>
+      </ScrollView>
+      <StatusBar style="light" />
     </View>
   );
 }
@@ -67,7 +245,10 @@ export default function HomeScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f7f8fa',
+    backgroundColor: '#000000',
+  },
+  scrollContent: {
+    flexGrow: 1,
     alignItems: 'center',
     justifyContent: 'center',
     padding: 24,
@@ -75,69 +256,158 @@ const styles = StyleSheet.create({
   content: {
     width: '100%',
     maxWidth: 420,
-    gap: 18,
-  },
-  eyebrow: {
-    color: '#4b5563',
-    fontSize: 14,
-    fontWeight: '700',
-    letterSpacing: 0,
-    textTransform: 'uppercase',
+    gap: 22,
   },
   title: {
-    color: '#111827',
-    fontSize: 30,
-    fontWeight: '700',
+    color: '#ffffff',
+    fontSize: 48,
+    fontWeight: '800',
     letterSpacing: 0,
+    textAlign: 'center',
+  },
+  section: {
+    gap: 10,
+  },
+  label: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  input: {
+    backgroundColor: '#ffffff',
+    borderRadius: 8,
+    borderColor: 'transparent',
+    borderWidth: 2,
+    color: '#111111',
+    fontSize: 16,
+    minHeight: 44,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
   },
   statusRow: {
     alignItems: 'center',
     flexDirection: 'row',
-    gap: 12,
-  },
-  statusText: {
-    color: '#374151',
-    flex: 1,
-    fontSize: 16,
-  },
-  result: {
     gap: 10,
   },
-  successLabel: {
-    color: '#047857',
-    fontSize: 16,
+  mutedText: {
+    color: '#a3a3a3',
+    flexShrink: 1,
+    fontSize: 14,
+  },
+  serverDetails: {
+    color: '#a3a3a3',
+    fontSize: 13,
+  },
+  userList: {
+    gap: 10,
+  },
+  userRow: {
+    alignItems: 'center',
+    backgroundColor: '#171717',
+    borderColor: '#171717',
+    borderRadius: 8,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: 12,
+    minHeight: 58,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  selectedUserRow: {
+    borderColor: '#0a84ff',
+  },
+  focusedControl: {
+    borderColor: '#ffffff',
+    shadowColor: '#ffffff',
+    shadowOffset: { height: 0, width: 0 },
+    shadowOpacity: 0.45,
+    shadowRadius: 10,
+    transform: [{ scale: 1.03 }],
+  },
+  avatar: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: 28,
+  },
+  avatarText: {
+    color: '#ffffff',
+    fontSize: 18,
     fontWeight: '700',
   },
-  serverName: {
-    color: '#111827',
-    fontSize: 22,
+  userText: {
+    flex: 1,
+    gap: 2,
+  },
+  userName: {
+    color: '#ffffff',
+    fontSize: 15,
     fontWeight: '700',
   },
-  serverVersion: {
-    color: '#4b5563',
-    fontSize: 16,
+  userMeta: {
+    color: '#a3a3a3',
+    fontSize: 12,
+    fontWeight: '600',
   },
-  errorLabel: {
-    color: '#b91c1c',
-    fontSize: 16,
-    fontWeight: '700',
+  quickConnectPanel: {
+    backgroundColor: '#171717',
+    borderRadius: 8,
+    gap: 12,
+    padding: 16,
+  },
+  quickConnectCode: {
+    color: '#ffffff',
+    fontSize: 38,
+    fontWeight: '800',
+    letterSpacing: 2,
+    textAlign: 'center',
+  },
+  successText: {
+    color: '#34d399',
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  messageText: {
+    color: '#fbbf24',
+    fontSize: 14,
   },
   errorText: {
-    color: '#374151',
-    fontSize: 16,
+    color: '#f87171',
+    fontSize: 14,
   },
-  retryButton: {
+  actions: {
     alignItems: 'center',
-    alignSelf: 'flex-start',
-    backgroundColor: '#111827',
-    borderRadius: 8,
-    marginTop: 8,
-    paddingHorizontal: 18,
-    paddingVertical: 12,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+    justifyContent: 'center',
   },
-  retryButtonText: {
+  primaryButton: {
+    backgroundColor: '#0a84ff',
+    borderColor: 'transparent',
+    borderWidth: 2,
+    borderRadius: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+  },
+  disabledButton: {
+    opacity: 0.45,
+  },
+  primaryButtonText: {
     color: '#ffffff',
-    fontSize: 16,
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  secondaryButton: {
+    backgroundColor: '#2a2a2a',
+    borderColor: 'transparent',
+    borderWidth: 2,
+    borderRadius: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  secondaryButtonText: {
+    color: '#ffffff',
+    fontSize: 14,
     fontWeight: '700',
   },
 });
