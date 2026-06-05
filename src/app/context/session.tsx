@@ -1,6 +1,6 @@
 import { createContext, type PropsWithChildren, useContext, useMemo, useState } from 'react';
 
-import type { JellyfinApi } from '../jellyfin/client';
+import type { JellyfinApi } from '../../jellyfin/client';
 
 export type JellyfinSessionUser = {
   Id: string;

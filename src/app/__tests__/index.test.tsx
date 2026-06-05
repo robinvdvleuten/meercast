@@ -3,7 +3,7 @@ import { act, render, screen, userEvent } from '@testing-library/react-native';
 import { Text } from 'react-native';
 
 import HomeScreen from '../index';
-import { SessionProvider, useSession } from '../../session/SessionContext';
+import { SessionProvider, useSession } from '../context/session';
 import {
   type JellyfinApi,
   authenticateQuickConnect,

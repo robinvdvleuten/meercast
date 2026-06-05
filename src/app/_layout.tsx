@@ -1,6 +1,6 @@
 import { Slot } from 'expo-router';
 
-import { SessionProvider } from '../session/SessionContext';
+import { SessionProvider } from './context/session';
 
 export default function RootLayout() {
   return (

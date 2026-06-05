@@ -13,7 +13,7 @@ import {
   pollQuickConnect,
   startQuickConnect,
 } from '../jellyfin/client';
-import { useSession } from '../session/SessionContext';
+import { useSession } from '../app/context/session';
 
 const QUICK_CONNECT_POLL_INTERVAL_MS = 2_000;
 const QUICK_CONNECT_TIMEOUT_MS = 5 * 60_000;
@@ -33,8 +33,6 @@ export type ConnectedServer = {
 };
 
 export type ServerSetupState = {
-  authenticatedUserName: string | null;
-  canStartQuickConnect: boolean;
   connectedServer: ConnectedServer | null;
   message: string | null;
   quickConnectSession: QuickConnectSession | null;
@@ -49,22 +47,20 @@ export type ServerSetupActions = {
   editServer: () => void;
   selectUser: (user: PublicUser) => void;
   setServerUrl: (serverUrl: string) => void;
-  startSelectedUserQuickConnect: () => Promise<void>;
 };
 
-export type ServerSetupFlow = {
+export type ServerSetup = {
   actions: ServerSetupActions;
   state: ServerSetupState;
 };
 
-export function useServerSetupFlow(): ServerSetupFlow {
+export function useServerSetup(): ServerSetup {
   const { clearSession, setSession } = useSession();
   const [serverUrl, setServerUrl] = useState('');
   const [status, setStatus] = useState<ServerSetupStatus>('editingServer');
   const [connectedServer, setConnectedServer] = useState<ConnectedServer | null>(null);
   const [selectedUser, setSelectedUser] = useState<PublicUser | null>(null);
   const [quickConnectSession, setQuickConnectSession] = useState<QuickConnectSession | null>(null);
-  const [authenticatedUserName, setAuthenticatedUserName] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pollRunRef = useRef(0);
@@ -131,7 +127,6 @@ export function useServerSetupFlow(): ServerSetupFlow {
               Name: authenticatedUser.Name,
             },
           });
-          setAuthenticatedUserName(authenticatedUser?.Name ?? expectedUser.Name ?? 'Jellyfin user');
           setStatus('authenticated');
           setMessage(null);
         } catch (error) {
@@ -154,7 +149,6 @@ export function useServerSetupFlow(): ServerSetupFlow {
     setConnectedServer(null);
     setSelectedUser(null);
     setQuickConnectSession(null);
-    setAuthenticatedUserName(null);
     setMessage(null);
 
     try {
@@ -200,15 +194,6 @@ export function useServerSetupFlow(): ServerSetupFlow {
     [startQuickConnectForUser, status],
   );
 
-  const startSelectedUserQuickConnect = useCallback(async () => {
-    if (!selectedUser) {
-      setMessage('Select a Jellyfin user first.');
-      return;
-    }
-
-    await startQuickConnectForUser(selectedUser);
-  }, [selectedUser, startQuickConnectForUser]);
-
   const cancelQuickConnect = useCallback(() => {
     stopPolling();
     setQuickConnectSession(null);
@@ -223,7 +208,6 @@ export function useServerSetupFlow(): ServerSetupFlow {
     setConnectedServer(null);
     setSelectedUser(null);
     setQuickConnectSession(null);
-    setAuthenticatedUserName(null);
     setMessage(null);
   }, [clearSession, stopPolling]);
 
@@ -234,11 +218,8 @@ export function useServerSetupFlow(): ServerSetupFlow {
       editServer,
       selectUser,
       setServerUrl,
-      startSelectedUserQuickConnect,
     },
     state: {
-      authenticatedUserName,
-      canStartQuickConnect: status === 'serverReady' && Boolean(selectedUser) && Boolean(connectedServer?.users.length),
       connectedServer,
       message,
       quickConnectSession,
