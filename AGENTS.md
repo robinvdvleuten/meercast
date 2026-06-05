@@ -82,7 +82,6 @@ For Jest on Expo SDK 56, keep versions aligned with the current setup:
 - `jest@29`
 - `jest-expo@56`
 - `@react-native/jest-preset@0.85`
-- `react-test-renderer@19.2.3`
 
 Do not upgrade Jest to 30 without checking `jest-expo` and React Native preset compatibility first.
 
