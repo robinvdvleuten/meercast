@@ -57,16 +57,29 @@ Queue behavior is intentionally split:
 
 - Keep Jellyfin SDK calls and playable-source resolution in `src/jellyfin/client.ts`.
 - Keep candidate ordering in the pure `src/playback/PlaybackCandidateRanker.ts` module.
+- Preview and play must use the same shared queue helper. Preview ranks the current item once and stores it in `MediaContext.current`; play consumes that current media and must not rerank it.
+- Play may rank the next item using the active current item as context.
+- Persist only lightweight user-session queue context, such as the last completed item and series. Do not persist current media or a full queue.
 - Update the ranker tests when changing queue policy; do not bury queue ordering in route components.
-- If `PlaybackCandidateRanker.ts` changes, keep the ranking policy below in sync.
+- If queue architecture or `PlaybackCandidateRanker.ts` changes, keep this section in sync.
+
+Expected queue behavior:
+
+- Unfinished items are resumed first on startup.
+- After naturally finishing an episode, startup preview should prefer a different series.
+- The same series remains a fallback when no better candidate exists.
+- Up Next and natural-end autoplay use the same ranked next candidate.
+- Do not use Jellyfin Next Up endpoints, random shuffle, remote-control playback, or full queue persistence unless explicitly requested.
 
 The current queue policy is stable and deterministic. Rank candidates in this order:
 
-1. Prefer unfinished items, where positive `PlaybackPositionTicks` means resumable.
-2. Prefer items from a different show than the active episode when both items have a `SeriesId`.
-3. Prefer never-played items, where missing or zero `PlayCount` means never played.
-4. Prefer the least-recently-played item by oldest `LastPlayedDate`.
-5. Preserve Jellyfin/tag order for remaining ties.
+1. Prefer unfinished/resumable items first. A candidate is unfinished when `PlaybackPositionTicks > 0`.
+2. Prefer items outside the excluded show when `excludedSeriesId` is available. Only candidates with the same non-null `SeriesId` are penalized.
+3. Prefer never-played items. For parity with native, never-played means `LastPlayedDate` is missing or cannot be parsed.
+4. Prefer least-recently-played items. Among played items, the oldest valid `LastPlayedDate` wins.
+5. Apply shared-sequence ordering as a late tie-breaker among otherwise equivalent candidates. Tags that appear on more than one candidate form a sequence group; group order is the first Jellyfin/tag index where that shared tag appears.
+6. Within the same shared-sequence group, prefer earlier `PremiereDate` when both candidates have dates. For Star Wars-style release-order groups, this means `Episode IV` beats `Episode I` when both are otherwise equivalent and never played.
+7. Preserve Jellyfin/tag order for all remaining ties.
 
 Items from the same show remain valid fallbacks when no better candidate exists. Do not add random shuffle or remote-control playback paths unless explicitly requested.
 

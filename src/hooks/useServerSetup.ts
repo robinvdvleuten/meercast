@@ -175,6 +175,11 @@ export function useServerSetup({
               },
               {
                 accessToken,
+                queue: {
+                  lastCompletedItemId: null,
+                  lastCompletedSeriesId: null,
+                  updatedAt: null,
+                },
                 serverUrl: authenticatedServerUrl,
                 user: {
                   Id: authenticatedUserId,

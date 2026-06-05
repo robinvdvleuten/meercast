@@ -17,6 +17,7 @@ import {
   mockSecureStoreIsAvailableAsync,
   mockSecureStoreSetItemAsync,
   pollQuickConnectMock,
+  QueueProbe,
   renderWithProviders,
   renderWithSessionRestore,
   resetAppRouteMocks,
@@ -187,6 +188,11 @@ it("starts Quick Connect when selecting a user and completes after polling", asy
     "meercast.jellyfin.session",
     JSON.stringify({
       accessToken: "access-token",
+      queue: {
+        lastCompletedItemId: null,
+        lastCompletedSeriesId: null,
+        updatedAt: null,
+      },
       serverUrl: "",
       user: { Id: "user-1", Name: "Alex" },
     }),
@@ -284,6 +290,11 @@ it("restores a saved session and redirects to preview", async () => {
   mockSecureStoreGetItemAsync.mockResolvedValueOnce(
     JSON.stringify({
       accessToken: "stored-token",
+      queue: {
+        lastCompletedItemId: "item-previous",
+        lastCompletedSeriesId: "show-previous",
+        updatedAt: "2026-06-05T12:00:00.000Z",
+      },
       serverUrl: "http://jellyfin.local:8096",
       user: { Id: "user-1", Name: "Alex" },
     }),
@@ -292,11 +303,13 @@ it("restores a saved session and redirects to preview", async () => {
   renderWithSessionRestore(
     <>
       <HomeScreen />
+      <QueueProbe />
       <SessionProbe />
     </>,
   );
 
   expect(await screen.findByText("Session: Alex")).toBeTruthy();
+  expect(screen.getByText("Queue: show-previous")).toBeTruthy();
 
   await waitFor(() => {
     expect(mockRouter.replace).toHaveBeenCalledWith("/preview");

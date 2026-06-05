@@ -5,13 +5,18 @@ import { type ReactElement } from "react";
 import { Text } from "react-native";
 
 import { MediaProvider, type CurrentMedia, useMedia } from "../context/media";
-import { SessionProvider, useSession } from "../context/session";
+import {
+  type JellyfinQueue,
+  SessionProvider,
+  useSession,
+} from "../context/session";
 import {
   type JellyfinApi,
   authenticateQuickConnect,
   clearAccessToken,
   createJellyfinApi,
   findFirstTaggedVideo,
+  getRankedCurrentPlaybackSource,
   getPlaybackSource,
   getPublicUsers,
   getRankedNextPlaybackSource,
@@ -105,6 +110,7 @@ jest.mock("../../jellyfin/client", () => ({
   clearAccessToken: jest.fn(),
   createJellyfinApi: jest.fn(),
   findFirstTaggedVideo: jest.fn(),
+  getRankedCurrentPlaybackSource: jest.fn(),
   getPlaybackSource: jest.fn(),
   getPublicUsers: jest.fn(),
   getRankedNextPlaybackSource: jest.fn(),
@@ -119,6 +125,9 @@ jest.mock("../../jellyfin/client", () => ({
 export const api = { accessToken: "" } as unknown as JellyfinApi;
 export const createJellyfinApiMock = jest.mocked(createJellyfinApi);
 export const findFirstTaggedVideoMock = jest.mocked(findFirstTaggedVideo);
+export const getRankedCurrentPlaybackSourceMock = jest.mocked(
+  getRankedCurrentPlaybackSource,
+);
 export const getPlaybackSourceMock = jest.mocked(getPlaybackSource);
 export const getRankedNextPlaybackSourceMock = jest.mocked(
   getRankedNextPlaybackSource,
@@ -154,6 +163,7 @@ export const defaultMedia: CurrentMedia = {
   mediaSourceId: "media-source-1",
   playSessionId: "play-session-1",
   runtimeLabel: "23 min",
+  seriesId: "show-1",
   seriesName: "Babar",
   thumbnailUri:
     "https://jellyfin.example.test/Items/item-1/Images/Primary?tag=primary",
@@ -168,6 +178,7 @@ export const nextMedia: CurrentMedia = {
   mediaSourceId: "media-source-2",
   playSessionId: "play-session-2",
   runtimeLabel: "24 min",
+  seriesId: "show-2",
   seriesName: "Babar",
   thumbnailUri:
     "https://jellyfin.example.test/Items/item-2/Images/Primary?tag=next-primary",
@@ -190,6 +201,7 @@ export function resetAppRouteMocks() {
     Id: "item-1",
     Name: "Tagged Feature",
   });
+  getRankedCurrentPlaybackSourceMock.mockResolvedValue(defaultMedia);
   getRankedNextPlaybackSourceMock.mockResolvedValue(nextMedia);
   getPlaybackSourceMock.mockImplementation(async (_api, item) =>
     item.Id === "item-2" ? nextMedia : defaultMedia,
@@ -246,6 +258,14 @@ export function SessionProbe() {
   );
 }
 
+export function QueueProbe() {
+  const { queue } = useSession();
+
+  return (
+    <Text>Queue: {queue.lastCompletedSeriesId ?? "No completed series"}</Text>
+  );
+}
+
 export function MediaProbe() {
   const { current } = useMedia();
 
@@ -260,10 +280,13 @@ export function renderWithProviders(ui: ReactElement) {
   );
 }
 
-export function renderWithSessionRestore(ui: ReactElement) {
+export function renderWithSessionRestore(
+  ui: ReactElement,
+  current: CurrentMedia | null = null,
+) {
   return render(
     <SessionProvider>
-      <MediaProvider>{ui}</MediaProvider>
+      <MediaProvider initialCurrent={current}>{ui}</MediaProvider>
     </SessionProvider>,
   );
 }
@@ -271,9 +294,11 @@ export function renderWithSessionRestore(ui: ReactElement) {
 export function renderWithSession(
   ui: ReactElement,
   current: CurrentMedia | null = null,
+  queue?: JellyfinQueue,
 ) {
   return render(
     <SessionProvider
+      initialQueue={queue}
       initialSession={{ api, user: { Id: "user-1", Name: "Alex" } }}
     >
       <MediaProvider initialCurrent={current}>{ui}</MediaProvider>

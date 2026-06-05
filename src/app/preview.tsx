@@ -13,7 +13,7 @@ import {
 import { useMedia } from "./context/media";
 import { useSession } from "./context/session";
 import { styles } from "./styles";
-import { findFirstTaggedVideo, getPlaybackSource } from "../jellyfin/client";
+import { getRankedCurrentPlaybackSource } from "../jellyfin/client";
 
 const AUTH_ROUTE = "/" as Href;
 const PLAY_ROUTE = "/play" as Href;
@@ -26,7 +26,7 @@ type PreviewState =
 export default function PreviewScreen() {
   const router = useRouter();
   const { clearCurrent, current, setCurrent } = useMedia();
-  const { clearSession, session, status: sessionStatus } = useSession();
+  const { clearSession, queue, session, status: sessionStatus } = useSession();
   const currentItemId = current?.itemId;
   const [focusedControl, setFocusedControl] = useState<string | null>(null);
   const [previewState, setPreviewState] = useState<PreviewState>({
@@ -56,14 +56,12 @@ export default function PreviewScreen() {
       setPreviewState({ status: "loading" });
 
       try {
-        const item = await findFirstTaggedVideo(
+        const source = await getRankedCurrentPlaybackSource(
           activeSession.api,
           activeSession.user.Id,
-        );
-        const source = await getPlaybackSource(
-          activeSession.api,
-          item,
-          activeSession.user.Id,
+          {
+            excludedSeriesId: queue.lastCompletedSeriesId,
+          },
         );
 
         if (isCurrent) {
@@ -89,7 +87,15 @@ export default function PreviewScreen() {
     return () => {
       isCurrent = false;
     };
-  }, [clearCurrent, currentItemId, router, session, sessionStatus, setCurrent]);
+  }, [
+    clearCurrent,
+    currentItemId,
+    queue.lastCompletedSeriesId,
+    router,
+    session,
+    sessionStatus,
+    setCurrent,
+  ]);
 
   const changeServer = async () => {
     clearCurrent();

@@ -23,7 +23,7 @@ type NextMediaState =
 export default function PlayScreen() {
   const router = useRouter();
   const { current, setCurrent } = useMedia();
-  const { session, status: sessionStatus } = useSession();
+  const { session, status: sessionStatus, updateQueue } = useSession();
 
   useEffect(() => {
     if (sessionStatus === "loading") {
@@ -49,6 +49,13 @@ export default function PlayScreen() {
       api={session.api}
       key={current.itemId}
       media={current}
+      onNaturalEnd={(completedMedia) => {
+        void updateQueue({
+          lastCompletedItemId: completedMedia.itemId,
+          lastCompletedSeriesId: completedMedia.seriesId,
+          updatedAt: new Date().toISOString(),
+        });
+      }}
       onPlayNext={setCurrent}
       userId={session.user.Id}
     />
@@ -58,11 +65,13 @@ export default function PlayScreen() {
 function PlaybackPlayer({
   api,
   media,
+  onNaturalEnd,
   onPlayNext,
   userId,
 }: {
   api: JellyfinApi;
   media: PlaybackSource;
+  onNaturalEnd: (media: PlaybackSource) => void;
   onPlayNext: (media: PlaybackSource) => void;
   userId: string;
 }) {
@@ -86,6 +95,8 @@ function PlaybackPlayer({
     api,
     media,
     onNaturalEnd: () => {
+      onNaturalEnd(media);
+
       if (nextMediaRef.current) {
         onPlayNext(nextMediaRef.current);
       }
@@ -97,11 +108,7 @@ function PlaybackPlayer({
 
     async function loadNextMedia() {
       try {
-        const source = await getRankedNextPlaybackSource(
-          api,
-          userId,
-          media.itemId,
-        );
+        const source = await getRankedNextPlaybackSource(api, userId, media);
 
         if (!source) {
           if (isCurrent) {
@@ -135,7 +142,7 @@ function PlaybackPlayer({
     return () => {
       isCurrent = false;
     };
-  }, [api, media.itemId, userId]);
+  }, [api, media, userId]);
 
   return (
     <View style={styles.container}>

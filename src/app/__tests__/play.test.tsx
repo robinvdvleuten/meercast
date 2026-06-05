@@ -6,12 +6,15 @@ import {
   emitVideoEvent,
   getRankedNextPlaybackSourceMock,
   mockRouter,
+  mockSecureStoreGetItemAsync,
+  mockSecureStoreSetItemAsync,
   mockVideoPlay,
   reportPlaybackProgressMock,
   reportPlaybackStartedMock,
   reportPlaybackStoppedMock,
   renderWithProviders,
   renderWithSession,
+  renderWithSessionRestore,
   resetAppRouteMocks,
 } from "./utils";
 import PlayScreen from "../play";
@@ -36,7 +39,7 @@ it("loads ranked next media from the authenticated session", async () => {
     expect(getRankedNextPlaybackSourceMock).toHaveBeenCalledWith(
       expect.anything(),
       "user-1",
-      "item-1",
+      defaultMedia,
     );
   });
 });
@@ -48,7 +51,7 @@ it("does not show up next before the final 30 seconds", async () => {
     expect(getRankedNextPlaybackSourceMock).toHaveBeenCalledWith(
       expect.anything(),
       "user-1",
-      "item-1",
+      defaultMedia,
     );
   });
 
@@ -64,7 +67,7 @@ it("shows the up next tile near the end with tvOS focus props", async () => {
     expect(getRankedNextPlaybackSourceMock).toHaveBeenCalledWith(
       expect.anything(),
       "user-1",
-      "item-1",
+      defaultMedia,
     );
   });
 
@@ -93,7 +96,7 @@ it("plays the next media when pressing the up next tile", async () => {
     expect(getRankedNextPlaybackSourceMock).toHaveBeenCalledWith(
       expect.anything(),
       "user-1",
-      "item-1",
+      defaultMedia,
     );
   });
 
@@ -113,7 +116,7 @@ it("autoplays ranked next media when the current video ends naturally", async ()
     expect(getRankedNextPlaybackSourceMock).toHaveBeenCalledWith(
       expect.anything(),
       "user-1",
-      "item-1",
+      defaultMedia,
     );
   });
 
@@ -121,6 +124,37 @@ it("autoplays ranked next media when the current video ends naturally", async ()
   emitVideoEvent("playToEnd", undefined);
 
   expect(await screen.findByLabelText("Playing Next Feature")).toBeTruthy();
+});
+
+it("persists last completed queue context when the video ends naturally", async () => {
+  mockSecureStoreGetItemAsync.mockResolvedValueOnce(
+    JSON.stringify({
+      accessToken: "stored-token",
+      queue: {
+        lastCompletedItemId: null,
+        lastCompletedSeriesId: null,
+        updatedAt: null,
+      },
+      serverUrl: "http://jellyfin.local:8096",
+      user: { Id: "user-1", Name: "Alex" },
+    }),
+  );
+
+  renderWithSessionRestore(<PlayScreen />, defaultMedia);
+  await screen.findByLabelText("Playing Tagged Feature");
+
+  emitVideoEvent("playToEnd", undefined);
+
+  await waitFor(() => {
+    expect(mockSecureStoreSetItemAsync).toHaveBeenCalledWith(
+      "meercast.jellyfin.session",
+      expect.stringContaining('"lastCompletedItemId":"item-1"'),
+    );
+  });
+  expect(mockSecureStoreSetItemAsync).toHaveBeenCalledWith(
+    "meercast.jellyfin.session",
+    expect.stringContaining('"lastCompletedSeriesId":"show-1"'),
+  );
 });
 
 it("hides up next when the ranked lookup fails", async () => {

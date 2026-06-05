@@ -38,9 +38,11 @@ export type TaggedVideoItem = Pick<
   | "ParentBackdropImageTags"
   | "ParentBackdropItemId"
   | "ParentIndexNumber"
+  | "PremiereDate"
   | "RunTimeTicks"
   | "SeriesId"
   | "SeriesName"
+  | "Tags"
   | "Type"
   | "UserData"
 >;
@@ -58,10 +60,21 @@ export type PlaybackSource = {
   playSessionId: string | null;
   backdropUri: string | null;
   runtimeLabel: string | null;
+  seriesId: string | null;
   seriesName: string | null;
   thumbnailUri: string | null;
   title: string;
   uri: string;
+};
+export type RankedMeercastQueueOptions = {
+  excludeItemId?: string;
+  excludedSeriesId?: string | null;
+  tag?: string;
+  userId: string;
+};
+export type RankedMeercastCandidate = {
+  id: string;
+  item: TaggedVideoItem;
 };
 
 const MEERCAST_VIDEO_ITEM_TYPES: BaseItemKind[] = [
@@ -212,22 +225,26 @@ function toTaggedVideoItem(item: BaseItemDto): TaggedVideoItem {
     ParentBackdropImageTags: item.ParentBackdropImageTags,
     ParentBackdropItemId: item.ParentBackdropItemId,
     ParentIndexNumber: item.ParentIndexNumber,
+    PremiereDate: item.PremiereDate,
     RunTimeTicks: item.RunTimeTicks,
     SeriesId: item.SeriesId,
     SeriesName: item.SeriesName,
+    Tags: item.Tags,
     Type: item.Type,
     UserData: item.UserData,
   };
 }
 
-function toPlaybackCandidate(item: TaggedVideoItem): {
-  id: string;
-  item: TaggedVideoItem;
-  lastPlayedDate?: string | null;
-  playCount?: number | null;
-  playbackPositionTicks?: number | null;
-  seriesId?: string | null;
-} | null {
+function toPlaybackCandidate(item: TaggedVideoItem):
+  | (RankedMeercastCandidate & {
+      airDate?: string | null;
+      id: string;
+      lastPlayedDate?: string | null;
+      playbackPositionTicks?: number | null;
+      seriesId?: string | null;
+      sequenceTags?: string[] | null;
+    })
+  | null {
   if (!item.Id) {
     return null;
   }
@@ -237,19 +254,19 @@ function toPlaybackCandidate(item: TaggedVideoItem): {
   return {
     id: item.Id,
     item,
+    airDate: item.PremiereDate,
     lastPlayedDate: userData?.LastPlayedDate,
-    playCount: userData?.PlayCount,
     playbackPositionTicks: userData?.PlaybackPositionTicks,
     seriesId: item.SeriesId,
+    sequenceTags: item.Tags,
   };
 }
 
-export async function getRankedNextPlaybackSource(
+async function getTaggedVideoQueuePage(
   api: JellyfinApi,
   userId: string,
-  currentItemId: string,
   tag = "meercast",
-): Promise<PlaybackSource | null> {
+): Promise<TaggedVideoItem[]> {
   const { data } = await getItemsApi(api).getItems({
     includeItemTypes: MEERCAST_VIDEO_ITEM_TYPES,
     enableUserData: true,
@@ -262,23 +279,68 @@ export async function getRankedNextPlaybackSource(
     tags: [tag],
     userId,
   });
-  const items = (data.Items ?? []).map(toTaggedVideoItem);
-  const activeItem = items.find((item) => item.Id === currentItemId);
-  const activeCandidate = activeItem ? toPlaybackCandidate(activeItem) : null;
 
-  if (!activeCandidate) {
+  return (data.Items ?? []).map(toTaggedVideoItem);
+}
+
+export async function getRankedMeercastQueue(
+  api: JellyfinApi,
+  {
+    excludeItemId,
+    excludedSeriesId,
+    tag = "meercast",
+    userId,
+  }: RankedMeercastQueueOptions,
+): Promise<RankedMeercastCandidate[]> {
+  const items = await getTaggedVideoQueuePage(api, userId, tag);
+  const candidates = items
+    .filter((item) => item.Id !== excludeItemId)
+    .map(toPlaybackCandidate)
+    .filter((candidate) => candidate !== null);
+
+  return rankPlaybackCandidates(candidates, { excludedSeriesId }).map(
+    ({ id, item }) => ({ id, item }),
+  );
+}
+
+export async function getRankedCurrentPlaybackSource(
+  api: JellyfinApi,
+  userId: string,
+  options: { excludedSeriesId?: string | null; tag?: string } = {},
+): Promise<PlaybackSource> {
+  const rankedCandidates = await getRankedMeercastQueue(api, {
+    excludedSeriesId: options.excludedSeriesId,
+    tag: options.tag,
+    userId,
+  });
+  const rankedCandidate = rankedCandidates[0];
+
+  if (!rankedCandidate) {
+    throw new Error("No meercast video found.");
+  }
+
+  return getPlaybackSource(api, rankedCandidate.item, userId);
+}
+
+export async function getRankedNextPlaybackSource(
+  api: JellyfinApi,
+  userId: string,
+  current: Pick<PlaybackSource, "itemId" | "seriesId">,
+  tag = "meercast",
+): Promise<PlaybackSource | null> {
+  const rankedCandidates = await getRankedMeercastQueue(api, {
+    excludeItemId: current.itemId,
+    excludedSeriesId: current.seriesId,
+    tag,
+    userId,
+  });
+  const rankedCandidate = rankedCandidates[0];
+
+  if (!rankedCandidate) {
     return null;
   }
 
-  const candidates = items
-    .filter((item) => item.Id !== currentItemId)
-    .map(toPlaybackCandidate)
-    .filter((candidate) => candidate !== null);
-  const rankedCandidate = rankPlaybackCandidates(activeCandidate, candidates);
-
-  return rankedCandidate
-    ? getPlaybackSource(api, rankedCandidate.item, userId)
-    : null;
+  return getPlaybackSource(api, rankedCandidate.item, userId);
 }
 
 function formatRuntimeLabel(runTimeTicks?: number | null): string | null {
@@ -344,6 +406,7 @@ export async function getPlaybackSource(
     mediaSourceId,
     playSessionId: data.PlaySessionId ?? null,
     runtimeLabel: formatRuntimeLabel(item.RunTimeTicks),
+    seriesId: item.SeriesId ?? null,
     seriesName: item.SeriesName ?? null,
     thumbnailUri: getThumbnailUri(api, item),
     title: item.Name ?? "Meercast video",

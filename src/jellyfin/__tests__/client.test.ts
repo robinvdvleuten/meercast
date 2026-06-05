@@ -18,6 +18,8 @@ import {
   findFirstTaggedVideo,
   getPlaybackSource,
   getPublicUsers,
+  getRankedCurrentPlaybackSource,
+  getRankedMeercastQueue,
   getRankedNextPlaybackSource,
   getServerInfo,
   normalizeServerUrl,
@@ -100,9 +102,11 @@ const getItems = jest.fn<
         ParentBackdropImageTags?: string[] | null;
         ParentBackdropItemId?: string | null;
         ParentIndexNumber?: number | null;
+        PremiereDate?: string | null;
         RunTimeTicks?: number | null;
         SeriesId?: string | null;
         SeriesName?: string | null;
+        Tags?: string[] | null;
         Type?: string;
         UserData?: {
           LastPlayedDate?: string | null;
@@ -220,6 +224,7 @@ beforeEach(() => {
           ParentBackdropImageTags: ["show-backdrop-tag"],
           ParentBackdropItemId: "show-1",
           RunTimeTicks: 13_800_000_000,
+          SeriesId: "show-1",
           SeriesName: "Babar",
           Type: "Episode",
         },
@@ -448,7 +453,10 @@ it("resolves the ranked next meercast-tagged playback source", async () => {
   });
 
   await expect(
-    getRankedNextPlaybackSource(api, "user-1", "item-1"),
+    getRankedNextPlaybackSource(api, "user-1", {
+      itemId: "item-1",
+      seriesId: "show-1",
+    }),
   ).resolves.toEqual(
     expect.objectContaining({
       itemId: "item-3",
@@ -517,7 +525,67 @@ it("maps tagged queue candidate play history fields", async () => {
   });
 
   await expect(
-    getRankedNextPlaybackSource(api, "user-1", "item-1"),
+    getRankedNextPlaybackSource(api, "user-1", {
+      itemId: "item-1",
+      seriesId: "show-1",
+    }),
+  ).resolves.toEqual(expect.objectContaining({ itemId: "item-2" }));
+});
+
+it("maps tagged queue sequence metadata for ranked candidates", async () => {
+  getItems.mockResolvedValueOnce({
+    data: {
+      Items: [
+        {
+          Id: "episode-i",
+          Name: "Episode I",
+          PremiereDate: "1999-05-19T00:00:00.000Z",
+          Tags: ["starwars"],
+          Type: "Movie",
+        },
+        {
+          Id: "episode-iv",
+          Name: "Episode IV",
+          PremiereDate: "1977-05-25T00:00:00.000Z",
+          Tags: ["starwars"],
+          Type: "Movie",
+        },
+      ],
+    },
+  });
+
+  await expect(
+    getRankedMeercastQueue(api, { userId: "user-1" }),
+  ).resolves.toEqual([
+    expect.objectContaining({ id: "episode-iv" }),
+    expect.objectContaining({ id: "episode-i" }),
+  ]);
+});
+
+it("resolves the ranked current playback source", async () => {
+  getItems.mockResolvedValueOnce({
+    data: {
+      Items: [
+        {
+          Id: "item-1",
+          Name: "Previous Show",
+          SeriesId: "show-previous",
+          Type: "Episode",
+        },
+        {
+          Id: "item-2",
+          Name: "Different Show",
+          SeriesId: "show-2",
+          Type: "Episode",
+        },
+      ],
+    },
+  });
+
+  await expect(
+    getRankedCurrentPlaybackSource(api, "user-1", {
+      excludedSeriesId: "show-previous",
+    }),
   ).resolves.toEqual(expect.objectContaining({ itemId: "item-2" }));
 });
 
@@ -553,7 +621,10 @@ it("prefers unfinished tagged queue candidates", async () => {
   });
 
   await expect(
-    getRankedNextPlaybackSource(api, "user-1", "item-1"),
+    getRankedNextPlaybackSource(api, "user-1", {
+      itemId: "item-1",
+      seriesId: "show-1",
+    }),
   ).resolves.toEqual(expect.objectContaining({ itemId: "item-3" }));
 });
 
@@ -578,11 +649,14 @@ it("excludes the active tagged item from ranked candidates", async () => {
   });
 
   await expect(
-    getRankedNextPlaybackSource(api, "user-1", "item-1"),
+    getRankedNextPlaybackSource(api, "user-1", {
+      itemId: "item-1",
+      seriesId: "show-1",
+    }),
   ).resolves.toEqual(expect.objectContaining({ itemId: "item-2" }));
 });
 
-it("returns null when the active item is not in the tagged queue page", async () => {
+it("ranks next candidates even when the current item is not in the queue page", async () => {
   getItems.mockResolvedValueOnce({
     data: {
       Items: [{ Id: "item-2", Name: "Next Feature", Type: "Episode" }],
@@ -590,8 +664,11 @@ it("returns null when the active item is not in the tagged queue page", async ()
   });
 
   await expect(
-    getRankedNextPlaybackSource(api, "user-1", "item-1"),
-  ).resolves.toBeNull();
+    getRankedNextPlaybackSource(api, "user-1", {
+      itemId: "item-1",
+      seriesId: "show-1",
+    }),
+  ).resolves.toEqual(expect.objectContaining({ itemId: "item-2" }));
 });
 
 it("returns null when no ranked tagged candidate is available", async () => {
@@ -602,8 +679,19 @@ it("returns null when no ranked tagged candidate is available", async () => {
   });
 
   await expect(
-    getRankedNextPlaybackSource(api, "user-1", "item-1"),
+    getRankedNextPlaybackSource(api, "user-1", {
+      itemId: "item-1",
+      seriesId: "show-1",
+    }),
   ).resolves.toBeNull();
+});
+
+it("rejects ranked current lookup when no tagged candidate is available", async () => {
+  getItems.mockResolvedValueOnce({ data: { Items: [] } });
+
+  await expect(getRankedCurrentPlaybackSource(api, "user-1")).rejects.toThrow(
+    "No meercast video found.",
+  );
 });
 
 it("requires a transcoding URL for playback", async () => {
@@ -617,6 +705,7 @@ it("requires a transcoding URL for playback", async () => {
         ParentBackdropImageTags: ["show-backdrop-tag"],
         ParentBackdropItemId: "show-1",
         RunTimeTicks: 13_800_000_000,
+        SeriesId: "show-1",
         SeriesName: "Babar",
         Type: "Episode",
       },
@@ -629,6 +718,7 @@ it("requires a transcoding URL for playback", async () => {
     mediaSourceId: "media-source-1",
     playSessionId: "play-session-1",
     runtimeLabel: "23 min",
+    seriesId: "show-1",
     seriesName: "Babar",
     thumbnailUri:
       "https://jellyfin.example.test/Items/item-1/Images/Primary?tag=primary-tag",
@@ -727,6 +817,7 @@ it("reports playback start to Jellyfin playstate", async () => {
       mediaSourceId: "media-source-1",
       playSessionId: "play-session-1",
       runtimeLabel: null,
+      seriesId: null,
       seriesName: null,
       thumbnailUri: null,
       title: "Tagged Feature",
@@ -757,6 +848,7 @@ it("reports playback progress to Jellyfin playstate", async () => {
       mediaSourceId: "media-source-1",
       playSessionId: "play-session-1",
       runtimeLabel: null,
+      seriesId: null,
       seriesName: null,
       thumbnailUri: null,
       title: "Tagged Feature",
@@ -788,6 +880,7 @@ it("reports playback stopped to Jellyfin playstate with nullable identifiers", a
       mediaSourceId: null,
       playSessionId: null,
       runtimeLabel: null,
+      seriesId: null,
       seriesName: null,
       thumbnailUri: null,
       title: "Tagged Feature",
