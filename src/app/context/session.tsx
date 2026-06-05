@@ -1,6 +1,13 @@
-import { createContext, type PropsWithChildren, useCallback, useContext, useMemo, useState } from 'react';
+import {
+  createContext,
+  type PropsWithChildren,
+  useCallback,
+  useContext,
+  useMemo,
+  useState,
+} from "react";
 
-import type { JellyfinApi } from '../../jellyfin/client';
+import type { JellyfinApi } from "../../jellyfin/client";
 
 export type JellyfinSessionUser = {
   Id: string;
@@ -18,10 +25,19 @@ type SessionContextValue = {
   setSession: (session: JellyfinSession) => void;
 };
 
+type SessionProviderProps = PropsWithChildren<{
+  initialSession?: JellyfinSession | null;
+}>;
+
 const SessionContext = createContext<SessionContextValue | null>(null);
 
-export function SessionProvider({ children }: PropsWithChildren) {
-  const [session, setSessionState] = useState<JellyfinSession | null>(null);
+export function SessionProvider({
+  children,
+  initialSession = null,
+}: SessionProviderProps) {
+  const [session, setSessionState] = useState<JellyfinSession | null>(
+    initialSession,
+  );
   const clearSession = useCallback(() => {
     setSessionState(null);
   }, []);
@@ -35,14 +51,16 @@ export function SessionProvider({ children }: PropsWithChildren) {
     [clearSession, session],
   );
 
-  return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
+  return (
+    <SessionContext.Provider value={value}>{children}</SessionContext.Provider>
+  );
 }
 
 export function useSession(): SessionContextValue {
   const value = useContext(SessionContext);
 
   if (!value) {
-    throw new Error('useSession must be used within a SessionProvider.');
+    throw new Error("useSession must be used within a SessionProvider.");
   }
 
   return value;

@@ -1,4 +1,4 @@
-import { setupURLPolyfill } from 'react-native-url-polyfill';
-import 'expo-router/entry';
+import { setupURLPolyfill } from "react-native-url-polyfill";
+import "expo-router/entry";
 
 setupURLPolyfill();

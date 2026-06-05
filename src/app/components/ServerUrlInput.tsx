@@ -1,7 +1,7 @@
-import { memo, useCallback, useEffect, useState } from 'react';
-import { TextInput } from 'react-native';
+import { memo, useCallback, useEffect, useState } from "react";
+import { TextInput } from "react-native";
 
-import { styles } from '../styles';
+import { styles } from "../styles";
 
 type ServerUrlInputProps = {
   canEdit: boolean;

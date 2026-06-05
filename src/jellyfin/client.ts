@@ -1,44 +1,47 @@
-import { Jellyfin, type Api } from '@jellyfin/sdk';
-import type { AuthenticationResult } from '@jellyfin/sdk/lib/generated-client/models/authentication-result';
-import type { BaseItemDto } from '@jellyfin/sdk/lib/generated-client/models/base-item-dto';
-import type { BaseItemKind } from '@jellyfin/sdk/lib/generated-client/models/base-item-kind';
-import type { ImageType } from '@jellyfin/sdk/lib/generated-client/models/image-type';
-import type { MediaType } from '@jellyfin/sdk/lib/generated-client/models/media-type';
-import type { PublicSystemInfo } from '@jellyfin/sdk/lib/generated-client/models/public-system-info';
-import type { QuickConnectResult } from '@jellyfin/sdk/lib/generated-client/models/quick-connect-result';
-import type { UserDto } from '@jellyfin/sdk/lib/generated-client/models/user-dto';
-import { getImageApi } from '@jellyfin/sdk/lib/utils/api/image-api';
-import { getQuickConnectApi } from '@jellyfin/sdk/lib/utils/api/quick-connect-api';
-import { getItemsApi } from '@jellyfin/sdk/lib/utils/api/items-api';
-import { getMediaInfoApi } from '@jellyfin/sdk/lib/utils/api/media-info-api';
-import { getSystemApi } from '@jellyfin/sdk/lib/utils/api/system-api';
-import { getUserApi } from '@jellyfin/sdk/lib/utils/api/user-api';
-import Constants from 'expo-constants';
+import { Jellyfin, type Api } from "@jellyfin/sdk";
+import type { AuthenticationResult } from "@jellyfin/sdk/lib/generated-client/models/authentication-result";
+import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models/base-item-dto";
+import type { BaseItemKind } from "@jellyfin/sdk/lib/generated-client/models/base-item-kind";
+import type { ImageType } from "@jellyfin/sdk/lib/generated-client/models/image-type";
+import type { MediaType } from "@jellyfin/sdk/lib/generated-client/models/media-type";
+import type { PublicSystemInfo } from "@jellyfin/sdk/lib/generated-client/models/public-system-info";
+import type { QuickConnectResult } from "@jellyfin/sdk/lib/generated-client/models/quick-connect-result";
+import type { UserDto } from "@jellyfin/sdk/lib/generated-client/models/user-dto";
+import { getImageApi } from "@jellyfin/sdk/lib/utils/api/image-api";
+import { getQuickConnectApi } from "@jellyfin/sdk/lib/utils/api/quick-connect-api";
+import { getItemsApi } from "@jellyfin/sdk/lib/utils/api/items-api";
+import { getMediaInfoApi } from "@jellyfin/sdk/lib/utils/api/media-info-api";
+import { getSystemApi } from "@jellyfin/sdk/lib/utils/api/system-api";
+import { getUserApi } from "@jellyfin/sdk/lib/utils/api/user-api";
+import Constants from "expo-constants";
 
-const DEVELOPMENT_DEVICE_ID = 'meercast-demo-device';
+const DEVELOPMENT_DEVICE_ID = "meercast-demo-device";
 
 export type JellyfinApi = Api;
-export type ServerInfo = Pick<PublicSystemInfo, 'ServerName' | 'Version'>;
-export type PublicUser = Pick<UserDto, 'Id' | 'Name'>;
+export type ServerInfo = Pick<PublicSystemInfo, "ServerName" | "Version">;
+export type PublicUser = Pick<UserDto, "Id" | "Name">;
 export type TaggedVideoItem = Pick<
   BaseItemDto,
-  | 'BackdropImageTags'
-  | 'Id'
-  | 'ImageTags'
-  | 'IndexNumber'
-  | 'Name'
-  | 'ParentBackdropImageTags'
-  | 'ParentBackdropItemId'
-  | 'ParentIndexNumber'
-  | 'RunTimeTicks'
-  | 'SeriesName'
-  | 'Type'
+  | "BackdropImageTags"
+  | "Id"
+  | "ImageTags"
+  | "IndexNumber"
+  | "Name"
+  | "ParentBackdropImageTags"
+  | "ParentBackdropItemId"
+  | "ParentIndexNumber"
+  | "RunTimeTicks"
+  | "SeriesName"
+  | "Type"
 >;
 export type QuickConnectSession = {
   code: string;
   secret: string;
 };
-export type QuickConnectAuthResult = Pick<AuthenticationResult, 'AccessToken' | 'User'>;
+export type QuickConnectAuthResult = Pick<
+  AuthenticationResult,
+  "AccessToken" | "User"
+>;
 export type PlaybackSource = {
   itemId: string;
   playSessionId: string | null;
@@ -50,17 +53,26 @@ export type PlaybackSource = {
   uri: string;
 };
 
-const MEERCAST_VIDEO_ITEM_TYPES: BaseItemKind[] = ['Movie', 'Episode', 'Video', 'MusicVideo', 'Trailer'];
-const VIDEO_MEDIA_TYPES: MediaType[] = ['Video'];
-const PRIMARY_IMAGE_TYPE: ImageType = 'Primary';
-const BACKDROP_IMAGE_TYPE: ImageType = 'Backdrop';
-const PREVIEW_IMAGE_TYPES: ImageType[] = [PRIMARY_IMAGE_TYPE, BACKDROP_IMAGE_TYPE];
+const MEERCAST_VIDEO_ITEM_TYPES: BaseItemKind[] = [
+  "Movie",
+  "Episode",
+  "Video",
+  "MusicVideo",
+  "Trailer",
+];
+const VIDEO_MEDIA_TYPES: MediaType[] = ["Video"];
+const PRIMARY_IMAGE_TYPE: ImageType = "Primary";
+const BACKDROP_IMAGE_TYPE: ImageType = "Backdrop";
+const PREVIEW_IMAGE_TYPES: ImageType[] = [
+  PRIMARY_IMAGE_TYPE,
+  BACKDROP_IMAGE_TYPE,
+];
 
 export function normalizeServerUrl(serverUrl: string): string {
-  const normalizedUrl = serverUrl.trim().replace(/\/+$/, '');
+  const normalizedUrl = serverUrl.trim().replace(/\/+$/, "");
 
   if (!normalizedUrl) {
-    throw new Error('Enter a Jellyfin server URL.');
+    throw new Error("Enter a Jellyfin server URL.");
   }
 
   return normalizedUrl;
@@ -69,11 +81,11 @@ export function normalizeServerUrl(serverUrl: string): string {
 export function createJellyfinApi(serverUrl: string): JellyfinApi {
   const jellyfin = new Jellyfin({
     clientInfo: {
-      name: 'Meercast',
-      version: Constants.expoConfig?.version ?? '0.0.0',
+      name: "Meercast",
+      version: Constants.expoConfig?.version ?? "0.0.0",
     },
     deviceInfo: {
-      name: 'Meercast Development Device',
+      name: "Meercast Development Device",
       id: DEVELOPMENT_DEVICE_ID,
     },
   });
@@ -99,12 +111,14 @@ export async function getPublicUsers(api: JellyfinApi): Promise<PublicUser[]> {
   }));
 }
 
-export async function startQuickConnect(api: JellyfinApi): Promise<QuickConnectSession> {
+export async function startQuickConnect(
+  api: JellyfinApi,
+): Promise<QuickConnectSession> {
   const quickConnectApi = getQuickConnectApi(api);
   const { data: isEnabled } = await quickConnectApi.getQuickConnectEnabled();
 
   if (!isEnabled) {
-    throw new Error('Quick Connect is not enabled on this server.');
+    throw new Error("Quick Connect is not enabled on this server.");
   }
 
   const { data } = await quickConnectApi.initiateQuickConnect();
@@ -112,19 +126,27 @@ export async function startQuickConnect(api: JellyfinApi): Promise<QuickConnectS
   const secret = data.Secret;
 
   if (!code || !secret) {
-    throw new Error('The server did not return a Quick Connect code.');
+    throw new Error("The server did not return a Quick Connect code.");
   }
 
   return { code, secret };
 }
 
-export async function pollQuickConnect(api: JellyfinApi, secret: string): Promise<QuickConnectResult> {
-  const { data } = await getQuickConnectApi(api).getQuickConnectState({ secret });
+export async function pollQuickConnect(
+  api: JellyfinApi,
+  secret: string,
+): Promise<QuickConnectResult> {
+  const { data } = await getQuickConnectApi(api).getQuickConnectState({
+    secret,
+  });
 
   return data;
 }
 
-export async function authenticateQuickConnect(api: JellyfinApi, secret: string): Promise<QuickConnectAuthResult> {
+export async function authenticateQuickConnect(
+  api: JellyfinApi,
+  secret: string,
+): Promise<QuickConnectAuthResult> {
   const { data } = await getUserApi(api).authenticateWithQuickConnect({
     quickConnectDto: {
       Secret: secret,
@@ -138,13 +160,13 @@ export async function authenticateQuickConnect(api: JellyfinApi, secret: string)
 }
 
 export function clearAccessToken(api: JellyfinApi): void {
-  api.accessToken = '';
+  api.accessToken = "";
 }
 
 export async function findFirstTaggedVideo(
   api: JellyfinApi,
   userId: string,
-  tag = 'meercast',
+  tag = "meercast",
 ): Promise<TaggedVideoItem> {
   const { data } = await getItemsApi(api).getItems({
     includeItemTypes: MEERCAST_VIDEO_ITEM_TYPES,
@@ -160,7 +182,7 @@ export async function findFirstTaggedVideo(
   const item = data.Items?.[0];
 
   if (!item?.Id) {
-    throw new Error('No meercast video found.');
+    throw new Error("No meercast video found.");
   }
 
   return {
@@ -188,10 +210,13 @@ function formatRuntimeLabel(runTimeTicks?: number | null): string | null {
   return minutes > 0 ? `${minutes} min` : null;
 }
 
-function getShowBackdropUri(api: JellyfinApi, item: TaggedVideoItem): string | null {
+function getShowBackdropUri(
+  api: JellyfinApi,
+  item: TaggedVideoItem,
+): string | null {
   const imageApi = getImageApi(api);
   const backdropSource =
-    item.Type === 'Episode'
+    item.Type === "Episode"
       ? {
           Id: item.Id,
           ParentBackdropImageTags: item.ParentBackdropImageTags,
@@ -202,7 +227,10 @@ function getShowBackdropUri(api: JellyfinApi, item: TaggedVideoItem): string | n
   return imageApi.getItemBackdropImageUrls(backdropSource)[0] ?? null;
 }
 
-function getThumbnailUri(api: JellyfinApi, item: TaggedVideoItem): string | null {
+function getThumbnailUri(
+  api: JellyfinApi,
+  item: TaggedVideoItem,
+): string | null {
   return getImageApi(api).getItemImageUrl(item, PRIMARY_IMAGE_TYPE) ?? null;
 }
 
@@ -212,7 +240,7 @@ export async function getPlaybackSource(
   userId: string,
 ): Promise<PlaybackSource> {
   if (!item.Id) {
-    throw new Error('The meercast video is missing an item id.');
+    throw new Error("The meercast video is missing an item id.");
   }
 
   const { data } = await getMediaInfoApi(api).getPostedPlaybackInfo({
@@ -225,7 +253,7 @@ export async function getPlaybackSource(
   const uri = data.MediaSources?.[0]?.TranscodingUrl;
 
   if (!uri) {
-    throw new Error('The meercast video does not have a transcoding URL.');
+    throw new Error("The meercast video does not have a transcoding URL.");
   }
 
   return {
@@ -235,7 +263,7 @@ export async function getPlaybackSource(
     runtimeLabel: formatRuntimeLabel(item.RunTimeTicks),
     seriesName: item.SeriesName ?? null,
     thumbnailUri: getThumbnailUri(api, item),
-    title: item.Name ?? 'Meercast video',
+    title: item.Name ?? "Meercast video",
     uri,
   };
 }

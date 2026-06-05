@@ -1,13 +1,19 @@
-import { StatusBar } from 'expo-status-bar';
-import { type Href, useRouter } from 'expo-router';
-import { useCallback, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
+import { StatusBar } from "expo-status-bar";
+import { type Href, useRouter } from "expo-router";
+import { useCallback, useRef, useState } from "react";
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  Text,
+  View,
+} from "react-native";
 
-import { ServerUrlInput } from './components/ServerUrlInput';
-import { styles } from './styles';
-import { useServerSetup } from '../hooks/useServerSetup';
+import { ServerUrlInput } from "./components/ServerUrlInput";
+import { styles } from "./styles";
+import { useServerSetup } from "../hooks/useServerSetup";
 
-const PREVIEW_ROUTE = '/preview' as Href;
+const PREVIEW_ROUTE = "/preview" as Href;
 
 export default function HomeScreen() {
   const router = useRouter();
@@ -18,7 +24,8 @@ export default function HomeScreen() {
     onAuthenticated: showPreview,
   });
   const [focusedControl, setFocusedControl] = useState<string | null>(null);
-  const canEditServer = state.status === 'editingServer' || state.status === 'failed';
+  const canEditServer =
+    state.status === "editingServer" || state.status === "failed";
   const serverUrlDraftRef = useRef(state.serverUrl);
   const updateServerUrlDraft = useCallback((serverUrl: string) => {
     serverUrlDraftRef.current = serverUrl;
@@ -29,7 +36,10 @@ export default function HomeScreen() {
 
   return (
     <View style={styles.container}>
-      <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
+      >
         <View style={styles.content}>
           <Text style={styles.title}>Meercast</Text>
 
@@ -43,10 +53,12 @@ export default function HomeScreen() {
             />
           </View>
 
-          {state.status === 'loadingServer' ? (
+          {state.status === "loadingServer" ? (
             <View style={styles.statusRow}>
               <ActivityIndicator color="#ffffff" />
-              <Text style={styles.mutedText}>Loading server and public users...</Text>
+              <Text style={styles.mutedText}>
+                Loading server and public users...
+              </Text>
             </View>
           ) : null}
 
@@ -54,8 +66,11 @@ export default function HomeScreen() {
             <View style={styles.section}>
               <Text style={styles.label}>Jellyfin users</Text>
               <Text style={styles.serverDetails}>
-                {state.connectedServer.serverInfo.ServerName ?? 'Jellyfin server'}
-                {state.connectedServer.serverInfo.Version ? ` · ${state.connectedServer.serverInfo.Version}` : ''}
+                {state.connectedServer.serverInfo.ServerName ??
+                  "Jellyfin server"}
+                {state.connectedServer.serverInfo.Version
+                  ? ` · ${state.connectedServer.serverInfo.Version}`
+                  : ""}
               </Text>
 
               {state.connectedServer.users.length ? (
@@ -67,14 +82,18 @@ export default function HomeScreen() {
 
                     return (
                       <Pressable
-                        accessibilityLabel={`Select ${user.Name ?? 'Jellyfin user'}`}
+                        accessibilityLabel={`Select ${user.Name ?? "Jellyfin user"}`}
                         accessibilityRole="button"
                         accessibilityState={{ selected: isSelected }}
-                        focusable={state.status === 'serverReady'}
-                        hasTVPreferredFocus={state.status === 'serverReady' && index === 0}
+                        focusable={state.status === "serverReady"}
+                        hasTVPreferredFocus={
+                          state.status === "serverReady" && index === 0
+                        }
                         key={user.Id ?? user.Name}
                         onBlur={() => {
-                          setFocusedControl((currentFocus) => (currentFocus === focusId ? null : currentFocus));
+                          setFocusedControl((currentFocus) =>
+                            currentFocus === focusId ? null : currentFocus,
+                          );
                         }}
                         onFocus={() => {
                           setFocusedControl(focusId);
@@ -92,86 +111,126 @@ export default function HomeScreen() {
                           <Text style={styles.avatarText}>◎</Text>
                         </View>
                         <View style={styles.userText}>
-                          <Text style={styles.userName}>{user.Name ?? 'Unnamed user'}</Text>
-                          <Text style={styles.userMeta}>Requires Quick Connect once</Text>
+                          <Text style={styles.userName}>
+                            {user.Name ?? "Unnamed user"}
+                          </Text>
+                          <Text style={styles.userMeta}>
+                            Requires Quick Connect once
+                          </Text>
                         </View>
                       </Pressable>
                     );
                   })}
                 </View>
               ) : (
-                <Text style={styles.mutedText}>No public users are available on this server.</Text>
+                <Text style={styles.mutedText}>
+                  No public users are available on this server.
+                </Text>
               )}
             </View>
           ) : null}
 
-          {state.status === 'quickConnectPending' && state.quickConnectSession && state.selectedUser ? (
+          {state.status === "quickConnectPending" &&
+          state.quickConnectSession &&
+          state.selectedUser ? (
             <View style={styles.quickConnectPanel}>
               <Text style={styles.label}>Quick Connect code</Text>
-              <Text style={styles.quickConnectCode}>{state.quickConnectSession.code}</Text>
+              <Text style={styles.quickConnectCode}>
+                {state.quickConnectSession.code}
+              </Text>
               <Text style={styles.mutedText}>
-                Authorize this code in Jellyfin for {state.selectedUser.Name ?? 'the selected user'}.
+                Authorize this code in Jellyfin for{" "}
+                {state.selectedUser.Name ?? "the selected user"}.
               </Text>
               <View style={styles.statusRow}>
                 <ActivityIndicator color="#ffffff" />
-                <Text style={styles.mutedText}>Waiting for authorization...</Text>
+                <Text style={styles.mutedText}>
+                  Waiting for authorization...
+                </Text>
               </View>
             </View>
           ) : null}
 
           {state.message ? (
-            <Text style={state.status === 'failed' ? styles.errorText : styles.messageText}>{state.message}</Text>
+            <Text
+              style={
+                state.status === "failed"
+                  ? styles.errorText
+                  : styles.messageText
+              }
+            >
+              {state.message}
+            </Text>
           ) : null}
 
           <View style={styles.actions}>
-            {state.status === 'editingServer' || state.status === 'failed' ? (
+            {state.status === "editingServer" || state.status === "failed" ? (
               <Pressable
                 accessibilityRole="button"
                 focusable
                 hasTVPreferredFocus
                 onBlur={() => {
-                  setFocusedControl((currentFocus) => (currentFocus === 'connect' ? null : currentFocus));
+                  setFocusedControl((currentFocus) =>
+                    currentFocus === "connect" ? null : currentFocus,
+                  );
                 }}
                 onFocus={() => {
-                  setFocusedControl('connect');
+                  setFocusedControl("connect");
                 }}
                 onPress={connectToServer}
-                style={[styles.primaryButton, focusedControl === 'connect' ? styles.focusedControl : null]}
+                style={[
+                  styles.primaryButton,
+                  focusedControl === "connect" ? styles.focusedControl : null,
+                ]}
               >
                 <Text style={styles.primaryButtonText}>Connect</Text>
               </Pressable>
             ) : null}
 
-            {state.status === 'quickConnectPending' ? (
+            {state.status === "quickConnectPending" ? (
               <Pressable
                 accessibilityRole="button"
                 focusable
                 hasTVPreferredFocus
                 onBlur={() => {
-                  setFocusedControl((currentFocus) => (currentFocus === 'cancel' ? null : currentFocus));
+                  setFocusedControl((currentFocus) =>
+                    currentFocus === "cancel" ? null : currentFocus,
+                  );
                 }}
                 onFocus={() => {
-                  setFocusedControl('cancel');
+                  setFocusedControl("cancel");
                 }}
                 onPress={actions.cancelQuickConnect}
-                style={[styles.secondaryButton, focusedControl === 'cancel' ? styles.focusedControl : null]}
+                style={[
+                  styles.secondaryButton,
+                  focusedControl === "cancel" ? styles.focusedControl : null,
+                ]}
               >
                 <Text style={styles.secondaryButtonText}>Cancel</Text>
               </Pressable>
             ) : null}
 
-            {state.status === 'serverReady' || state.status === 'authenticated' || state.status === 'failed' ? (
+            {state.status === "serverReady" ||
+            state.status === "authenticated" ||
+            state.status === "failed" ? (
               <Pressable
                 accessibilityRole="button"
                 focusable
                 onBlur={() => {
-                  setFocusedControl((currentFocus) => (currentFocus === 'change-server' ? null : currentFocus));
+                  setFocusedControl((currentFocus) =>
+                    currentFocus === "change-server" ? null : currentFocus,
+                  );
                 }}
                 onFocus={() => {
-                  setFocusedControl('change-server');
+                  setFocusedControl("change-server");
                 }}
                 onPress={actions.editServer}
-                style={[styles.secondaryButton, focusedControl === 'change-server' ? styles.focusedControl : null]}
+                style={[
+                  styles.secondaryButton,
+                  focusedControl === "change-server"
+                    ? styles.focusedControl
+                    : null,
+                ]}
               >
                 <Text style={styles.secondaryButtonText}>Change server</Text>
               </Pressable>

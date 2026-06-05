@@ -1,14 +1,14 @@
-import { type Href, useRouter } from 'expo-router';
-import { useVideoPlayer, VideoView } from 'expo-video';
-import { useEffect } from 'react';
-import { View } from 'react-native';
+import { type Href, useRouter } from "expo-router";
+import { useVideoPlayer, VideoView } from "expo-video";
+import { useEffect } from "react";
+import { View } from "react-native";
 
-import { useMedia } from './context/media';
-import { useSession } from './context/session';
-import { styles } from './styles';
+import { useMedia } from "./context/media";
+import { useSession } from "./context/session";
+import { styles } from "./styles";
 
-const AUTH_ROUTE = '/' as Href;
-const PREVIEW_ROUTE = '/preview' as Href;
+const AUTH_ROUTE = "/" as Href;
+const PREVIEW_ROUTE = "/preview" as Href;
 
 export default function PlayScreen() {
   const router = useRouter();
