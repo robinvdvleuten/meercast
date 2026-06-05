@@ -1,4 +1,4 @@
-import { createContext, type PropsWithChildren, useContext, useMemo, useState } from 'react';
+import { createContext, type PropsWithChildren, useCallback, useContext, useMemo, useState } from 'react';
 
 import type { JellyfinApi } from '../../jellyfin/client';
 
@@ -22,16 +22,17 @@ const SessionContext = createContext<SessionContextValue | null>(null);
 
 export function SessionProvider({ children }: PropsWithChildren) {
   const [session, setSessionState] = useState<JellyfinSession | null>(null);
+  const clearSession = useCallback(() => {
+    setSessionState(null);
+  }, []);
 
   const value = useMemo(
     () => ({
-      clearSession: () => {
-        setSessionState(null);
-      },
+      clearSession,
       session,
       setSession: setSessionState,
     }),
-    [session],
+    [clearSession, session],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

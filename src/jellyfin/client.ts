@@ -2,10 +2,12 @@ import { Jellyfin, type Api } from '@jellyfin/sdk';
 import type { AuthenticationResult } from '@jellyfin/sdk/lib/generated-client/models/authentication-result';
 import type { BaseItemDto } from '@jellyfin/sdk/lib/generated-client/models/base-item-dto';
 import type { BaseItemKind } from '@jellyfin/sdk/lib/generated-client/models/base-item-kind';
+import type { ImageType } from '@jellyfin/sdk/lib/generated-client/models/image-type';
 import type { MediaType } from '@jellyfin/sdk/lib/generated-client/models/media-type';
 import type { PublicSystemInfo } from '@jellyfin/sdk/lib/generated-client/models/public-system-info';
 import type { QuickConnectResult } from '@jellyfin/sdk/lib/generated-client/models/quick-connect-result';
 import type { UserDto } from '@jellyfin/sdk/lib/generated-client/models/user-dto';
+import { getImageApi } from '@jellyfin/sdk/lib/utils/api/image-api';
 import { getQuickConnectApi } from '@jellyfin/sdk/lib/utils/api/quick-connect-api';
 import { getItemsApi } from '@jellyfin/sdk/lib/utils/api/items-api';
 import { getMediaInfoApi } from '@jellyfin/sdk/lib/utils/api/media-info-api';
@@ -18,7 +20,20 @@ const DEVELOPMENT_DEVICE_ID = 'meercast-demo-device';
 export type JellyfinApi = Api;
 export type ServerInfo = Pick<PublicSystemInfo, 'ServerName' | 'Version'>;
 export type PublicUser = Pick<UserDto, 'Id' | 'Name'>;
-export type TaggedVideoItem = Pick<BaseItemDto, 'Id' | 'Name'>;
+export type TaggedVideoItem = Pick<
+  BaseItemDto,
+  | 'BackdropImageTags'
+  | 'Id'
+  | 'ImageTags'
+  | 'IndexNumber'
+  | 'Name'
+  | 'ParentBackdropImageTags'
+  | 'ParentBackdropItemId'
+  | 'ParentIndexNumber'
+  | 'RunTimeTicks'
+  | 'SeriesName'
+  | 'Type'
+>;
 export type QuickConnectSession = {
   code: string;
   secret: string;
@@ -27,12 +42,19 @@ export type QuickConnectAuthResult = Pick<AuthenticationResult, 'AccessToken' | 
 export type PlaybackSource = {
   itemId: string;
   playSessionId: string | null;
+  backdropUri: string | null;
+  runtimeLabel: string | null;
+  seriesName: string | null;
+  thumbnailUri: string | null;
   title: string;
   uri: string;
 };
 
 const MEERCAST_VIDEO_ITEM_TYPES: BaseItemKind[] = ['Movie', 'Episode', 'Video', 'MusicVideo', 'Trailer'];
 const VIDEO_MEDIA_TYPES: MediaType[] = ['Video'];
+const PRIMARY_IMAGE_TYPE: ImageType = 'Primary';
+const BACKDROP_IMAGE_TYPE: ImageType = 'Backdrop';
+const PREVIEW_IMAGE_TYPES: ImageType[] = [PRIMARY_IMAGE_TYPE, BACKDROP_IMAGE_TYPE];
 
 export function normalizeServerUrl(serverUrl: string): string {
   const normalizedUrl = serverUrl.trim().replace(/\/+$/, '');
@@ -126,6 +148,9 @@ export async function findFirstTaggedVideo(
 ): Promise<TaggedVideoItem> {
   const { data } = await getItemsApi(api).getItems({
     includeItemTypes: MEERCAST_VIDEO_ITEM_TYPES,
+    enableImages: true,
+    enableImageTypes: PREVIEW_IMAGE_TYPES,
+    imageTypeLimit: 1,
     limit: 1,
     mediaTypes: VIDEO_MEDIA_TYPES,
     recursive: true,
@@ -139,9 +164,46 @@ export async function findFirstTaggedVideo(
   }
 
   return {
+    BackdropImageTags: item.BackdropImageTags,
     Id: item.Id,
+    ImageTags: item.ImageTags,
+    IndexNumber: item.IndexNumber,
     Name: item.Name,
+    ParentBackdropImageTags: item.ParentBackdropImageTags,
+    ParentBackdropItemId: item.ParentBackdropItemId,
+    ParentIndexNumber: item.ParentIndexNumber,
+    RunTimeTicks: item.RunTimeTicks,
+    SeriesName: item.SeriesName,
+    Type: item.Type,
   };
+}
+
+function formatRuntimeLabel(runTimeTicks?: number | null): string | null {
+  if (!runTimeTicks) {
+    return null;
+  }
+
+  const minutes = Math.round(runTimeTicks / 10_000_000 / 60);
+
+  return minutes > 0 ? `${minutes} min` : null;
+}
+
+function getShowBackdropUri(api: JellyfinApi, item: TaggedVideoItem): string | null {
+  const imageApi = getImageApi(api);
+  const backdropSource =
+    item.Type === 'Episode'
+      ? {
+          Id: item.Id,
+          ParentBackdropImageTags: item.ParentBackdropImageTags,
+          ParentBackdropItemId: item.ParentBackdropItemId,
+        }
+      : item;
+
+  return imageApi.getItemBackdropImageUrls(backdropSource)[0] ?? null;
+}
+
+function getThumbnailUri(api: JellyfinApi, item: TaggedVideoItem): string | null {
+  return getImageApi(api).getItemImageUrl(item, PRIMARY_IMAGE_TYPE) ?? null;
 }
 
 export async function getPlaybackSource(
@@ -167,8 +229,12 @@ export async function getPlaybackSource(
   }
 
   return {
+    backdropUri: getShowBackdropUri(api, item),
     itemId: item.Id,
     playSessionId: data.PlaySessionId ?? null,
+    runtimeLabel: formatRuntimeLabel(item.RunTimeTicks),
+    seriesName: item.SeriesName ?? null,
+    thumbnailUri: getThumbnailUri(api, item),
     title: item.Name ?? 'Meercast video',
     uri,
   };

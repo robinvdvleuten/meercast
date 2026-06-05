@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { Jellyfin } from '@jellyfin/sdk';
 import type { ItemsApiGetItemsRequest } from '@jellyfin/sdk/lib/generated-client/api/items-api';
 import type { MediaInfoApiGetPostedPlaybackInfoRequest } from '@jellyfin/sdk/lib/generated-client/api/media-info-api';
+import { getImageApi } from '@jellyfin/sdk/lib/utils/api/image-api';
 import { getItemsApi } from '@jellyfin/sdk/lib/utils/api/items-api';
 import { getMediaInfoApi } from '@jellyfin/sdk/lib/utils/api/media-info-api';
 import { getQuickConnectApi } from '@jellyfin/sdk/lib/utils/api/quick-connect-api';
@@ -28,6 +29,10 @@ jest.mock('@jellyfin/sdk', () => ({
 
 jest.mock('@jellyfin/sdk/lib/utils/api/quick-connect-api', () => ({
   getQuickConnectApi: jest.fn(),
+}));
+
+jest.mock('@jellyfin/sdk/lib/utils/api/image-api', () => ({
+  getImageApi: jest.fn(),
 }));
 
 jest.mock('@jellyfin/sdk/lib/utils/api/items-api', () => ({
@@ -78,12 +83,23 @@ const getItems = jest.fn<
   (request?: ItemsApiGetItemsRequest) => Promise<{
     data: {
       Items?: Array<{
+        BackdropImageTags?: string[] | null;
         Id?: string;
+        ImageTags?: Record<string, string> | null;
+        IndexNumber?: number | null;
         Name?: string | null;
+        ParentBackdropImageTags?: string[] | null;
+        ParentBackdropItemId?: string | null;
+        ParentIndexNumber?: number | null;
+        RunTimeTicks?: number | null;
+        SeriesName?: string | null;
+        Type?: string;
       }>;
     };
   }>
 >();
+const getItemBackdropImageUrls = jest.fn<(_item?: unknown) => string[]>();
+const getItemImageUrl = jest.fn<(_item?: unknown, _imageType?: unknown) => string | undefined>();
 const getPostedPlaybackInfo = jest.fn<
   (request?: MediaInfoApiGetPostedPlaybackInfoRequest) => Promise<{
     data: {
@@ -124,6 +140,7 @@ const authenticateWithQuickConnect = jest.fn<
 const api = { accessToken: '', basePath: 'https://jellyfin.example.test' } as unknown as JellyfinApi;
 
 const JellyfinMock = Jellyfin as unknown as jest.Mock;
+const getImageApiMock = getImageApi as unknown as jest.Mock;
 const getItemsApiMock = getItemsApi as unknown as jest.Mock;
 const getMediaInfoApiMock = getMediaInfoApi as unknown as jest.Mock;
 const getQuickConnectApiMock = getQuickConnectApi as unknown as jest.Mock;
@@ -136,6 +153,7 @@ beforeEach(() => {
 
   JellyfinMock.mockImplementation(() => ({ createApi }));
   createApi.mockReturnValue(api);
+  getImageApiMock.mockReturnValue({ getItemBackdropImageUrls, getItemImageUrl });
   getItemsApiMock.mockReturnValue({ getItems });
   getMediaInfoApiMock.mockReturnValue({ getPostedPlaybackInfo });
   getSystemApiMock.mockReturnValue({ getPublicSystemInfo });
@@ -155,9 +173,24 @@ beforeEach(() => {
   });
   getItems.mockResolvedValue({
     data: {
-      Items: [{ Id: 'item-1', Name: 'Tagged Feature' }],
+      Items: [
+        {
+          Id: 'item-1',
+          ImageTags: { Primary: 'primary-tag' },
+          Name: 'Tagged Feature',
+          ParentBackdropImageTags: ['show-backdrop-tag'],
+          ParentBackdropItemId: 'show-1',
+          RunTimeTicks: 13_800_000_000,
+          SeriesName: 'Babar',
+          Type: 'Episode',
+        },
+      ],
     },
   });
+  getItemBackdropImageUrls.mockReturnValue([
+    'https://jellyfin.example.test/Items/show-1/Images/Backdrop?tag=show-backdrop-tag',
+  ]);
+  getItemImageUrl.mockReturnValue('https://jellyfin.example.test/Items/item-1/Images/Primary?tag=primary-tag');
   getPostedPlaybackInfo.mockResolvedValue({
     data: {
       MediaSources: [{ TranscodingUrl: 'https://jellyfin.example.test/videos/item-1/master.m3u8' }],
@@ -264,13 +297,24 @@ it('clears memory-only access token state', () => {
 });
 
 it('finds the first meercast-tagged video using server default order', async () => {
-  await expect(findFirstTaggedVideo(api, 'user-1')).resolves.toEqual({
-    Id: 'item-1',
-    Name: 'Tagged Feature',
-  });
+  await expect(findFirstTaggedVideo(api, 'user-1')).resolves.toEqual(
+    expect.objectContaining({
+      Id: 'item-1',
+      ImageTags: { Primary: 'primary-tag' },
+      Name: 'Tagged Feature',
+      ParentBackdropImageTags: ['show-backdrop-tag'],
+      ParentBackdropItemId: 'show-1',
+      RunTimeTicks: 13_800_000_000,
+      SeriesName: 'Babar',
+      Type: 'Episode',
+    }),
+  );
 
   expect(getItemsApiMock).toHaveBeenCalledWith(api);
   expect(getItems).toHaveBeenCalledWith({
+    enableImages: true,
+    enableImageTypes: ['Primary', 'Backdrop'],
+    imageTypeLimit: 1,
     includeItemTypes: ['Movie', 'Episode', 'Video', 'MusicVideo', 'Trailer'],
     limit: 1,
     mediaTypes: ['Video'],
@@ -288,21 +332,72 @@ it('finds the first meercast-tagged video using server default order', async () 
   expect(request.sortOrder).toBeUndefined();
 });
 
-it('rejects when no meercast-tagged video exists', async () => {
-  getItems.mockResolvedValueOnce({ data: { Items: [] } });
+it('allows missing backdrop metadata on a meercast-tagged video', async () => {
+  getItems.mockResolvedValueOnce({
+    data: {
+      Items: [{ Id: 'item-1', Name: 'Tagged Feature', Type: 'Episode' }],
+    },
+  });
 
-  await expect(findFirstTaggedVideo(api, 'user-1')).rejects.toThrow('No meercast video found.');
+  await expect(findFirstTaggedVideo(api, 'user-1')).resolves.toEqual(
+    expect.objectContaining({
+      Id: 'item-1',
+      Name: 'Tagged Feature',
+    }),
+  );
+});
+
+it('keeps the tagged query without explicit sort', async () => {
+  await findFirstTaggedVideo(api, 'user-1');
+
+  const request = getItems.mock.calls[0][0];
+
+  if (!request) {
+    throw new Error('Expected getItems to be called with a request.');
+  }
+
+  expect(request.sortBy).toBeUndefined();
+  expect(request.sortOrder).toBeUndefined();
 });
 
 it('requires a transcoding URL for playback', async () => {
-  await expect(getPlaybackSource(api, { Id: 'item-1', Name: 'Tagged Feature' }, 'user-1')).resolves.toEqual({
+  await expect(
+    getPlaybackSource(
+      api,
+      {
+        Id: 'item-1',
+        ImageTags: { Primary: 'primary-tag' },
+        Name: 'Tagged Feature',
+        ParentBackdropImageTags: ['show-backdrop-tag'],
+        ParentBackdropItemId: 'show-1',
+        RunTimeTicks: 13_800_000_000,
+        SeriesName: 'Babar',
+        Type: 'Episode',
+      },
+      'user-1',
+    ),
+  ).resolves.toEqual({
+    backdropUri: 'https://jellyfin.example.test/Items/show-1/Images/Backdrop?tag=show-backdrop-tag',
     itemId: 'item-1',
     playSessionId: 'play-session-1',
+    runtimeLabel: '23 min',
+    seriesName: 'Babar',
+    thumbnailUri: 'https://jellyfin.example.test/Items/item-1/Images/Primary?tag=primary-tag',
     title: 'Tagged Feature',
     uri: 'https://jellyfin.example.test/videos/item-1/master.m3u8',
   });
 
   expect(getMediaInfoApiMock).toHaveBeenCalledWith(api);
+  expect(getImageApiMock).toHaveBeenCalledWith(api);
+  expect(getItemBackdropImageUrls).toHaveBeenCalledWith({
+    Id: 'item-1',
+    ParentBackdropImageTags: ['show-backdrop-tag'],
+    ParentBackdropItemId: 'show-1',
+  });
+  expect(getItemImageUrl).toHaveBeenCalledWith(
+    expect.objectContaining({ Id: 'item-1', ImageTags: { Primary: 'primary-tag' } }),
+    'Primary',
+  );
   expect(getPostedPlaybackInfo).toHaveBeenCalledWith({
     enableDirectPlay: false,
     enableDirectStream: false,
@@ -310,6 +405,44 @@ it('requires a transcoding URL for playback', async () => {
     itemId: 'item-1',
     userId: 'user-1',
   });
+});
+
+it('does not use episode backdrop as a fallback for episode preview', async () => {
+  await getPlaybackSource(
+    api,
+    {
+      BackdropImageTags: ['episode-backdrop-tag'],
+      Id: 'item-1',
+      Name: 'Tagged Feature',
+      ParentBackdropImageTags: null,
+      ParentBackdropItemId: null,
+      Type: 'Episode',
+    },
+    'user-1',
+  );
+
+  expect(getItemBackdropImageUrls).toHaveBeenCalledWith({
+    Id: 'item-1',
+    ParentBackdropImageTags: null,
+    ParentBackdropItemId: null,
+  });
+});
+
+it('allows playback when no show backdrop URL exists', async () => {
+  getItemBackdropImageUrls.mockReturnValueOnce([]);
+
+  await expect(getPlaybackSource(api, { Id: 'item-1', Name: 'Tagged Feature', Type: 'Episode' }, 'user-1')).resolves.toEqual(
+    expect.objectContaining({
+      backdropUri: null,
+      title: 'Tagged Feature',
+    }),
+  );
+});
+
+it('rejects when no meercast-tagged video exists', async () => {
+  getItems.mockResolvedValueOnce({ data: { Items: [] } });
+
+  await expect(findFirstTaggedVideo(api, 'user-1')).rejects.toThrow('No meercast video found.');
 });
 
 it('rejects playback when Jellyfin does not return a transcoding URL', async () => {

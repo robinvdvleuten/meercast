@@ -13,6 +13,7 @@ import {
   pollQuickConnect,
   startQuickConnect,
 } from '../jellyfin/client';
+import { useMedia } from '../app/context/media';
 import { useSession } from '../app/context/session';
 
 const QUICK_CONNECT_POLL_INTERVAL_MS = 2_000;
@@ -54,7 +55,12 @@ export type ServerSetup = {
   state: ServerSetupState;
 };
 
-export function useServerSetup(): ServerSetup {
+type ServerSetupOptions = {
+  onAuthenticated?: () => void;
+};
+
+export function useServerSetup({ onAuthenticated }: ServerSetupOptions = {}): ServerSetup {
+  const { clearCurrent } = useMedia();
   const { clearSession, setSession } = useSession();
   const [serverUrl, setServerUrl] = useState('');
   const [status, setStatus] = useState<ServerSetupStatus>('editingServer');
@@ -77,11 +83,12 @@ export function useServerSetup(): ServerSetup {
   const fail = useCallback(
     (nextMessage: string) => {
       stopPolling();
+      clearCurrent();
       clearSession();
       setStatus('failed');
       setMessage(nextMessage);
     },
-    [clearSession, stopPolling],
+    [clearCurrent, clearSession, stopPolling],
   );
 
   const scheduleQuickConnectPoll = useCallback(
@@ -110,6 +117,7 @@ export function useServerSetup(): ServerSetup {
 
           if (!authenticatedUserId || authenticatedUserId !== expectedUser.Id) {
             clearAccessToken(api);
+            clearCurrent();
             clearSession();
             fail(
               `Quick Connect was authorized as ${authenticatedUser?.Name ?? 'another user'}, not ${
@@ -129,12 +137,13 @@ export function useServerSetup(): ServerSetup {
           });
           setStatus('authenticated');
           setMessage(null);
+          onAuthenticated?.();
         } catch (error) {
           fail(error instanceof Error ? error.message : 'Quick Connect failed.');
         }
       }, QUICK_CONNECT_POLL_INTERVAL_MS);
     },
-    [clearSession, fail, setSession, stopPolling],
+    [clearCurrent, clearSession, fail, onAuthenticated, setSession, stopPolling],
   );
 
   useEffect(() => stopPolling, [stopPolling]);
@@ -143,6 +152,7 @@ export function useServerSetup(): ServerSetup {
     const nextServerUrl = serverUrlOverride ?? serverUrl;
 
     stopPolling();
+    clearCurrent();
     clearSession();
     setServerUrl(nextServerUrl);
     setStatus('loadingServer');
@@ -160,7 +170,7 @@ export function useServerSetup(): ServerSetup {
     } catch (error) {
       fail(error instanceof Error ? error.message : 'Unable to reach the Jellyfin server.');
     }
-  }, [clearSession, fail, serverUrl, stopPolling]);
+  }, [clearCurrent, clearSession, fail, serverUrl, stopPolling]);
 
   const startQuickConnectForUser = useCallback(async (user: PublicUser) => {
     if (!connectedServer) {
@@ -203,13 +213,14 @@ export function useServerSetup(): ServerSetup {
 
   const editServer = useCallback(() => {
     stopPolling();
+    clearCurrent();
     clearSession();
     setStatus('editingServer');
     setConnectedServer(null);
     setSelectedUser(null);
     setQuickConnectSession(null);
     setMessage(null);
-  }, [clearSession, stopPolling]);
+  }, [clearCurrent, clearSession, stopPolling]);
 
   return {
     actions: {

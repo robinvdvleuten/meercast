@@ -1,0 +1,160 @@
+import { type Href, useRouter } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Image, ImageBackground, Pressable, Text, View } from 'react-native';
+
+import { useMedia } from './context/media';
+import { useSession } from './context/session';
+import { styles } from './styles';
+import { findFirstTaggedVideo, getPlaybackSource } from '../jellyfin/client';
+
+const AUTH_ROUTE = '/' as Href;
+const PLAY_ROUTE = '/play' as Href;
+
+type PreviewState = { status: 'loading' } | { message: string; status: 'failed' } | { status: 'ready' };
+
+export default function PreviewScreen() {
+  const router = useRouter();
+  const { clearCurrent, current, setCurrent } = useMedia();
+  const { clearSession, session } = useSession();
+  const currentItemId = current?.itemId;
+  const [focusedControl, setFocusedControl] = useState<string | null>(null);
+  const [previewState, setPreviewState] = useState<PreviewState>({ status: 'loading' });
+
+  useEffect(() => {
+    if (!session) {
+      clearCurrent();
+      router.replace(AUTH_ROUTE);
+      return;
+    }
+
+    if (currentItemId) {
+      setPreviewState({ status: 'ready' });
+      return;
+    }
+
+    let isCurrent = true;
+    const activeSession = session;
+
+    async function loadMeercastVideo() {
+      setPreviewState({ status: 'loading' });
+
+      try {
+        const item = await findFirstTaggedVideo(activeSession.api, activeSession.user.Id);
+        const source = await getPlaybackSource(activeSession.api, item, activeSession.user.Id);
+
+        if (isCurrent) {
+          setCurrent(source);
+          setPreviewState({ status: 'ready' });
+        }
+      } catch (error) {
+        if (isCurrent) {
+          clearCurrent();
+          setPreviewState({
+            message: error instanceof Error ? error.message : 'Unable to load the meercast video.',
+            status: 'failed',
+          });
+        }
+      }
+    }
+
+    void loadMeercastVideo();
+
+    return () => {
+      isCurrent = false;
+    };
+  }, [clearCurrent, currentItemId, router, session, setCurrent]);
+
+  const changeServer = () => {
+    clearCurrent();
+    clearSession();
+    router.replace(AUTH_ROUTE);
+  };
+
+  const content = (
+    <View style={styles.heroOverlay}>
+      <Text style={styles.heroTitle}>Meercast</Text>
+
+      <View style={styles.previewCard}>
+        {previewState.status === 'loading' ? (
+          <View style={styles.statusRow}>
+            <ActivityIndicator color="#ffffff" />
+            <Text style={styles.mutedText}>Loading meercast video...</Text>
+          </View>
+        ) : null}
+
+        {previewState.status === 'failed' ? <Text style={styles.errorText}>{previewState.message}</Text> : null}
+
+        {previewState.status === 'ready' && current ? (
+          <>
+            {current.thumbnailUri ? (
+              <Image
+                accessibilityLabel={`${current.title} thumbnail`}
+                source={{ uri: current.thumbnailUri }}
+                style={styles.previewThumbnail}
+              />
+            ) : null}
+            <View style={styles.previewDetails}>
+              {current.seriesName ? <Text style={styles.previewMeta}>{current.seriesName}</Text> : null}
+              <Text style={styles.previewTitle}>{current.title}</Text>
+              {current.runtimeLabel ? <Text style={styles.previewMeta}>{current.runtimeLabel}</Text> : null}
+            </View>
+          </>
+        ) : null}
+      </View>
+
+      <View style={styles.actions}>
+        {previewState.status === 'ready' && current ? (
+          <Pressable
+            accessibilityRole="button"
+            focusable
+            hasTVPreferredFocus
+            onBlur={() => {
+              setFocusedControl((currentFocus) => (currentFocus === 'play' ? null : currentFocus));
+            }}
+            onFocus={() => {
+              setFocusedControl('play');
+            }}
+            onPress={() => {
+              router.push(PLAY_ROUTE);
+            }}
+            style={[styles.primaryButton, focusedControl === 'play' ? styles.focusedControl : null]}
+          >
+            <Text style={styles.primaryButtonText}>Play</Text>
+          </Pressable>
+        ) : null}
+
+        <Pressable
+          accessibilityRole="button"
+          focusable
+          onBlur={() => {
+            setFocusedControl((currentFocus) => (currentFocus === 'change-server' ? null : currentFocus));
+          }}
+          onFocus={() => {
+            setFocusedControl('change-server');
+          }}
+          onPress={changeServer}
+          style={[styles.secondaryButton, focusedControl === 'change-server' ? styles.focusedControl : null]}
+        >
+          <Text style={styles.secondaryButtonText}>Change server</Text>
+        </Pressable>
+      </View>
+      <StatusBar style="light" />
+    </View>
+  );
+
+  if (current?.backdropUri) {
+    return (
+      <ImageBackground
+        accessibilityLabel="Show backdrop"
+        resizeMode="cover"
+        source={{ uri: current.backdropUri }}
+        style={styles.heroBackground}
+      >
+        {content}
+      </ImageBackground>
+    );
+  }
+
+  return <View style={styles.heroBackground}>{content}</View>;
+}

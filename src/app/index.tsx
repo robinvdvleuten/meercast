@@ -1,16 +1,22 @@
 import { StatusBar } from 'expo-status-bar';
+import { type Href, useRouter } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
 
-import { MeercastPlayback } from './components/MeercastPlayback';
 import { ServerUrlInput } from './components/ServerUrlInput';
-import { useSession } from './context/session';
 import { styles } from './styles';
 import { useServerSetup } from '../hooks/useServerSetup';
 
+const PREVIEW_ROUTE = '/preview' as Href;
+
 export default function HomeScreen() {
-  const { actions, state } = useServerSetup();
-  const { session } = useSession();
+  const router = useRouter();
+  const showPreview = useCallback(() => {
+    router.replace(PREVIEW_ROUTE);
+  }, [router]);
+  const { actions, state } = useServerSetup({
+    onAuthenticated: showPreview,
+  });
   const [focusedControl, setFocusedControl] = useState<string | null>(null);
   const canEditServer = state.status === 'editingServer' || state.status === 'failed';
   const serverUrlDraftRef = useRef(state.serverUrl);
@@ -110,14 +116,6 @@ export default function HomeScreen() {
                 <ActivityIndicator color="#ffffff" />
                 <Text style={styles.mutedText}>Waiting for authorization...</Text>
               </View>
-            </View>
-          ) : null}
-
-          {state.status === 'authenticated' ? (
-            <View style={styles.quickConnectPanel}>
-              <Text style={styles.successText}>Connected as {session?.user.Name ?? 'Jellyfin user'}</Text>
-              <Text style={styles.mutedText}>Your Quick Connect session is stored in memory for this run.</Text>
-              <MeercastPlayback />
             </View>
           ) : null}
 
