@@ -16,9 +16,9 @@ import {
   clearAccessToken,
   createJellyfinApi,
   findFirstTaggedVideo,
-  findNextTaggedVideo,
   getPlaybackSource,
   getPublicUsers,
+  getRankedNextPlaybackSource,
   getServerInfo,
   normalizeServerUrl,
   pollQuickConnect,
@@ -101,8 +101,14 @@ const getItems = jest.fn<
         ParentBackdropItemId?: string | null;
         ParentIndexNumber?: number | null;
         RunTimeTicks?: number | null;
+        SeriesId?: string | null;
         SeriesName?: string | null;
         Type?: string;
+        UserData?: {
+          LastPlayedDate?: string | null;
+          PlayCount?: number;
+          PlaybackPositionTicks?: number;
+        };
       }[];
     };
   }>
@@ -409,33 +415,51 @@ it("keeps the tagged query without explicit sort", async () => {
   expect(request.sortOrder).toBeUndefined();
 });
 
-it("finds the next meercast-tagged video using server default order", async () => {
+it("resolves the ranked next meercast-tagged playback source", async () => {
   getItems.mockResolvedValueOnce({
     data: {
       Items: [
-        { Id: "item-1", Name: "Tagged Feature", Type: "Episode" },
+        {
+          Id: "item-1",
+          Name: "Tagged Feature",
+          SeriesId: "show-1",
+          Type: "Episode",
+        },
         {
           Id: "item-2",
-          ImageTags: { Primary: "next-primary-tag" },
-          Name: "Next Feature",
+          Name: "Same Show Feature",
+          SeriesId: "show-1",
           Type: "Episode",
+          UserData: { PlayCount: 0 },
+        },
+        {
+          Id: "item-3",
+          ImageTags: { Primary: "ranked-primary-tag" },
+          Name: "Ranked Feature",
+          SeriesId: "show-2",
+          Type: "Episode",
+          UserData: {
+            LastPlayedDate: "2026-01-01T12:00:00.000Z",
+            PlayCount: 4,
+          },
         },
       ],
     },
   });
 
-  await expect(findNextTaggedVideo(api, "user-1", "item-1")).resolves.toEqual(
+  await expect(
+    getRankedNextPlaybackSource(api, "user-1", "item-1"),
+  ).resolves.toEqual(
     expect.objectContaining({
-      Id: "item-2",
-      ImageTags: { Primary: "next-primary-tag" },
-      Name: "Next Feature",
-      Type: "Episode",
+      itemId: "item-3",
+      title: "Ranked Feature",
     }),
   );
 
   expect(getItems).toHaveBeenCalledWith({
     enableImages: true,
     enableImageTypes: ["Primary", "Backdrop"],
+    enableUserData: true,
     imageTypeLimit: 1,
     includeItemTypes: ["Movie", "Episode", "Video", "MusicVideo", "Trailer"],
     limit: 25,
@@ -452,9 +476,113 @@ it("finds the next meercast-tagged video using server default order", async () =
 
   expect(request.sortBy).toBeUndefined();
   expect(request.sortOrder).toBeUndefined();
+  expect(getPostedPlaybackInfo).toHaveBeenCalledWith({
+    enableDirectPlay: false,
+    enableDirectStream: false,
+    enableTranscoding: true,
+    itemId: "item-3",
+    userId: "user-1",
+  });
 });
 
-it("returns null when the current tagged video is not in the next lookup page", async () => {
+it("maps tagged queue candidate play history fields", async () => {
+  getItems.mockResolvedValueOnce({
+    data: {
+      Items: [
+        {
+          Id: "item-1",
+          Name: "Tagged Feature",
+          SeriesId: "show-1",
+          Type: "Episode",
+        },
+        {
+          Id: "item-2",
+          Name: "Never Played",
+          SeriesId: "show-2",
+          Type: "Episode",
+          UserData: { PlayCount: 0 },
+        },
+        {
+          Id: "item-3",
+          Name: "Played Before",
+          SeriesId: "show-3",
+          Type: "Episode",
+          UserData: {
+            LastPlayedDate: "2026-01-01T12:00:00.000Z",
+            PlayCount: 1,
+          },
+        },
+      ],
+    },
+  });
+
+  await expect(
+    getRankedNextPlaybackSource(api, "user-1", "item-1"),
+  ).resolves.toEqual(expect.objectContaining({ itemId: "item-2" }));
+});
+
+it("prefers unfinished tagged queue candidates", async () => {
+  getItems.mockResolvedValueOnce({
+    data: {
+      Items: [
+        {
+          Id: "item-1",
+          Name: "Tagged Feature",
+          SeriesId: "show-1",
+          Type: "Episode",
+        },
+        {
+          Id: "item-2",
+          Name: "Never Played",
+          SeriesId: "show-2",
+          Type: "Episode",
+          UserData: { PlayCount: 0 },
+        },
+        {
+          Id: "item-3",
+          Name: "Unfinished",
+          SeriesId: "show-1",
+          Type: "Episode",
+          UserData: {
+            PlaybackPositionTicks: 120_000_000,
+            PlayCount: 1,
+          },
+        },
+      ],
+    },
+  });
+
+  await expect(
+    getRankedNextPlaybackSource(api, "user-1", "item-1"),
+  ).resolves.toEqual(expect.objectContaining({ itemId: "item-3" }));
+});
+
+it("excludes the active tagged item from ranked candidates", async () => {
+  getItems.mockResolvedValueOnce({
+    data: {
+      Items: [
+        {
+          Id: "item-1",
+          Name: "Tagged Feature",
+          SeriesId: "show-1",
+          Type: "Episode",
+        },
+        {
+          Id: "item-2",
+          Name: "Next Feature",
+          SeriesId: "show-2",
+          Type: "Episode",
+        },
+      ],
+    },
+  });
+
+  await expect(
+    getRankedNextPlaybackSource(api, "user-1", "item-1"),
+  ).resolves.toEqual(expect.objectContaining({ itemId: "item-2" }));
+});
+
+it("returns null when the active item is not in the tagged queue page", async () => {
   getItems.mockResolvedValueOnce({
     data: {
       Items: [{ Id: "item-2", Name: "Next Feature", Type: "Episode" }],
@@ -462,11 +590,11 @@ it("returns null when the current tagged video is not in the next lookup page", 
   });
 
   await expect(
-    findNextTaggedVideo(api, "user-1", "item-1"),
+    getRankedNextPlaybackSource(api, "user-1", "item-1"),
   ).resolves.toBeNull();
 });
 
-it("returns null when the current tagged video is last", async () => {
+it("returns null when no ranked tagged candidate is available", async () => {
   getItems.mockResolvedValueOnce({
     data: {
       Items: [{ Id: "item-1", Name: "Tagged Feature", Type: "Episode" }],
@@ -474,7 +602,7 @@ it("returns null when the current tagged video is last", async () => {
   });
 
   await expect(
-    findNextTaggedVideo(api, "user-1", "item-1"),
+    getRankedNextPlaybackSource(api, "user-1", "item-1"),
   ).resolves.toBeNull();
 });
 

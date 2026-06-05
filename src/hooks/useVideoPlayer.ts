@@ -18,6 +18,7 @@ const UP_NEXT_REMAINING_SECONDS = 30;
 type VideoPlayerOptions = {
   api: JellyfinApi;
   media: PlaybackSource;
+  onNaturalEnd?: () => void;
 };
 
 type VideoPlayerState = {
@@ -33,10 +34,12 @@ function ignoreReportingFailure(promise: Promise<void>) {
 export function useVideoPlayer({
   api,
   media,
+  onNaturalEnd,
 }: VideoPlayerOptions): VideoPlayerState {
   const lastPositionSecondsRef = useRef(0);
   const hasReportedStartRef = useRef(false);
   const hasReportedStoppedRef = useRef(false);
+  const hasHandledNaturalEndRef = useRef(false);
   const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null);
 
   const player = useExpoVideoPlayer(
@@ -124,6 +127,13 @@ export function useVideoPlayer({
 
   useEventListener(player, "playToEnd", () => {
     reportStoppedOnce(false);
+
+    if (hasHandledNaturalEndRef.current) {
+      return;
+    }
+
+    hasHandledNaturalEndRef.current = true;
+    onNaturalEnd?.();
   });
 
   useEffect(

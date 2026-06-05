@@ -1,14 +1,13 @@
 import { type Href, useRouter } from "expo-router";
 import { VideoView } from "expo-video";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Image, Pressable, Text, View } from "react-native";
 
 import { useMedia } from "./context/media";
 import { useSession } from "./context/session";
 import { styles } from "./styles";
 import {
-  findNextTaggedVideo,
-  getPlaybackSource,
+  getRankedNextPlaybackSource,
   type JellyfinApi,
   type PlaybackSource,
 } from "../jellyfin/client";
@@ -72,21 +71,39 @@ function PlaybackPlayer({
     sourceItemId: media.itemId,
     status: "empty",
   });
-  const { isNearEnd, player } = useVideoPlayer({ api, media });
   const nextMedia =
     nextMediaState.sourceItemId === media.itemId &&
     nextMediaState.status === "ready"
       ? nextMediaState.media
       : null;
+  const nextMediaRef = useRef<PlaybackSource | null>(nextMedia);
+
+  useEffect(() => {
+    nextMediaRef.current = nextMedia;
+  }, [nextMedia]);
+
+  const { isNearEnd, player } = useVideoPlayer({
+    api,
+    media,
+    onNaturalEnd: () => {
+      if (nextMediaRef.current) {
+        onPlayNext(nextMediaRef.current);
+      }
+    },
+  });
 
   useEffect(() => {
     let isCurrent = true;
 
     async function loadNextMedia() {
       try {
-        const nextItem = await findNextTaggedVideo(api, userId, media.itemId);
+        const source = await getRankedNextPlaybackSource(
+          api,
+          userId,
+          media.itemId,
+        );
 
-        if (!nextItem) {
+        if (!source) {
           if (isCurrent) {
             setNextMediaState({
               sourceItemId: media.itemId,
@@ -95,8 +112,6 @@ function PlaybackPlayer({
           }
           return;
         }
-
-        const source = await getPlaybackSource(api, nextItem, userId);
 
         if (isCurrent) {
           setNextMediaState({

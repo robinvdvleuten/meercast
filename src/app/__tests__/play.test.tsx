@@ -4,8 +4,7 @@ import { screen, userEvent, waitFor } from "@testing-library/react-native";
 import {
   defaultMedia,
   emitVideoEvent,
-  findNextTaggedVideoMock,
-  getPlaybackSourceMock,
+  getRankedNextPlaybackSourceMock,
   mockRouter,
   mockVideoPlay,
   reportPlaybackProgressMock,
@@ -28,33 +27,28 @@ it("starts the current media", async () => {
   expect(mockVideoPlay).toHaveBeenCalled();
 });
 
-it("loads next media from the authenticated session", async () => {
+it("loads ranked next media from the authenticated session", async () => {
   renderWithSession(<PlayScreen />, defaultMedia);
 
   await screen.findByLabelText("Playing Tagged Feature");
 
   await waitFor(() => {
-    expect(findNextTaggedVideoMock).toHaveBeenCalledWith(
+    expect(getRankedNextPlaybackSourceMock).toHaveBeenCalledWith(
       expect.anything(),
       "user-1",
       "item-1",
     );
   });
-  expect(getPlaybackSourceMock).toHaveBeenCalledWith(
-    expect.anything(),
-    expect.objectContaining({ Id: "item-2" }),
-    "user-1",
-  );
 });
 
 it("does not show up next before the final 30 seconds", async () => {
   renderWithSession(<PlayScreen />, defaultMedia);
   await screen.findByLabelText("Playing Tagged Feature");
   await waitFor(() => {
-    expect(getPlaybackSourceMock).toHaveBeenCalledWith(
+    expect(getRankedNextPlaybackSourceMock).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ Id: "item-2" }),
       "user-1",
+      "item-1",
     );
   });
 
@@ -67,10 +61,10 @@ it("shows the up next tile near the end with tvOS focus props", async () => {
   renderWithSession(<PlayScreen />, defaultMedia);
   await screen.findByLabelText("Playing Tagged Feature");
   await waitFor(() => {
-    expect(getPlaybackSourceMock).toHaveBeenCalledWith(
+    expect(getRankedNextPlaybackSourceMock).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ Id: "item-2" }),
       "user-1",
+      "item-1",
     );
   });
 
@@ -96,10 +90,10 @@ it("plays the next media when pressing the up next tile", async () => {
   renderWithSession(<PlayScreen />, defaultMedia);
   await screen.findByLabelText("Playing Tagged Feature");
   await waitFor(() => {
-    expect(getPlaybackSourceMock).toHaveBeenCalledWith(
+    expect(getRankedNextPlaybackSourceMock).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ Id: "item-2" }),
       "user-1",
+      "item-1",
     );
   });
 
@@ -112,8 +106,27 @@ it("plays the next media when pressing the up next tile", async () => {
   expect(mockVideoPlay.mock.calls.length).toBeGreaterThanOrEqual(2);
 });
 
-it("hides up next when the next lookup fails", async () => {
-  findNextTaggedVideoMock.mockRejectedValueOnce(new Error("Lookup failed"));
+it("autoplays ranked next media when the current video ends naturally", async () => {
+  renderWithSession(<PlayScreen />, defaultMedia);
+  await screen.findByLabelText("Playing Tagged Feature");
+  await waitFor(() => {
+    expect(getRankedNextPlaybackSourceMock).toHaveBeenCalledWith(
+      expect.anything(),
+      "user-1",
+      "item-1",
+    );
+  });
+
+  emitVideoEvent("timeUpdate", { currentTime: 100 });
+  emitVideoEvent("playToEnd", undefined);
+
+  expect(await screen.findByLabelText("Playing Next Feature")).toBeTruthy();
+});
+
+it("hides up next when the ranked lookup fails", async () => {
+  getRankedNextPlaybackSourceMock.mockRejectedValueOnce(
+    new Error("Lookup failed"),
+  );
 
   renderWithSession(<PlayScreen />, defaultMedia);
   await screen.findByLabelText("Playing Tagged Feature");
@@ -121,14 +134,14 @@ it("hides up next when the next lookup fails", async () => {
   emitVideoEvent("timeUpdate", { currentTime: 72 });
 
   await waitFor(() => {
-    expect(findNextTaggedVideoMock).toHaveBeenCalled();
+    expect(getRankedNextPlaybackSourceMock).toHaveBeenCalled();
   });
   expect(screen.queryByText("Up Next")).toBeNull();
   expect(screen.getByLabelText("Playing Tagged Feature")).toBeTruthy();
 });
 
-it("hides up next when no next tagged video exists", async () => {
-  findNextTaggedVideoMock.mockResolvedValueOnce(null);
+it("keeps current end behavior when no ranked next media exists", async () => {
+  getRankedNextPlaybackSourceMock.mockResolvedValueOnce(null);
 
   renderWithSession(<PlayScreen />, defaultMedia);
   await screen.findByLabelText("Playing Tagged Feature");
@@ -136,9 +149,13 @@ it("hides up next when no next tagged video exists", async () => {
   emitVideoEvent("timeUpdate", { currentTime: 72 });
 
   await waitFor(() => {
-    expect(findNextTaggedVideoMock).toHaveBeenCalled();
+    expect(getRankedNextPlaybackSourceMock).toHaveBeenCalled();
   });
   expect(screen.queryByText("Up Next")).toBeNull();
+
+  emitVideoEvent("playToEnd", undefined);
+
+  expect(screen.getByLabelText("Playing Tagged Feature")).toBeTruthy();
 });
 
 it("reports playback start once on first playing event", async () => {
@@ -195,6 +212,7 @@ it("reports paused and resumed progress", async () => {
 });
 
 it("reports playback stopped once when the video ends", async () => {
+  getRankedNextPlaybackSourceMock.mockResolvedValueOnce(null);
   const { unmount } = renderWithSession(<PlayScreen />, defaultMedia);
   await screen.findByLabelText("Playing Tagged Feature");
 

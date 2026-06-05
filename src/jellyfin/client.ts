@@ -10,6 +10,7 @@ import type { PlaybackStartInfo } from "@jellyfin/sdk/lib/generated-client/model
 import type { PlaybackStopInfo } from "@jellyfin/sdk/lib/generated-client/models/playback-stop-info";
 import type { PublicSystemInfo } from "@jellyfin/sdk/lib/generated-client/models/public-system-info";
 import type { QuickConnectResult } from "@jellyfin/sdk/lib/generated-client/models/quick-connect-result";
+import type { UserItemDataDto } from "@jellyfin/sdk/lib/generated-client/models/user-item-data-dto";
 import type { UserDto } from "@jellyfin/sdk/lib/generated-client/models/user-dto";
 import { getImageApi } from "@jellyfin/sdk/lib/utils/api/image-api";
 import { getQuickConnectApi } from "@jellyfin/sdk/lib/utils/api/quick-connect-api";
@@ -19,6 +20,8 @@ import { getPlaystateApi } from "@jellyfin/sdk/lib/utils/api/playstate-api";
 import { getSystemApi } from "@jellyfin/sdk/lib/utils/api/system-api";
 import { getUserApi } from "@jellyfin/sdk/lib/utils/api/user-api";
 import Constants from "expo-constants";
+
+import { rankPlaybackCandidates } from "../playback/PlaybackCandidateRanker";
 
 const DEVELOPMENT_DEVICE_ID = "meercast-demo-device";
 
@@ -36,8 +39,10 @@ export type TaggedVideoItem = Pick<
   | "ParentBackdropItemId"
   | "ParentIndexNumber"
   | "RunTimeTicks"
+  | "SeriesId"
   | "SeriesName"
   | "Type"
+  | "UserData"
 >;
 export type QuickConnectSession = {
   code: string;
@@ -208,19 +213,46 @@ function toTaggedVideoItem(item: BaseItemDto): TaggedVideoItem {
     ParentBackdropItemId: item.ParentBackdropItemId,
     ParentIndexNumber: item.ParentIndexNumber,
     RunTimeTicks: item.RunTimeTicks,
+    SeriesId: item.SeriesId,
     SeriesName: item.SeriesName,
     Type: item.Type,
+    UserData: item.UserData,
   };
 }
 
-export async function findNextTaggedVideo(
+function toPlaybackCandidate(item: TaggedVideoItem): {
+  id: string;
+  item: TaggedVideoItem;
+  lastPlayedDate?: string | null;
+  playCount?: number | null;
+  playbackPositionTicks?: number | null;
+  seriesId?: string | null;
+} | null {
+  if (!item.Id) {
+    return null;
+  }
+
+  const userData: UserItemDataDto | undefined = item.UserData;
+
+  return {
+    id: item.Id,
+    item,
+    lastPlayedDate: userData?.LastPlayedDate,
+    playCount: userData?.PlayCount,
+    playbackPositionTicks: userData?.PlaybackPositionTicks,
+    seriesId: item.SeriesId,
+  };
+}
+
+export async function getRankedNextPlaybackSource(
   api: JellyfinApi,
   userId: string,
   currentItemId: string,
   tag = "meercast",
-): Promise<TaggedVideoItem | null> {
+): Promise<PlaybackSource | null> {
   const { data } = await getItemsApi(api).getItems({
     includeItemTypes: MEERCAST_VIDEO_ITEM_TYPES,
+    enableUserData: true,
     enableImages: true,
     enableImageTypes: PREVIEW_IMAGE_TYPES,
     imageTypeLimit: 1,
@@ -230,16 +262,23 @@ export async function findNextTaggedVideo(
     tags: [tag],
     userId,
   });
-  const items = data.Items ?? [];
-  const currentIndex = items.findIndex((item) => item.Id === currentItemId);
+  const items = (data.Items ?? []).map(toTaggedVideoItem);
+  const activeItem = items.find((item) => item.Id === currentItemId);
+  const activeCandidate = activeItem ? toPlaybackCandidate(activeItem) : null;
 
-  if (currentIndex < 0) {
+  if (!activeCandidate) {
     return null;
   }
 
-  const nextItem = items[currentIndex + 1];
+  const candidates = items
+    .filter((item) => item.Id !== currentItemId)
+    .map(toPlaybackCandidate)
+    .filter((candidate) => candidate !== null);
+  const rankedCandidate = rankPlaybackCandidates(activeCandidate, candidates);
 
-  return nextItem?.Id ? toTaggedVideoItem(nextItem) : null;
+  return rankedCandidate
+    ? getPlaybackSource(api, rankedCandidate.item, userId)
+    : null;
 }
 
 function formatRuntimeLabel(runTimeTicks?: number | null): string | null {

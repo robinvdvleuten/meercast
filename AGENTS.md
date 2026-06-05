@@ -49,6 +49,27 @@ Jellyfin SDK notes:
 - Quick Connect is a device-login flow, not a public-user API parameter; selected-user matching is app-level validation.
 - Keep server setup UI state and polling orchestration in `src/hooks/useServerSetupFlow.ts`; route components should primarily render state and dispatch actions.
 
+## Playback Architecture And Queue
+
+Playback is local video playback through `expo-video`. Keep preview screens lightweight: preview metadata should not create a player, preflight HLS, or report Jellyfin playstate.
+
+Queue behavior is intentionally split:
+
+- Keep Jellyfin SDK calls and playable-source resolution in `src/jellyfin/client.ts`.
+- Keep candidate ordering in the pure `src/playback/PlaybackCandidateRanker.ts` module.
+- Update the ranker tests when changing queue policy; do not bury queue ordering in route components.
+- If `PlaybackCandidateRanker.ts` changes, keep the ranking policy below in sync.
+
+The current queue policy is stable and deterministic. Rank candidates in this order:
+
+1. Prefer unfinished items, where positive `PlaybackPositionTicks` means resumable.
+2. Prefer items from a different show than the active episode when both items have a `SeriesId`.
+3. Prefer never-played items, where missing or zero `PlayCount` means never played.
+4. Prefer the least-recently-played item by oldest `LastPlayedDate`.
+5. Preserve Jellyfin/tag order for remaining ties.
+
+Items from the same show remain valid fallbacks when no better candidate exists. Do not add random shuffle or remote-control playback paths unless explicitly requested.
+
 ## Testing Conventions
 
 Use Jest with `jest-expo` and React Native Testing Library.

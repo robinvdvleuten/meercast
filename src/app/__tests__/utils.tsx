@@ -12,9 +12,9 @@ import {
   clearAccessToken,
   createJellyfinApi,
   findFirstTaggedVideo,
-  findNextTaggedVideo,
   getPlaybackSource,
   getPublicUsers,
+  getRankedNextPlaybackSource,
   getServerInfo,
   pollQuickConnect,
   reportPlaybackProgress,
@@ -105,9 +105,9 @@ jest.mock("../../jellyfin/client", () => ({
   clearAccessToken: jest.fn(),
   createJellyfinApi: jest.fn(),
   findFirstTaggedVideo: jest.fn(),
-  findNextTaggedVideo: jest.fn(),
   getPlaybackSource: jest.fn(),
   getPublicUsers: jest.fn(),
+  getRankedNextPlaybackSource: jest.fn(),
   getServerInfo: jest.fn(),
   pollQuickConnect: jest.fn(),
   reportPlaybackProgress: jest.fn(),
@@ -119,8 +119,10 @@ jest.mock("../../jellyfin/client", () => ({
 export const api = { accessToken: "" } as unknown as JellyfinApi;
 export const createJellyfinApiMock = jest.mocked(createJellyfinApi);
 export const findFirstTaggedVideoMock = jest.mocked(findFirstTaggedVideo);
-export const findNextTaggedVideoMock = jest.mocked(findNextTaggedVideo);
 export const getPlaybackSourceMock = jest.mocked(getPlaybackSource);
+export const getRankedNextPlaybackSourceMock = jest.mocked(
+  getRankedNextPlaybackSource,
+);
 export const getServerInfoMock = jest.mocked(getServerInfo);
 export const getPublicUsersMock = jest.mocked(getPublicUsers);
 export const startQuickConnectMock = jest.mocked(startQuickConnect);
@@ -188,10 +190,7 @@ export function resetAppRouteMocks() {
     Id: "item-1",
     Name: "Tagged Feature",
   });
-  findNextTaggedVideoMock.mockResolvedValue({
-    Id: "item-2",
-    Name: "Next Feature",
-  });
+  getRankedNextPlaybackSourceMock.mockResolvedValue(nextMedia);
   getPlaybackSourceMock.mockImplementation(async (_api, item) =>
     item.Id === "item-2" ? nextMedia : defaultMedia,
   );
