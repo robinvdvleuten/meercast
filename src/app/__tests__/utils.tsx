@@ -1,5 +1,6 @@
 import { jest } from "@jest/globals";
 import { render } from "@testing-library/react-native";
+import * as SecureStore from "expo-secure-store";
 import { type ReactElement } from "react";
 import { Text } from "react-native";
 
@@ -52,6 +53,14 @@ const mockVideoView = ({
 
 jest.mock("expo-router", () => ({
   useRouter: () => mockRouter,
+}));
+
+jest.mock("expo-secure-store", () => ({
+  __esModule: true,
+  deleteItemAsync: jest.fn(),
+  getItemAsync: jest.fn(),
+  isAvailableAsync: jest.fn(),
+  setItemAsync: jest.fn(),
 }));
 
 jest.mock("expo", () => ({
@@ -115,6 +124,18 @@ export const authenticateQuickConnectMock = jest.mocked(
   authenticateQuickConnect,
 );
 export const clearAccessTokenMock = jest.mocked(clearAccessToken);
+export const mockSecureStoreDeleteItemAsync = jest.mocked(
+  SecureStore.deleteItemAsync,
+);
+export const mockSecureStoreGetItemAsync = jest.mocked(
+  SecureStore.getItemAsync,
+);
+export const mockSecureStoreIsAvailableAsync = jest.mocked(
+  SecureStore.isAvailableAsync,
+);
+export const mockSecureStoreSetItemAsync = jest.mocked(
+  SecureStore.setItemAsync,
+);
 
 export const defaultMedia: CurrentMedia = {
   backdropUri:
@@ -132,6 +153,7 @@ export const defaultMedia: CurrentMedia = {
 
 export function resetAppRouteMocks() {
   jest.clearAllMocks();
+  api.accessToken = "";
   mockVideoPlay.mockClear();
   mockVideoEventListeners.playingChange = [];
   mockVideoEventListeners.playToEnd = [];
@@ -166,6 +188,10 @@ export function resetAppRouteMocks() {
   reportPlaybackProgressMock.mockResolvedValue();
   reportPlaybackStartedMock.mockResolvedValue();
   reportPlaybackStoppedMock.mockResolvedValue();
+  mockSecureStoreDeleteItemAsync.mockResolvedValue(undefined);
+  mockSecureStoreGetItemAsync.mockResolvedValue(null);
+  mockSecureStoreIsAvailableAsync.mockResolvedValue(true);
+  mockSecureStoreSetItemAsync.mockResolvedValue(undefined);
 }
 
 export function emitVideoEvent<TEventName extends MockVideoEventName>(
@@ -196,6 +222,14 @@ export function MediaProbe() {
 }
 
 export function renderWithProviders(ui: ReactElement) {
+  return render(
+    <SessionProvider initialStatus="ready">
+      <MediaProvider>{ui}</MediaProvider>
+    </SessionProvider>,
+  );
+}
+
+export function renderWithSessionRestore(ui: ReactElement) {
   return render(
     <SessionProvider>
       <MediaProvider>{ui}</MediaProvider>

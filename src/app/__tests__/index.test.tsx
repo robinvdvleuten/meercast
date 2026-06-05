@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, jest } from "@jest/globals";
-import { act, screen, userEvent } from "@testing-library/react-native";
+import { act, screen, userEvent, waitFor } from "@testing-library/react-native";
 
 import {
   api,
@@ -12,8 +12,13 @@ import {
   getServerInfoMock,
   MediaProbe,
   mockRouter,
+  mockSecureStoreDeleteItemAsync,
+  mockSecureStoreGetItemAsync,
+  mockSecureStoreIsAvailableAsync,
+  mockSecureStoreSetItemAsync,
   pollQuickConnectMock,
   renderWithProviders,
+  renderWithSessionRestore,
   resetAppRouteMocks,
   SessionProbe,
   startQuickConnectMock,
@@ -178,6 +183,14 @@ it("starts Quick Connect when selecting a user and completes after polling", asy
 
   expect(screen.getByText("Session: Alex")).toBeTruthy();
   expect(screen.getByText("No media")).toBeTruthy();
+  expect(mockSecureStoreSetItemAsync).toHaveBeenCalledWith(
+    "meercast.jellyfin.session",
+    JSON.stringify({
+      accessToken: "access-token",
+      serverUrl: "",
+      user: { Id: "user-1", Name: "Alex" },
+    }),
+  );
   expect(mockRouter.replace).toHaveBeenCalledWith("/preview");
   expect(findFirstTaggedVideoMock).not.toHaveBeenCalled();
   expect(getPlaybackSourceMock).not.toHaveBeenCalled();
@@ -261,7 +274,109 @@ it("rejects Quick Connect when the authorized user does not match the selected u
     await screen.findByText("Quick Connect was authorized as Sam, not Alex."),
   ).toBeTruthy();
   expect(clearAccessTokenMock).toHaveBeenCalledWith(api);
+  expect(mockSecureStoreDeleteItemAsync).toHaveBeenCalledWith(
+    "meercast.jellyfin.session",
+  );
   expect(screen.getByText("No session")).toBeTruthy();
+});
+
+it("restores a saved session and redirects to preview", async () => {
+  mockSecureStoreGetItemAsync.mockResolvedValueOnce(
+    JSON.stringify({
+      accessToken: "stored-token",
+      serverUrl: "http://jellyfin.local:8096",
+      user: { Id: "user-1", Name: "Alex" },
+    }),
+  );
+
+  renderWithSessionRestore(
+    <>
+      <HomeScreen />
+      <SessionProbe />
+    </>,
+  );
+
+  expect(await screen.findByText("Session: Alex")).toBeTruthy();
+
+  await waitFor(() => {
+    expect(mockRouter.replace).toHaveBeenCalledWith("/preview");
+  });
+  expect(createJellyfinApiMock).toHaveBeenCalledWith(
+    "http://jellyfin.local:8096",
+  );
+  expect(api.accessToken).toBe("stored-token");
+});
+
+it("shows an auth error when secure session storage is unavailable", async () => {
+  mockSecureStoreIsAvailableAsync.mockResolvedValueOnce(false);
+
+  renderWithSessionRestore(<HomeScreen />);
+
+  expect(
+    await screen.findByText(
+      "Secure session storage is not available on this device.",
+    ),
+  ).toBeTruthy();
+  expect(screen.getByText("Meercast")).toBeTruthy();
+});
+
+it("fails Quick Connect visibly when secure session storage cannot be written", async () => {
+  jest.useFakeTimers();
+  const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+
+  mockSecureStoreSetItemAsync.mockRejectedValueOnce(
+    new Error("Keychain write failed"),
+  );
+
+  renderHomeScreen();
+  await user.press(screen.getByRole("button", { name: "Connect" }));
+  await user.press(await screen.findByText("Alex"));
+
+  await act(async () => {
+    jest.advanceTimersByTime(2_000);
+  });
+
+  expect(
+    await screen.findByText("Unable to securely store the Jellyfin session."),
+  ).toBeTruthy();
+  expect(clearAccessTokenMock).toHaveBeenCalledWith(api);
+  expect(mockRouter.replace).not.toHaveBeenCalledWith("/preview");
+  expect(screen.getByText("No session")).toBeTruthy();
+});
+
+it("clears invalid stored session data without migration", async () => {
+  mockSecureStoreGetItemAsync.mockResolvedValueOnce(
+    JSON.stringify({
+      token: "old-token",
+      userId: "user-1",
+    }),
+  );
+
+  renderWithSessionRestore(
+    <>
+      <HomeScreen />
+      <SessionProbe />
+    </>,
+  );
+
+  await waitFor(() => {
+    expect(mockSecureStoreDeleteItemAsync).toHaveBeenCalledWith(
+      "meercast.jellyfin.session",
+    );
+  });
+  expect(screen.getByText("No session")).toBeTruthy();
+  expect(mockRouter.replace).not.toHaveBeenCalledWith("/preview");
+});
+
+it("clears the stored session when changing server", async () => {
+  const user = await connectToServer();
+
+  mockSecureStoreDeleteItemAsync.mockClear();
+  await user.press(screen.getByRole("button", { name: "Change server" }));
+
+  expect(mockSecureStoreDeleteItemAsync).toHaveBeenCalledWith(
+    "meercast.jellyfin.session",
+  );
 });
 
 it("shows Quick Connect start errors", async () => {

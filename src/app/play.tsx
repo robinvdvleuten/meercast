@@ -15,9 +15,13 @@ const PREVIEW_ROUTE = "/preview" as Href;
 export default function PlayScreen() {
   const router = useRouter();
   const { current } = useMedia();
-  const { session } = useSession();
+  const { session, status: sessionStatus } = useSession();
 
   useEffect(() => {
+    if (sessionStatus === "loading") {
+      return;
+    }
+
     if (!session) {
       router.replace(AUTH_ROUTE);
       return;
@@ -26,9 +30,9 @@ export default function PlayScreen() {
     if (!current) {
       router.replace(PREVIEW_ROUTE);
     }
-  }, [current, router, session]);
+  }, [current, router, session, sessionStatus]);
 
-  if (!session || !current) {
+  if (sessionStatus === "loading" || !session || !current) {
     return <View style={styles.container} />;
   }
 

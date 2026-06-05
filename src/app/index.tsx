@@ -1,6 +1,6 @@
 import { StatusBar } from "expo-status-bar";
 import { type Href, useRouter } from "expo-router";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -10,6 +10,7 @@ import {
 } from "react-native";
 
 import { ServerUrlInput } from "./components/ServerUrlInput";
+import { useSession } from "./context/session";
 import { styles } from "./styles";
 import { useServerSetup } from "../hooks/useServerSetup";
 
@@ -17,6 +18,7 @@ const PREVIEW_ROUTE = "/preview" as Href;
 
 export default function HomeScreen() {
   const router = useRouter();
+  const { restoreError, session, status: sessionStatus } = useSession();
   const showPreview = useCallback(() => {
     router.replace(PREVIEW_ROUTE);
   }, [router]);
@@ -33,6 +35,26 @@ export default function HomeScreen() {
   const connectToServer = useCallback(() => {
     void actions.connectToServer(serverUrlDraftRef.current);
   }, [actions]);
+
+  useEffect(() => {
+    if (sessionStatus === "ready" && session) {
+      router.replace(PREVIEW_ROUTE);
+    }
+  }, [router, session, sessionStatus]);
+
+  if (sessionStatus === "loading" || session) {
+    return (
+      <View style={styles.container}>
+        <View style={styles.content}>
+          <View style={styles.statusRow}>
+            <ActivityIndicator color="#ffffff" />
+            <Text style={styles.mutedText}>Restoring Jellyfin session...</Text>
+          </View>
+        </View>
+        <StatusBar style="light" />
+      </View>
+    );
+  }
 
   return (
     <View style={styles.container}>
@@ -149,6 +171,10 @@ export default function HomeScreen() {
                 </Text>
               </View>
             </View>
+          ) : null}
+
+          {restoreError && !state.message ? (
+            <Text style={styles.errorText}>{restoreError}</Text>
           ) : null}
 
           {state.message ? (

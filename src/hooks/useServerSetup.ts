@@ -30,6 +30,7 @@ export type ServerSetupStatus =
 export type ConnectedServer = {
   api: JellyfinApi;
   serverInfo: ServerInfo;
+  serverUrl: string;
   users: PublicUser[];
 };
 
@@ -79,6 +80,7 @@ export function useServerSetup({
       api: JellyfinApi,
       secret: string,
       expectedUser: PublicUser,
+      serverUrl: string,
       startedAt: number,
       runId: number,
     ) => void
@@ -97,7 +99,7 @@ export function useServerSetup({
     (nextMessage: string) => {
       stopPolling();
       clearCurrent();
-      clearSession();
+      void clearSession();
       setStatus("failed");
       setMessage(nextMessage);
     },
@@ -109,6 +111,7 @@ export function useServerSetup({
       api: JellyfinApi,
       secret: string,
       expectedUser: PublicUser,
+      authenticatedServerUrl: string,
       startedAt: number,
       runId: number,
     ) => {
@@ -130,6 +133,7 @@ export function useServerSetup({
               api,
               secret,
               expectedUser,
+              authenticatedServerUrl,
               startedAt,
               runId,
             );
@@ -139,11 +143,12 @@ export function useServerSetup({
           const authResult = await authenticateQuickConnect(api, secret);
           const authenticatedUser = authResult.User;
           const authenticatedUserId = authenticatedUser?.Id;
+          const accessToken = authResult.AccessToken;
 
           if (!authenticatedUserId || authenticatedUserId !== expectedUser.Id) {
             clearAccessToken(api);
             clearCurrent();
-            clearSession();
+            void clearSession();
             fail(
               `Quick Connect was authorized as ${authenticatedUser?.Name ?? "another user"}, not ${
                 expectedUser.Name ?? "the selected user"
@@ -152,14 +157,41 @@ export function useServerSetup({
             return;
           }
 
+          if (!accessToken) {
+            clearAccessToken(api);
+            fail("Jellyfin did not return an access token.");
+            return;
+          }
+
           stopPolling();
-          setSession({
-            api,
-            user: {
-              Id: authenticatedUserId,
-              Name: authenticatedUser.Name,
-            },
-          });
+          try {
+            await setSession(
+              {
+                api,
+                user: {
+                  Id: authenticatedUserId,
+                  Name: authenticatedUser.Name,
+                },
+              },
+              {
+                accessToken,
+                serverUrl: authenticatedServerUrl,
+                user: {
+                  Id: authenticatedUserId,
+                  Name: authenticatedUser.Name,
+                },
+              },
+            );
+          } catch (error) {
+            clearAccessToken(api);
+            fail(
+              error instanceof Error
+                ? error.message
+                : "Unable to securely store the Jellyfin session.",
+            );
+            return;
+          }
+
           setStatus("authenticated");
           setMessage(null);
           onAuthenticated?.();
@@ -192,7 +224,7 @@ export function useServerSetup({
 
       stopPolling();
       clearCurrent();
-      clearSession();
+      void clearSession();
       setServerUrl(nextServerUrl);
       setStatus("loadingServer");
       setConnectedServer(null);
@@ -207,7 +239,12 @@ export function useServerSetup({
           getPublicUsers(api),
         ]);
 
-        setConnectedServer({ api, serverInfo, users });
+        setConnectedServer({
+          api,
+          serverInfo,
+          serverUrl: nextServerUrl,
+          users,
+        });
         setStatus("serverReady");
       } catch (error) {
         fail(
@@ -241,6 +278,7 @@ export function useServerSetup({
           connectedServer.api,
           session.secret,
           user,
+          connectedServer.serverUrl,
           Date.now(),
           runId,
         );
@@ -275,7 +313,7 @@ export function useServerSetup({
   const editServer = useCallback(() => {
     stopPolling();
     clearCurrent();
-    clearSession();
+    void clearSession();
     setStatus("editingServer");
     setConnectedServer(null);
     setSelectedUser(null);

@@ -26,7 +26,7 @@ type PreviewState =
 export default function PreviewScreen() {
   const router = useRouter();
   const { clearCurrent, current, setCurrent } = useMedia();
-  const { clearSession, session } = useSession();
+  const { clearSession, session, status: sessionStatus } = useSession();
   const currentItemId = current?.itemId;
   const [focusedControl, setFocusedControl] = useState<string | null>(null);
   const [previewState, setPreviewState] = useState<PreviewState>({
@@ -35,6 +35,10 @@ export default function PreviewScreen() {
   const isReady = Boolean(current);
 
   useEffect(() => {
+    if (sessionStatus === "loading") {
+      return;
+    }
+
     if (!session) {
       clearCurrent();
       router.replace(AUTH_ROUTE);
@@ -85,11 +89,11 @@ export default function PreviewScreen() {
     return () => {
       isCurrent = false;
     };
-  }, [clearCurrent, currentItemId, router, session, setCurrent]);
+  }, [clearCurrent, currentItemId, router, session, sessionStatus, setCurrent]);
 
-  const changeServer = () => {
+  const changeServer = async () => {
     clearCurrent();
-    clearSession();
+    await clearSession();
     router.replace(AUTH_ROUTE);
   };
 
