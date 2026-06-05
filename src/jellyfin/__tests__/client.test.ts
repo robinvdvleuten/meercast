@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { Jellyfin } from '@jellyfin/sdk';
+import type { ItemsApiGetItemsRequest } from '@jellyfin/sdk/lib/generated-client/api/items-api';
+import type { MediaInfoApiGetPostedPlaybackInfoRequest } from '@jellyfin/sdk/lib/generated-client/api/media-info-api';
+import { getItemsApi } from '@jellyfin/sdk/lib/utils/api/items-api';
+import { getMediaInfoApi } from '@jellyfin/sdk/lib/utils/api/media-info-api';
 import { getQuickConnectApi } from '@jellyfin/sdk/lib/utils/api/quick-connect-api';
 import { getSystemApi } from '@jellyfin/sdk/lib/utils/api/system-api';
 import { getUserApi } from '@jellyfin/sdk/lib/utils/api/user-api';
@@ -9,6 +13,8 @@ import {
   authenticateQuickConnect,
   clearAccessToken,
   createJellyfinApi,
+  findFirstTaggedVideo,
+  getPlaybackSource,
   getPublicUsers,
   getServerInfo,
   normalizeServerUrl,
@@ -22,6 +28,14 @@ jest.mock('@jellyfin/sdk', () => ({
 
 jest.mock('@jellyfin/sdk/lib/utils/api/quick-connect-api', () => ({
   getQuickConnectApi: jest.fn(),
+}));
+
+jest.mock('@jellyfin/sdk/lib/utils/api/items-api', () => ({
+  getItemsApi: jest.fn(),
+}));
+
+jest.mock('@jellyfin/sdk/lib/utils/api/media-info-api', () => ({
+  getMediaInfoApi: jest.fn(),
 }));
 
 jest.mock('@jellyfin/sdk/lib/utils/api/system-api', () => ({
@@ -60,6 +74,26 @@ const getPublicUsersMock = jest.fn<
   }>
 >();
 const getQuickConnectEnabled = jest.fn<() => Promise<{ data: boolean }>>();
+const getItems = jest.fn<
+  (request?: ItemsApiGetItemsRequest) => Promise<{
+    data: {
+      Items?: Array<{
+        Id?: string;
+        Name?: string | null;
+      }>;
+    };
+  }>
+>();
+const getPostedPlaybackInfo = jest.fn<
+  (request?: MediaInfoApiGetPostedPlaybackInfoRequest) => Promise<{
+    data: {
+      MediaSources?: Array<{
+        TranscodingUrl?: string | null;
+      }>;
+      PlaySessionId?: string | null;
+    };
+  }>
+>();
 const initiateQuickConnect = jest.fn<
   () => Promise<{
     data: {
@@ -90,6 +124,8 @@ const authenticateWithQuickConnect = jest.fn<
 const api = { accessToken: '', basePath: 'https://jellyfin.example.test' } as unknown as JellyfinApi;
 
 const JellyfinMock = Jellyfin as unknown as jest.Mock;
+const getItemsApiMock = getItemsApi as unknown as jest.Mock;
+const getMediaInfoApiMock = getMediaInfoApi as unknown as jest.Mock;
 const getQuickConnectApiMock = getQuickConnectApi as unknown as jest.Mock;
 const getSystemApiMock = getSystemApi as unknown as jest.Mock;
 const getUserApiMock = getUserApi as unknown as jest.Mock;
@@ -100,6 +136,8 @@ beforeEach(() => {
 
   JellyfinMock.mockImplementation(() => ({ createApi }));
   createApi.mockReturnValue(api);
+  getItemsApiMock.mockReturnValue({ getItems });
+  getMediaInfoApiMock.mockReturnValue({ getPostedPlaybackInfo });
   getSystemApiMock.mockReturnValue({ getPublicSystemInfo });
   getUserApiMock.mockReturnValue({ getPublicUsers: getPublicUsersMock, authenticateWithQuickConnect });
   getQuickConnectApiMock.mockReturnValue({ getQuickConnectEnabled, initiateQuickConnect, getQuickConnectState });
@@ -114,6 +152,17 @@ beforeEach(() => {
       { Id: 'user-1', Name: 'Alex', Policy: {} },
       { Id: 'user-2', Name: 'Sam', Policy: {} },
     ],
+  });
+  getItems.mockResolvedValue({
+    data: {
+      Items: [{ Id: 'item-1', Name: 'Tagged Feature' }],
+    },
+  });
+  getPostedPlaybackInfo.mockResolvedValue({
+    data: {
+      MediaSources: [{ TranscodingUrl: 'https://jellyfin.example.test/videos/item-1/master.m3u8' }],
+      PlaySessionId: 'play-session-1',
+    },
   });
   getQuickConnectEnabled.mockResolvedValue({ data: true });
   initiateQuickConnect.mockResolvedValue({ data: { Code: 'ABC123', Secret: 'secret-1' } });
@@ -212,4 +261,66 @@ it('clears memory-only access token state', () => {
   clearAccessToken(api);
 
   expect(api.accessToken).toBe('');
+});
+
+it('finds the first meercast-tagged video using server default order', async () => {
+  await expect(findFirstTaggedVideo(api, 'user-1')).resolves.toEqual({
+    Id: 'item-1',
+    Name: 'Tagged Feature',
+  });
+
+  expect(getItemsApiMock).toHaveBeenCalledWith(api);
+  expect(getItems).toHaveBeenCalledWith({
+    includeItemTypes: ['Movie', 'Episode', 'Video', 'MusicVideo', 'Trailer'],
+    limit: 1,
+    mediaTypes: ['Video'],
+    recursive: true,
+    tags: ['meercast'],
+    userId: 'user-1',
+  });
+  const request = getItems.mock.calls[0][0];
+
+  if (!request) {
+    throw new Error('Expected getItems to be called with a request.');
+  }
+
+  expect(request.sortBy).toBeUndefined();
+  expect(request.sortOrder).toBeUndefined();
+});
+
+it('rejects when no meercast-tagged video exists', async () => {
+  getItems.mockResolvedValueOnce({ data: { Items: [] } });
+
+  await expect(findFirstTaggedVideo(api, 'user-1')).rejects.toThrow('No meercast video found.');
+});
+
+it('requires a transcoding URL for playback', async () => {
+  await expect(getPlaybackSource(api, { Id: 'item-1', Name: 'Tagged Feature' }, 'user-1')).resolves.toEqual({
+    itemId: 'item-1',
+    playSessionId: 'play-session-1',
+    title: 'Tagged Feature',
+    uri: 'https://jellyfin.example.test/videos/item-1/master.m3u8',
+  });
+
+  expect(getMediaInfoApiMock).toHaveBeenCalledWith(api);
+  expect(getPostedPlaybackInfo).toHaveBeenCalledWith({
+    enableDirectPlay: false,
+    enableDirectStream: false,
+    enableTranscoding: true,
+    itemId: 'item-1',
+    userId: 'user-1',
+  });
+});
+
+it('rejects playback when Jellyfin does not return a transcoding URL', async () => {
+  getPostedPlaybackInfo.mockResolvedValueOnce({
+    data: {
+      MediaSources: [{}],
+      PlaySessionId: 'play-session-1',
+    },
+  });
+
+  await expect(getPlaybackSource(api, { Id: 'item-1', Name: 'Tagged Feature' }, 'user-1')).rejects.toThrow(
+    'The meercast video does not have a transcoding URL.',
+  );
 });

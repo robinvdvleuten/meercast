@@ -9,16 +9,38 @@ import {
   authenticateQuickConnect,
   clearAccessToken,
   createJellyfinApi,
+  findFirstTaggedVideo,
+  getPlaybackSource,
   getPublicUsers,
   getServerInfo,
   pollQuickConnect,
   startQuickConnect,
 } from '../../jellyfin/client';
 
+const mockVideoPlay = jest.fn();
+
+jest.mock('expo-video', () => ({
+  useVideoPlayer: jest.fn((_source: unknown, setup?: (player: { play: () => void }) => void) => {
+    const player = { play: mockVideoPlay };
+
+    setup?.(player);
+
+    return player;
+  }),
+  VideoView: ({ accessibilityLabel }: { accessibilityLabel?: string }) => {
+    const React = require('react');
+    const { Text: MockText } = require('react-native');
+
+    return React.createElement(MockText, { accessibilityLabel }, 'Video player');
+  },
+}));
+
 jest.mock('../../jellyfin/client', () => ({
   authenticateQuickConnect: jest.fn(),
   clearAccessToken: jest.fn(),
   createJellyfinApi: jest.fn(),
+  findFirstTaggedVideo: jest.fn(),
+  getPlaybackSource: jest.fn(),
   getPublicUsers: jest.fn(),
   getServerInfo: jest.fn(),
   pollQuickConnect: jest.fn(),
@@ -27,6 +49,8 @@ jest.mock('../../jellyfin/client', () => ({
 
 const api = { accessToken: '' } as unknown as JellyfinApi;
 const createJellyfinApiMock = jest.mocked(createJellyfinApi);
+const findFirstTaggedVideoMock = jest.mocked(findFirstTaggedVideo);
+const getPlaybackSourceMock = jest.mocked(getPlaybackSource);
 const getServerInfoMock = jest.mocked(getServerInfo);
 const getPublicUsersMock = jest.mocked(getPublicUsers);
 const startQuickConnectMock = jest.mocked(startQuickConnect);
@@ -51,8 +75,16 @@ function renderHomeScreen() {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockVideoPlay.mockClear();
 
   createJellyfinApiMock.mockReturnValue(api);
+  findFirstTaggedVideoMock.mockResolvedValue({ Id: 'item-1', Name: 'Tagged Feature' });
+  getPlaybackSourceMock.mockResolvedValue({
+    itemId: 'item-1',
+    playSessionId: 'play-session-1',
+    title: 'Tagged Feature',
+    uri: 'https://jellyfin.example.test/videos/item-1/master.m3u8',
+  });
   getServerInfoMock.mockResolvedValue({
     ServerName: 'Home Jellyfin',
     Version: '10.11.10',
@@ -191,8 +223,64 @@ it('starts Quick Connect when selecting a user and completes after polling', asy
 
   expect(await screen.findByText('Connected as Alex')).toBeTruthy();
   expect(screen.getByText('Session: Alex')).toBeTruthy();
+  expect(await screen.findByText('Tagged Feature')).toBeTruthy();
+  expect(findFirstTaggedVideoMock).toHaveBeenCalledWith(api, 'user-1');
+  expect(getPlaybackSourceMock).toHaveBeenCalledWith(api, { Id: 'item-1', Name: 'Tagged Feature' }, 'user-1');
   expect(pollQuickConnectMock).toHaveBeenCalledWith(api, 'secret-1');
   expect(authenticateQuickConnectMock).toHaveBeenCalledWith(api, 'secret-1');
+});
+
+it('shows loading while fetching the meercast video after authentication', async () => {
+  jest.useFakeTimers();
+  const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+
+  findFirstTaggedVideoMock.mockReturnValueOnce(new Promise(() => undefined));
+
+  renderHomeScreen();
+  await user.press(screen.getByRole('button', { name: 'Connect' }));
+  await user.press(await screen.findByText('Alex'));
+
+  await act(async () => {
+    jest.advanceTimersByTime(2_000);
+  });
+
+  expect(await screen.findByText('Connected as Alex')).toBeTruthy();
+  expect(screen.getByText('Loading meercast video...')).toBeTruthy();
+});
+
+it('plays the loaded meercast video when pressing Play', async () => {
+  jest.useFakeTimers();
+  const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+
+  renderHomeScreen();
+  await user.press(screen.getByRole('button', { name: 'Connect' }));
+  await user.press(await screen.findByText('Alex'));
+
+  await act(async () => {
+    jest.advanceTimersByTime(2_000);
+  });
+
+  await user.press(await screen.findByRole('button', { name: 'Play' }));
+
+  expect(await screen.findByLabelText('Playing Tagged Feature')).toBeTruthy();
+  expect(mockVideoPlay).toHaveBeenCalledTimes(1);
+});
+
+it('shows meercast lookup failures', async () => {
+  jest.useFakeTimers();
+  const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+
+  findFirstTaggedVideoMock.mockRejectedValueOnce(new Error('No meercast video found.'));
+
+  renderHomeScreen();
+  await user.press(screen.getByRole('button', { name: 'Connect' }));
+  await user.press(await screen.findByText('Alex'));
+
+  await act(async () => {
+    jest.advanceTimersByTime(2_000);
+  });
+
+  expect(await screen.findByText('No meercast video found.')).toBeTruthy();
 });
 
 it('clears the session when changing server after authentication', async () => {

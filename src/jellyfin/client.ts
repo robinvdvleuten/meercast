@@ -1,9 +1,14 @@
 import { Jellyfin, type Api } from '@jellyfin/sdk';
 import type { AuthenticationResult } from '@jellyfin/sdk/lib/generated-client/models/authentication-result';
+import type { BaseItemDto } from '@jellyfin/sdk/lib/generated-client/models/base-item-dto';
+import type { BaseItemKind } from '@jellyfin/sdk/lib/generated-client/models/base-item-kind';
+import type { MediaType } from '@jellyfin/sdk/lib/generated-client/models/media-type';
 import type { PublicSystemInfo } from '@jellyfin/sdk/lib/generated-client/models/public-system-info';
 import type { QuickConnectResult } from '@jellyfin/sdk/lib/generated-client/models/quick-connect-result';
 import type { UserDto } from '@jellyfin/sdk/lib/generated-client/models/user-dto';
 import { getQuickConnectApi } from '@jellyfin/sdk/lib/utils/api/quick-connect-api';
+import { getItemsApi } from '@jellyfin/sdk/lib/utils/api/items-api';
+import { getMediaInfoApi } from '@jellyfin/sdk/lib/utils/api/media-info-api';
 import { getSystemApi } from '@jellyfin/sdk/lib/utils/api/system-api';
 import { getUserApi } from '@jellyfin/sdk/lib/utils/api/user-api';
 import Constants from 'expo-constants';
@@ -13,11 +18,21 @@ const DEVELOPMENT_DEVICE_ID = 'meercast-demo-device';
 export type JellyfinApi = Api;
 export type ServerInfo = Pick<PublicSystemInfo, 'ServerName' | 'Version'>;
 export type PublicUser = Pick<UserDto, 'Id' | 'Name'>;
+export type TaggedVideoItem = Pick<BaseItemDto, 'Id' | 'Name'>;
 export type QuickConnectSession = {
   code: string;
   secret: string;
 };
 export type QuickConnectAuthResult = Pick<AuthenticationResult, 'AccessToken' | 'User'>;
+export type PlaybackSource = {
+  itemId: string;
+  playSessionId: string | null;
+  title: string;
+  uri: string;
+};
+
+const MEERCAST_VIDEO_ITEM_TYPES: BaseItemKind[] = ['Movie', 'Episode', 'Video', 'MusicVideo', 'Trailer'];
+const VIDEO_MEDIA_TYPES: MediaType[] = ['Video'];
 
 export function normalizeServerUrl(serverUrl: string): string {
   const normalizedUrl = serverUrl.trim().replace(/\/+$/, '');
@@ -102,4 +117,59 @@ export async function authenticateQuickConnect(api: JellyfinApi, secret: string)
 
 export function clearAccessToken(api: JellyfinApi): void {
   api.accessToken = '';
+}
+
+export async function findFirstTaggedVideo(
+  api: JellyfinApi,
+  userId: string,
+  tag = 'meercast',
+): Promise<TaggedVideoItem> {
+  const { data } = await getItemsApi(api).getItems({
+    includeItemTypes: MEERCAST_VIDEO_ITEM_TYPES,
+    limit: 1,
+    mediaTypes: VIDEO_MEDIA_TYPES,
+    recursive: true,
+    tags: [tag],
+    userId,
+  });
+  const item = data.Items?.[0];
+
+  if (!item?.Id) {
+    throw new Error('No meercast video found.');
+  }
+
+  return {
+    Id: item.Id,
+    Name: item.Name,
+  };
+}
+
+export async function getPlaybackSource(
+  api: JellyfinApi,
+  item: TaggedVideoItem,
+  userId: string,
+): Promise<PlaybackSource> {
+  if (!item.Id) {
+    throw new Error('The meercast video is missing an item id.');
+  }
+
+  const { data } = await getMediaInfoApi(api).getPostedPlaybackInfo({
+    enableDirectPlay: false,
+    enableDirectStream: false,
+    enableTranscoding: true,
+    itemId: item.Id,
+    userId,
+  });
+  const uri = data.MediaSources?.[0]?.TranscodingUrl;
+
+  if (!uri) {
+    throw new Error('The meercast video does not have a transcoding URL.');
+  }
+
+  return {
+    itemId: item.Id,
+    playSessionId: data.PlaySessionId ?? null,
+    title: item.Name ?? 'Meercast video',
+    uri,
+  };
 }
