@@ -3,7 +3,7 @@ import {
   useVideoPlayer as useExpoVideoPlayer,
   type VideoPlayer,
 } from "expo-video";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { JellyfinApi, PlaybackSource } from "../jellyfin/client";
 import {
@@ -13,10 +13,17 @@ import {
 } from "../jellyfin/client";
 
 const PLAYBACK_REPORTING_INTERVAL_SECONDS = 10;
+const UP_NEXT_REMAINING_SECONDS = 30;
 
 type VideoPlayerOptions = {
   api: JellyfinApi;
   media: PlaybackSource;
+};
+
+type VideoPlayerState = {
+  isNearEnd: boolean;
+  player: VideoPlayer;
+  remainingSeconds: number | null;
 };
 
 function ignoreReportingFailure(promise: Promise<void>) {
@@ -26,10 +33,11 @@ function ignoreReportingFailure(promise: Promise<void>) {
 export function useVideoPlayer({
   api,
   media,
-}: VideoPlayerOptions): VideoPlayer {
+}: VideoPlayerOptions): VideoPlayerState {
   const lastPositionSecondsRef = useRef(0);
   const hasReportedStartRef = useRef(false);
   const hasReportedStoppedRef = useRef(false);
+  const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null);
 
   const player = useExpoVideoPlayer(
     {
@@ -104,6 +112,13 @@ export function useVideoPlayer({
 
   useEventListener(player, "timeUpdate", ({ currentTime }) => {
     lastPositionSecondsRef.current = currentTime;
+
+    if (Number.isFinite(player.duration) && player.duration > 0) {
+      setRemainingSeconds(Math.max(0, player.duration - currentTime));
+    } else {
+      setRemainingSeconds(null);
+    }
+
     reportProgress(false);
   });
 
@@ -118,5 +133,12 @@ export function useVideoPlayer({
     [reportStoppedOnce],
   );
 
-  return player;
+  return {
+    isNearEnd:
+      remainingSeconds !== null &&
+      remainingSeconds > 0 &&
+      remainingSeconds <= UP_NEXT_REMAINING_SECONDS,
+    player,
+    remainingSeconds,
+  };
 }

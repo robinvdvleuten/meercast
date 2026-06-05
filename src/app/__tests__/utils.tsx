@@ -1,5 +1,5 @@
 import { jest } from "@jest/globals";
-import { render } from "@testing-library/react-native";
+import { act, render } from "@testing-library/react-native";
 import * as SecureStore from "expo-secure-store";
 import { type ReactElement } from "react";
 import { Text } from "react-native";
@@ -12,6 +12,7 @@ import {
   clearAccessToken,
   createJellyfinApi,
   findFirstTaggedVideo,
+  findNextTaggedVideo,
   getPlaybackSource,
   getPublicUsers,
   getServerInfo,
@@ -34,6 +35,11 @@ type MockVideoEventListener<TEventName extends MockVideoEventName> = (
 ) => void;
 
 export const mockVideoPlay = jest.fn();
+export const mockVideoPlayer = {
+  duration: 100,
+  play: mockVideoPlay,
+  timeUpdateEventInterval: 0,
+};
 export const mockRouter = {
   push: jest.fn(),
   replace: jest.fn(),
@@ -80,15 +86,15 @@ jest.mock("expo-video", () => ({
     (
       _source: unknown,
       setup?: (player: {
+        duration: number;
         play: () => void;
         timeUpdateEventInterval: number;
       }) => void,
     ) => {
-      const player = { play: mockVideoPlay, timeUpdateEventInterval: 0 };
+      mockVideoPlayer.timeUpdateEventInterval = 0;
+      setup?.(mockVideoPlayer);
 
-      setup?.(player);
-
-      return player;
+      return mockVideoPlayer;
     },
   ),
   VideoView: mockVideoView,
@@ -99,6 +105,7 @@ jest.mock("../../jellyfin/client", () => ({
   clearAccessToken: jest.fn(),
   createJellyfinApi: jest.fn(),
   findFirstTaggedVideo: jest.fn(),
+  findNextTaggedVideo: jest.fn(),
   getPlaybackSource: jest.fn(),
   getPublicUsers: jest.fn(),
   getServerInfo: jest.fn(),
@@ -112,6 +119,7 @@ jest.mock("../../jellyfin/client", () => ({
 export const api = { accessToken: "" } as unknown as JellyfinApi;
 export const createJellyfinApiMock = jest.mocked(createJellyfinApi);
 export const findFirstTaggedVideoMock = jest.mocked(findFirstTaggedVideo);
+export const findNextTaggedVideoMock = jest.mocked(findNextTaggedVideo);
 export const getPlaybackSourceMock = jest.mocked(getPlaybackSource);
 export const getServerInfoMock = jest.mocked(getServerInfo);
 export const getPublicUsersMock = jest.mocked(getPublicUsers);
@@ -151,10 +159,26 @@ export const defaultMedia: CurrentMedia = {
   uri: "https://jellyfin.example.test/videos/item-1/master.m3u8",
 };
 
+export const nextMedia: CurrentMedia = {
+  backdropUri:
+    "https://jellyfin.example.test/Items/show-1/Images/Backdrop?tag=next-backdrop",
+  itemId: "item-2",
+  mediaSourceId: "media-source-2",
+  playSessionId: "play-session-2",
+  runtimeLabel: "24 min",
+  seriesName: "Babar",
+  thumbnailUri:
+    "https://jellyfin.example.test/Items/item-2/Images/Primary?tag=next-primary",
+  title: "Next Feature",
+  uri: "https://jellyfin.example.test/videos/item-2/master.m3u8",
+};
+
 export function resetAppRouteMocks() {
   jest.clearAllMocks();
   api.accessToken = "";
   mockVideoPlay.mockClear();
+  mockVideoPlayer.duration = 100;
+  mockVideoPlayer.timeUpdateEventInterval = 0;
   mockVideoEventListeners.playingChange = [];
   mockVideoEventListeners.playToEnd = [];
   mockVideoEventListeners.timeUpdate = [];
@@ -164,7 +188,13 @@ export function resetAppRouteMocks() {
     Id: "item-1",
     Name: "Tagged Feature",
   });
-  getPlaybackSourceMock.mockResolvedValue(defaultMedia);
+  findNextTaggedVideoMock.mockResolvedValue({
+    Id: "item-2",
+    Name: "Next Feature",
+  });
+  getPlaybackSourceMock.mockImplementation(async (_api, item) =>
+    item.Id === "item-2" ? nextMedia : defaultMedia,
+  );
   getServerInfoMock.mockResolvedValue({
     ServerName: "Home Jellyfin",
     Version: "10.11.10",
@@ -198,8 +228,10 @@ export function emitVideoEvent<TEventName extends MockVideoEventName>(
   eventName: TEventName,
   payload: MockVideoEventPayloads[TEventName],
 ) {
-  mockVideoEventListeners[eventName].forEach((listener) => {
-    listener(payload);
+  act(() => {
+    mockVideoEventListeners[eventName].forEach((listener) => {
+      listener(payload);
+    });
   });
 }
 

@@ -75,6 +75,7 @@ const PREVIEW_IMAGE_TYPES: ImageType[] = [
 ];
 const TRANSCODE_PLAY_METHOD: PlayMethod = "Transcode";
 const TICKS_PER_SECOND = 10_000_000;
+const NEXT_TAGGED_VIDEO_LOOKUP_LIMIT = 25;
 
 export function normalizeServerUrl(serverUrl: string): string {
   const normalizedUrl = serverUrl.trim().replace(/\/+$/, "");
@@ -193,6 +194,10 @@ export async function findFirstTaggedVideo(
     throw new Error("No meercast video found.");
   }
 
+  return toTaggedVideoItem(item);
+}
+
+function toTaggedVideoItem(item: BaseItemDto): TaggedVideoItem {
   return {
     BackdropImageTags: item.BackdropImageTags,
     Id: item.Id,
@@ -206,6 +211,35 @@ export async function findFirstTaggedVideo(
     SeriesName: item.SeriesName,
     Type: item.Type,
   };
+}
+
+export async function findNextTaggedVideo(
+  api: JellyfinApi,
+  userId: string,
+  currentItemId: string,
+  tag = "meercast",
+): Promise<TaggedVideoItem | null> {
+  const { data } = await getItemsApi(api).getItems({
+    includeItemTypes: MEERCAST_VIDEO_ITEM_TYPES,
+    enableImages: true,
+    enableImageTypes: PREVIEW_IMAGE_TYPES,
+    imageTypeLimit: 1,
+    limit: NEXT_TAGGED_VIDEO_LOOKUP_LIMIT,
+    mediaTypes: VIDEO_MEDIA_TYPES,
+    recursive: true,
+    tags: [tag],
+    userId,
+  });
+  const items = data.Items ?? [];
+  const currentIndex = items.findIndex((item) => item.Id === currentItemId);
+
+  if (currentIndex < 0) {
+    return null;
+  }
+
+  const nextItem = items[currentIndex + 1];
+
+  return nextItem?.Id ? toTaggedVideoItem(nextItem) : null;
 }
 
 function formatRuntimeLabel(runTimeTicks?: number | null): string | null {

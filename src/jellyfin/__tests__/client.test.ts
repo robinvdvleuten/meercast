@@ -16,6 +16,7 @@ import {
   clearAccessToken,
   createJellyfinApi,
   findFirstTaggedVideo,
+  findNextTaggedVideo,
   getPlaybackSource,
   getPublicUsers,
   getServerInfo,
@@ -406,6 +407,75 @@ it("keeps the tagged query without explicit sort", async () => {
 
   expect(request.sortBy).toBeUndefined();
   expect(request.sortOrder).toBeUndefined();
+});
+
+it("finds the next meercast-tagged video using server default order", async () => {
+  getItems.mockResolvedValueOnce({
+    data: {
+      Items: [
+        { Id: "item-1", Name: "Tagged Feature", Type: "Episode" },
+        {
+          Id: "item-2",
+          ImageTags: { Primary: "next-primary-tag" },
+          Name: "Next Feature",
+          Type: "Episode",
+        },
+      ],
+    },
+  });
+
+  await expect(findNextTaggedVideo(api, "user-1", "item-1")).resolves.toEqual(
+    expect.objectContaining({
+      Id: "item-2",
+      ImageTags: { Primary: "next-primary-tag" },
+      Name: "Next Feature",
+      Type: "Episode",
+    }),
+  );
+
+  expect(getItems).toHaveBeenCalledWith({
+    enableImages: true,
+    enableImageTypes: ["Primary", "Backdrop"],
+    imageTypeLimit: 1,
+    includeItemTypes: ["Movie", "Episode", "Video", "MusicVideo", "Trailer"],
+    limit: 25,
+    mediaTypes: ["Video"],
+    recursive: true,
+    tags: ["meercast"],
+    userId: "user-1",
+  });
+  const request = getItems.mock.calls[0][0];
+
+  if (!request) {
+    throw new Error("Expected getItems to be called with a request.");
+  }
+
+  expect(request.sortBy).toBeUndefined();
+  expect(request.sortOrder).toBeUndefined();
+});
+
+it("returns null when the current tagged video is not in the next lookup page", async () => {
+  getItems.mockResolvedValueOnce({
+    data: {
+      Items: [{ Id: "item-2", Name: "Next Feature", Type: "Episode" }],
+    },
+  });
+
+  await expect(
+    findNextTaggedVideo(api, "user-1", "item-1"),
+  ).resolves.toBeNull();
+});
+
+it("returns null when the current tagged video is last", async () => {
+  getItems.mockResolvedValueOnce({
+    data: {
+      Items: [{ Id: "item-1", Name: "Tagged Feature", Type: "Episode" }],
+    },
+  });
+
+  await expect(
+    findNextTaggedVideo(api, "user-1", "item-1"),
+  ).resolves.toBeNull();
 });
 
 it("requires a transcoding URL for playback", async () => {
