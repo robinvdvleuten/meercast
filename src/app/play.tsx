@@ -1,11 +1,13 @@
 import { type Href, useRouter } from "expo-router";
-import { useVideoPlayer, VideoView } from "expo-video";
+import { VideoView } from "expo-video";
 import { useEffect } from "react";
 import { View } from "react-native";
 
 import { useMedia } from "./context/media";
 import { useSession } from "./context/session";
 import { styles } from "./styles";
+import type { JellyfinApi, PlaybackSource } from "../jellyfin/client";
+import { useVideoPlayer } from "../hooks/useVideoPlayer";
 
 const AUTH_ROUTE = "/" as Href;
 const PREVIEW_ROUTE = "/preview" as Href;
@@ -14,21 +16,6 @@ export default function PlayScreen() {
   const router = useRouter();
   const { current } = useMedia();
   const { session } = useSession();
-  const player = useVideoPlayer(
-    current
-      ? {
-          metadata: {
-            title: current.title,
-          },
-          uri: current.uri,
-        }
-      : null,
-    (nextPlayer) => {
-      if (current) {
-        nextPlayer.play();
-      }
-    },
-  );
 
   useEffect(() => {
     if (!session) {
@@ -45,10 +32,22 @@ export default function PlayScreen() {
     return <View style={styles.container} />;
   }
 
+  return <PlaybackPlayer api={session.api} media={current} />;
+}
+
+function PlaybackPlayer({
+  api,
+  media,
+}: {
+  api: JellyfinApi;
+  media: PlaybackSource;
+}) {
+  const player = useVideoPlayer({ api, media });
+
   return (
     <View style={styles.container}>
       <VideoView
-        accessibilityLabel={`Playing ${current.title}`}
+        accessibilityLabel={`Playing ${media.title}`}
         contentFit="contain"
         nativeControls
         player={player}

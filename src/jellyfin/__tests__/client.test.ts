@@ -5,6 +5,7 @@ import type { MediaInfoApiGetPostedPlaybackInfoRequest } from "@jellyfin/sdk/lib
 import { getImageApi } from "@jellyfin/sdk/lib/utils/api/image-api";
 import { getItemsApi } from "@jellyfin/sdk/lib/utils/api/items-api";
 import { getMediaInfoApi } from "@jellyfin/sdk/lib/utils/api/media-info-api";
+import { getPlaystateApi } from "@jellyfin/sdk/lib/utils/api/playstate-api";
 import { getQuickConnectApi } from "@jellyfin/sdk/lib/utils/api/quick-connect-api";
 import { getSystemApi } from "@jellyfin/sdk/lib/utils/api/system-api";
 import { getUserApi } from "@jellyfin/sdk/lib/utils/api/user-api";
@@ -20,6 +21,9 @@ import {
   getServerInfo,
   normalizeServerUrl,
   pollQuickConnect,
+  reportPlaybackProgress,
+  reportPlaybackStarted,
+  reportPlaybackStopped,
   startQuickConnect,
 } from "../client";
 
@@ -41,6 +45,10 @@ jest.mock("@jellyfin/sdk/lib/utils/api/items-api", () => ({
 
 jest.mock("@jellyfin/sdk/lib/utils/api/media-info-api", () => ({
   getMediaInfoApi: jest.fn(),
+}));
+
+jest.mock("@jellyfin/sdk/lib/utils/api/playstate-api", () => ({
+  getPlaystateApi: jest.fn(),
 }));
 
 jest.mock("@jellyfin/sdk/lib/utils/api/system-api", () => ({
@@ -105,12 +113,16 @@ const getPostedPlaybackInfo = jest.fn<
   (request?: MediaInfoApiGetPostedPlaybackInfoRequest) => Promise<{
     data: {
       MediaSources?: {
+        Id?: string | null;
         TranscodingUrl?: string | null;
       }[];
       PlaySessionId?: string | null;
     };
   }>
 >();
+const reportPlaybackProgressMock = jest.fn<() => Promise<void>>();
+const reportPlaybackStartMock = jest.fn<() => Promise<void>>();
+const reportPlaybackStoppedMock = jest.fn<() => Promise<void>>();
 const initiateQuickConnect = jest.fn<
   () => Promise<{
     data: {
@@ -147,6 +159,7 @@ const JellyfinMock = Jellyfin as unknown as jest.Mock;
 const getImageApiMock = getImageApi as unknown as jest.Mock;
 const getItemsApiMock = getItemsApi as unknown as jest.Mock;
 const getMediaInfoApiMock = getMediaInfoApi as unknown as jest.Mock;
+const getPlaystateApiMock = getPlaystateApi as unknown as jest.Mock;
 const getQuickConnectApiMock = getQuickConnectApi as unknown as jest.Mock;
 const getSystemApiMock = getSystemApi as unknown as jest.Mock;
 const getUserApiMock = getUserApi as unknown as jest.Mock;
@@ -163,6 +176,11 @@ beforeEach(() => {
   });
   getItemsApiMock.mockReturnValue({ getItems });
   getMediaInfoApiMock.mockReturnValue({ getPostedPlaybackInfo });
+  getPlaystateApiMock.mockReturnValue({
+    reportPlaybackProgress: reportPlaybackProgressMock,
+    reportPlaybackStart: reportPlaybackStartMock,
+    reportPlaybackStopped: reportPlaybackStoppedMock,
+  });
   getSystemApiMock.mockReturnValue({ getPublicSystemInfo });
   getUserApiMock.mockReturnValue({
     getPublicUsers: getPublicUsersMock,
@@ -211,6 +229,7 @@ beforeEach(() => {
     data: {
       MediaSources: [
         {
+          Id: "media-source-1",
           TranscodingUrl:
             "https://jellyfin.example.test/videos/item-1/master.m3u8",
         },
@@ -409,6 +428,7 @@ it("requires a transcoding URL for playback", async () => {
     backdropUri:
       "https://jellyfin.example.test/Items/show-1/Images/Backdrop?tag=show-backdrop-tag",
     itemId: "item-1",
+    mediaSourceId: "media-source-1",
     playSessionId: "play-session-1",
     runtimeLabel: "23 min",
     seriesName: "Babar",
@@ -498,4 +518,94 @@ it("rejects playback when Jellyfin does not return a transcoding URL", async () 
   await expect(
     getPlaybackSource(api, { Id: "item-1", Name: "Tagged Feature" }, "user-1"),
   ).rejects.toThrow("The meercast video does not have a transcoding URL.");
+});
+
+it("reports playback start to Jellyfin playstate", async () => {
+  await reportPlaybackStarted(
+    api,
+    {
+      backdropUri: null,
+      itemId: "item-1",
+      mediaSourceId: "media-source-1",
+      playSessionId: "play-session-1",
+      runtimeLabel: null,
+      seriesName: null,
+      thumbnailUri: null,
+      title: "Tagged Feature",
+      uri: "https://jellyfin.example.test/videos/item-1/master.m3u8",
+    },
+    3.5,
+  );
+
+  expect(getPlaystateApiMock).toHaveBeenCalledWith(api);
+  expect(reportPlaybackStartMock).toHaveBeenCalledWith({
+    playbackStartInfo: {
+      CanSeek: true,
+      ItemId: "item-1",
+      MediaSourceId: "media-source-1",
+      PlayMethod: "Transcode",
+      PlaySessionId: "play-session-1",
+      PositionTicks: 35_000_000,
+    },
+  });
+});
+
+it("reports playback progress to Jellyfin playstate", async () => {
+  await reportPlaybackProgress(
+    api,
+    {
+      backdropUri: null,
+      itemId: "item-1",
+      mediaSourceId: "media-source-1",
+      playSessionId: "play-session-1",
+      runtimeLabel: null,
+      seriesName: null,
+      thumbnailUri: null,
+      title: "Tagged Feature",
+      uri: "https://jellyfin.example.test/videos/item-1/master.m3u8",
+    },
+    12,
+    true,
+  );
+
+  expect(reportPlaybackProgressMock).toHaveBeenCalledWith({
+    playbackProgressInfo: {
+      CanSeek: true,
+      IsPaused: true,
+      ItemId: "item-1",
+      MediaSourceId: "media-source-1",
+      PlayMethod: "Transcode",
+      PlaySessionId: "play-session-1",
+      PositionTicks: 120_000_000,
+    },
+  });
+});
+
+it("reports playback stopped to Jellyfin playstate with nullable identifiers", async () => {
+  await reportPlaybackStopped(
+    api,
+    {
+      backdropUri: null,
+      itemId: "item-1",
+      mediaSourceId: null,
+      playSessionId: null,
+      runtimeLabel: null,
+      seriesName: null,
+      thumbnailUri: null,
+      title: "Tagged Feature",
+      uri: "https://jellyfin.example.test/videos/item-1/master.m3u8",
+    },
+    15.25,
+    true,
+  );
+
+  expect(reportPlaybackStoppedMock).toHaveBeenCalledWith({
+    playbackStopInfo: {
+      Failed: true,
+      ItemId: "item-1",
+      MediaSourceId: null,
+      PlaySessionId: null,
+      PositionTicks: 152_500_000,
+    },
+  });
 });

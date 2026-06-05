@@ -15,13 +15,34 @@ import {
   getPublicUsers,
   getServerInfo,
   pollQuickConnect,
+  reportPlaybackProgress,
+  reportPlaybackStarted,
+  reportPlaybackStopped,
   startQuickConnect,
 } from "../../jellyfin/client";
+
+type MockVideoEventPayloads = {
+  playingChange: { isPlaying: boolean };
+  playToEnd: undefined;
+  timeUpdate: { currentTime: number };
+};
+
+type MockVideoEventName = keyof MockVideoEventPayloads;
+type MockVideoEventListener<TEventName extends MockVideoEventName> = (
+  payload: MockVideoEventPayloads[TEventName],
+) => void;
 
 export const mockVideoPlay = jest.fn();
 export const mockRouter = {
   push: jest.fn(),
   replace: jest.fn(),
+};
+const mockVideoEventListeners: {
+  [TEventName in MockVideoEventName]: MockVideoEventListener<TEventName>[];
+} = {
+  playingChange: [],
+  playToEnd: [],
+  timeUpdate: [],
 };
 const mockVideoView = ({
   accessibilityLabel,
@@ -33,10 +54,28 @@ jest.mock("expo-router", () => ({
   useRouter: () => mockRouter,
 }));
 
+jest.mock("expo", () => ({
+  useEventListener: jest.fn(
+    <TEventName extends MockVideoEventName>(
+      _eventEmitter: unknown,
+      eventName: TEventName,
+      listener: MockVideoEventListener<TEventName>,
+    ) => {
+      mockVideoEventListeners[eventName].push(listener);
+    },
+  ),
+}));
+
 jest.mock("expo-video", () => ({
   useVideoPlayer: jest.fn(
-    (_source: unknown, setup?: (player: { play: () => void }) => void) => {
-      const player = { play: mockVideoPlay };
+    (
+      _source: unknown,
+      setup?: (player: {
+        play: () => void;
+        timeUpdateEventInterval: number;
+      }) => void,
+    ) => {
+      const player = { play: mockVideoPlay, timeUpdateEventInterval: 0 };
 
       setup?.(player);
 
@@ -55,6 +94,9 @@ jest.mock("../../jellyfin/client", () => ({
   getPublicUsers: jest.fn(),
   getServerInfo: jest.fn(),
   pollQuickConnect: jest.fn(),
+  reportPlaybackProgress: jest.fn(),
+  reportPlaybackStarted: jest.fn(),
+  reportPlaybackStopped: jest.fn(),
   startQuickConnect: jest.fn(),
 }));
 
@@ -66,6 +108,9 @@ export const getServerInfoMock = jest.mocked(getServerInfo);
 export const getPublicUsersMock = jest.mocked(getPublicUsers);
 export const startQuickConnectMock = jest.mocked(startQuickConnect);
 export const pollQuickConnectMock = jest.mocked(pollQuickConnect);
+export const reportPlaybackProgressMock = jest.mocked(reportPlaybackProgress);
+export const reportPlaybackStartedMock = jest.mocked(reportPlaybackStarted);
+export const reportPlaybackStoppedMock = jest.mocked(reportPlaybackStopped);
 export const authenticateQuickConnectMock = jest.mocked(
   authenticateQuickConnect,
 );
@@ -75,6 +120,7 @@ export const defaultMedia: CurrentMedia = {
   backdropUri:
     "https://jellyfin.example.test/Items/show-1/Images/Backdrop?tag=show-backdrop",
   itemId: "item-1",
+  mediaSourceId: "media-source-1",
   playSessionId: "play-session-1",
   runtimeLabel: "23 min",
   seriesName: "Babar",
@@ -87,6 +133,9 @@ export const defaultMedia: CurrentMedia = {
 export function resetAppRouteMocks() {
   jest.clearAllMocks();
   mockVideoPlay.mockClear();
+  mockVideoEventListeners.playingChange = [];
+  mockVideoEventListeners.playToEnd = [];
+  mockVideoEventListeners.timeUpdate = [];
 
   createJellyfinApiMock.mockReturnValue(api);
   findFirstTaggedVideoMock.mockResolvedValue({
@@ -113,6 +162,18 @@ export function resetAppRouteMocks() {
   authenticateQuickConnectMock.mockResolvedValue({
     AccessToken: "access-token",
     User: { Id: "user-1", Name: "Alex" },
+  });
+  reportPlaybackProgressMock.mockResolvedValue();
+  reportPlaybackStartedMock.mockResolvedValue();
+  reportPlaybackStoppedMock.mockResolvedValue();
+}
+
+export function emitVideoEvent<TEventName extends MockVideoEventName>(
+  eventName: TEventName,
+  payload: MockVideoEventPayloads[TEventName],
+) {
+  mockVideoEventListeners[eventName].forEach((listener) => {
+    listener(payload);
   });
 }
 

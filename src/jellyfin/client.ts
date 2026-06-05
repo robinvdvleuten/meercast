@@ -4,6 +4,10 @@ import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models/base
 import type { BaseItemKind } from "@jellyfin/sdk/lib/generated-client/models/base-item-kind";
 import type { ImageType } from "@jellyfin/sdk/lib/generated-client/models/image-type";
 import type { MediaType } from "@jellyfin/sdk/lib/generated-client/models/media-type";
+import type { PlayMethod } from "@jellyfin/sdk/lib/generated-client/models/play-method";
+import type { PlaybackProgressInfo } from "@jellyfin/sdk/lib/generated-client/models/playback-progress-info";
+import type { PlaybackStartInfo } from "@jellyfin/sdk/lib/generated-client/models/playback-start-info";
+import type { PlaybackStopInfo } from "@jellyfin/sdk/lib/generated-client/models/playback-stop-info";
 import type { PublicSystemInfo } from "@jellyfin/sdk/lib/generated-client/models/public-system-info";
 import type { QuickConnectResult } from "@jellyfin/sdk/lib/generated-client/models/quick-connect-result";
 import type { UserDto } from "@jellyfin/sdk/lib/generated-client/models/user-dto";
@@ -11,6 +15,7 @@ import { getImageApi } from "@jellyfin/sdk/lib/utils/api/image-api";
 import { getQuickConnectApi } from "@jellyfin/sdk/lib/utils/api/quick-connect-api";
 import { getItemsApi } from "@jellyfin/sdk/lib/utils/api/items-api";
 import { getMediaInfoApi } from "@jellyfin/sdk/lib/utils/api/media-info-api";
+import { getPlaystateApi } from "@jellyfin/sdk/lib/utils/api/playstate-api";
 import { getSystemApi } from "@jellyfin/sdk/lib/utils/api/system-api";
 import { getUserApi } from "@jellyfin/sdk/lib/utils/api/user-api";
 import Constants from "expo-constants";
@@ -44,6 +49,7 @@ export type QuickConnectAuthResult = Pick<
 >;
 export type PlaybackSource = {
   itemId: string;
+  mediaSourceId: string | null;
   playSessionId: string | null;
   backdropUri: string | null;
   runtimeLabel: string | null;
@@ -67,6 +73,8 @@ const PREVIEW_IMAGE_TYPES: ImageType[] = [
   PRIMARY_IMAGE_TYPE,
   BACKDROP_IMAGE_TYPE,
 ];
+const TRANSCODE_PLAY_METHOD: PlayMethod = "Transcode";
+const TICKS_PER_SECOND = 10_000_000;
 
 export function normalizeServerUrl(serverUrl: string): string {
   const normalizedUrl = serverUrl.trim().replace(/\/+$/, "");
@@ -251,6 +259,7 @@ export async function getPlaybackSource(
     userId,
   });
   const uri = data.MediaSources?.[0]?.TranscodingUrl;
+  const mediaSourceId = data.MediaSources?.[0]?.Id ?? null;
 
   if (!uri) {
     throw new Error("The meercast video does not have a transcoding URL.");
@@ -259,6 +268,7 @@ export async function getPlaybackSource(
   return {
     backdropUri: getShowBackdropUri(api, item),
     itemId: item.Id,
+    mediaSourceId,
     playSessionId: data.PlaySessionId ?? null,
     runtimeLabel: formatRuntimeLabel(item.RunTimeTicks),
     seriesName: item.SeriesName ?? null,
@@ -266,4 +276,67 @@ export async function getPlaybackSource(
     title: item.Name ?? "Meercast video",
     uri,
   };
+}
+
+function secondsToTicks(positionSeconds: number): number {
+  return Math.max(0, Math.round(positionSeconds * TICKS_PER_SECOND));
+}
+
+function buildPlaybackInfo(
+  media: PlaybackSource,
+  positionSeconds: number,
+): Pick<
+  PlaybackStartInfo & PlaybackProgressInfo & PlaybackStopInfo,
+  "ItemId" | "MediaSourceId" | "PlaySessionId" | "PositionTicks"
+> {
+  return {
+    ItemId: media.itemId,
+    MediaSourceId: media.mediaSourceId,
+    PlaySessionId: media.playSessionId,
+    PositionTicks: secondsToTicks(positionSeconds),
+  };
+}
+
+export async function reportPlaybackStarted(
+  api: JellyfinApi,
+  media: PlaybackSource,
+  positionSeconds = 0,
+): Promise<void> {
+  await getPlaystateApi(api).reportPlaybackStart({
+    playbackStartInfo: {
+      ...buildPlaybackInfo(media, positionSeconds),
+      CanSeek: true,
+      PlayMethod: TRANSCODE_PLAY_METHOD,
+    },
+  });
+}
+
+export async function reportPlaybackProgress(
+  api: JellyfinApi,
+  media: PlaybackSource,
+  positionSeconds: number,
+  isPaused: boolean,
+): Promise<void> {
+  await getPlaystateApi(api).reportPlaybackProgress({
+    playbackProgressInfo: {
+      ...buildPlaybackInfo(media, positionSeconds),
+      CanSeek: true,
+      IsPaused: isPaused,
+      PlayMethod: TRANSCODE_PLAY_METHOD,
+    },
+  });
+}
+
+export async function reportPlaybackStopped(
+  api: JellyfinApi,
+  media: PlaybackSource,
+  positionSeconds: number,
+  failed = false,
+): Promise<void> {
+  await getPlaystateApi(api).reportPlaybackStopped({
+    playbackStopInfo: {
+      ...buildPlaybackInfo(media, positionSeconds),
+      Failed: failed,
+    },
+  });
 }
