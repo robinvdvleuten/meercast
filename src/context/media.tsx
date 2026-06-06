@@ -7,9 +7,9 @@ import {
   useState,
 } from "react";
 
-import type { PlaybackSource } from "../jellyfin/client";
+import type { CurrentMedia } from "../jellyfin/client";
 
-export type CurrentMedia = PlaybackSource;
+export type { CurrentMedia };
 
 type MediaContextValue = {
   clearCurrent: () => void;

@@ -20,10 +20,10 @@ import {
   clearAccessToken,
   createJellyfinApi,
   findFirstTaggedVideo,
-  getRankedCurrentPlaybackSource,
+  getRankedCurrentMedia,
   getPlaybackSource,
   getPublicUsers,
-  getRankedNextPlaybackSource,
+  getRankedNextMedia,
   getServerInfo,
   pollQuickConnect,
   reportPlaybackProgress,
@@ -114,10 +114,10 @@ jest.mock("../../jellyfin/client", () => ({
   clearAccessToken: jest.fn(),
   createJellyfinApi: jest.fn(),
   findFirstTaggedVideo: jest.fn(),
-  getRankedCurrentPlaybackSource: jest.fn(),
+  getRankedCurrentMedia: jest.fn(),
   getPlaybackSource: jest.fn(),
   getPublicUsers: jest.fn(),
-  getRankedNextPlaybackSource: jest.fn(),
+  getRankedNextMedia: jest.fn(),
   getServerInfo: jest.fn(),
   pollQuickConnect: jest.fn(),
   reportPlaybackProgress: jest.fn(),
@@ -129,13 +129,9 @@ jest.mock("../../jellyfin/client", () => ({
 export const api = { accessToken: "" } as unknown as JellyfinApi;
 export const createJellyfinApiMock = jest.mocked(createJellyfinApi);
 export const findFirstTaggedVideoMock = jest.mocked(findFirstTaggedVideo);
-export const getRankedCurrentPlaybackSourceMock = jest.mocked(
-  getRankedCurrentPlaybackSource,
-);
+export const getRankedCurrentMediaMock = jest.mocked(getRankedCurrentMedia);
 export const getPlaybackSourceMock = jest.mocked(getPlaybackSource);
-export const getRankedNextPlaybackSourceMock = jest.mocked(
-  getRankedNextPlaybackSource,
-);
+export const getRankedNextMediaMock = jest.mocked(getRankedNextMedia);
 export const getServerInfoMock = jest.mocked(getServerInfo);
 export const getPublicUsersMock = jest.mocked(getPublicUsers);
 export const startQuickConnectMock = jest.mocked(startQuickConnect);
@@ -164,29 +160,37 @@ export const defaultMedia: CurrentMedia = {
   backdropUri:
     "https://jellyfin.example.test/Items/show-1/Images/Backdrop?tag=show-backdrop",
   itemId: "item-1",
-  mediaSourceId: "media-source-1",
-  playSessionId: "play-session-1",
   runtimeLabel: "23 min",
   seriesId: "show-1",
   seriesName: "Babar",
   thumbnailUri:
     "https://jellyfin.example.test/Items/item-1/Images/Primary?tag=primary",
   title: "Tagged Feature",
-  uri: "https://jellyfin.example.test/videos/item-1/master.m3u8",
 };
 
 export const nextMedia: CurrentMedia = {
   backdropUri:
     "https://jellyfin.example.test/Items/show-1/Images/Backdrop?tag=next-backdrop",
   itemId: "item-2",
-  mediaSourceId: "media-source-2",
-  playSessionId: "play-session-2",
   runtimeLabel: "24 min",
   seriesId: "show-2",
   seriesName: "Babar",
   thumbnailUri:
     "https://jellyfin.example.test/Items/item-2/Images/Primary?tag=next-primary",
   title: "Next Feature",
+};
+
+export const defaultPlaybackSource = {
+  ...defaultMedia,
+  mediaSourceId: "media-source-1",
+  playSessionId: "play-session-1",
+  uri: "https://jellyfin.example.test/videos/item-1/master.m3u8",
+};
+
+export const nextPlaybackSource = {
+  ...nextMedia,
+  mediaSourceId: "media-source-2",
+  playSessionId: "play-session-2",
   uri: "https://jellyfin.example.test/videos/item-2/master.m3u8",
 };
 
@@ -205,10 +209,10 @@ export function resetAppRouteMocks() {
     Id: "item-1",
     Name: "Tagged Feature",
   });
-  getRankedCurrentPlaybackSourceMock.mockResolvedValue(defaultMedia);
-  getRankedNextPlaybackSourceMock.mockResolvedValue(nextMedia);
-  getPlaybackSourceMock.mockImplementation(async (_api, item) =>
-    item.Id === "item-2" ? nextMedia : defaultMedia,
+  getRankedCurrentMediaMock.mockResolvedValue(defaultMedia);
+  getRankedNextMediaMock.mockResolvedValue(nextMedia);
+  getPlaybackSourceMock.mockImplementation(async (_api, media) =>
+    media.itemId === "item-2" ? nextPlaybackSource : defaultPlaybackSource,
   );
   getServerInfoMock.mockResolvedValue({
     ServerName: "Home Jellyfin",

@@ -18,8 +18,10 @@ import {
   findFirstTaggedVideo,
   getPlaybackSource,
   getPublicUsers,
+  getRankedCurrentMedia,
   getRankedCurrentPlaybackSource,
   getRankedMeercastQueue,
+  getRankedNextMedia,
   getRankedNextPlaybackSource,
   getServerInfo,
   normalizeServerUrl,
@@ -165,6 +167,17 @@ const api = {
   accessToken: "",
   basePath: "https://jellyfin.example.test",
 } as unknown as JellyfinApi;
+const currentMedia = {
+  backdropUri:
+    "https://jellyfin.example.test/Items/show-1/Images/Backdrop?tag=show-backdrop-tag",
+  itemId: "item-1",
+  runtimeLabel: "23 min",
+  seriesId: "show-1",
+  seriesName: "Babar",
+  thumbnailUri:
+    "https://jellyfin.example.test/Items/item-1/Images/Primary?tag=primary-tag",
+  title: "Tagged Feature",
+};
 
 const JellyfinMock = Jellyfin as unknown as jest.Mock;
 const getImageApiMock = getImageApi as unknown as jest.Mock;
@@ -484,13 +497,34 @@ it("resolves the ranked next meercast-tagged playback source", async () => {
 
   expect(request.sortBy).toBeUndefined();
   expect(request.sortOrder).toBeUndefined();
-  expect(getPostedPlaybackInfo).toHaveBeenCalledWith({
-    enableDirectPlay: false,
-    enableDirectStream: false,
-    enableTranscoding: true,
-    itemId: "item-3",
-    userId: "user-1",
-  });
+  expect(getPostedPlaybackInfo).toHaveBeenCalledWith(
+    expect.objectContaining({
+      allowAudioStreamCopy: false,
+      allowVideoStreamCopy: false,
+      enableDirectPlay: false,
+      enableDirectStream: false,
+      enableTranscoding: true,
+      itemId: "item-3",
+      playbackInfoDto: expect.objectContaining({
+        AllowAudioStreamCopy: false,
+        AllowVideoStreamCopy: false,
+        DeviceProfile: expect.objectContaining({
+          TranscodingProfiles: [
+            expect.objectContaining({
+              Container: "ts",
+              Protocol: "hls",
+              Type: "Video",
+            }),
+          ],
+        }),
+        EnableDirectPlay: false,
+        EnableDirectStream: false,
+        EnableTranscoding: true,
+        UserId: "user-1",
+      }),
+      userId: "user-1",
+    }),
+  );
 });
 
 it("maps tagged queue candidate play history fields", async () => {
@@ -689,79 +723,128 @@ it("returns null when no ranked tagged candidate is available", async () => {
 it("rejects ranked current lookup when no tagged candidate is available", async () => {
   getItems.mockResolvedValueOnce({ data: { Items: [] } });
 
-  await expect(getRankedCurrentPlaybackSource(api, "user-1")).rejects.toThrow(
+  await expect(getRankedCurrentMedia(api, "user-1")).rejects.toThrow(
     "No meercast video found.",
   );
 });
 
-it("requires a transcoding URL for playback", async () => {
-  await expect(
-    getPlaybackSource(
-      api,
-      {
-        Id: "item-1",
-        ImageTags: { Primary: "primary-tag" },
-        Name: "Tagged Feature",
-        ParentBackdropImageTags: ["show-backdrop-tag"],
-        ParentBackdropItemId: "show-1",
-        RunTimeTicks: 13_800_000_000,
-        SeriesId: "show-1",
-        SeriesName: "Babar",
-        Type: "Episode",
-      },
-      "user-1",
-    ),
-  ).resolves.toEqual({
+it("resolves lightweight ranked current metadata without playback negotiation", async () => {
+  await expect(getRankedCurrentMedia(api, "user-1")).resolves.toEqual({
     backdropUri:
       "https://jellyfin.example.test/Items/show-1/Images/Backdrop?tag=show-backdrop-tag",
     itemId: "item-1",
-    mediaSourceId: "media-source-1",
-    playSessionId: "play-session-1",
     runtimeLabel: "23 min",
     seriesId: "show-1",
     seriesName: "Babar",
     thumbnailUri:
       "https://jellyfin.example.test/Items/item-1/Images/Primary?tag=primary-tag",
     title: "Tagged Feature",
-    uri: "https://jellyfin.example.test/videos/item-1/master.m3u8",
   });
 
-  expect(getMediaInfoApiMock).toHaveBeenCalledWith(api);
-  expect(getImageApiMock).toHaveBeenCalledWith(api);
-  expect(getItemBackdropImageUrls).toHaveBeenCalledWith({
-    Id: "item-1",
-    ParentBackdropImageTags: ["show-backdrop-tag"],
-    ParentBackdropItemId: "show-1",
+  expect(getPostedPlaybackInfo).not.toHaveBeenCalled();
+});
+
+it("resolves lightweight ranked next metadata without playback negotiation", async () => {
+  getItems.mockResolvedValueOnce({
+    data: {
+      Items: [
+        {
+          Id: "item-1",
+          Name: "Tagged Feature",
+          SeriesId: "show-1",
+          Type: "Episode",
+        },
+        {
+          Id: "item-2",
+          Name: "Next Feature",
+          SeriesId: "show-2",
+          Type: "Episode",
+        },
+      ],
+    },
   });
-  expect(getItemImageUrl).toHaveBeenCalledWith(
-    expect.objectContaining({
-      Id: "item-1",
-      ImageTags: { Primary: "primary-tag" },
+
+  await expect(
+    getRankedNextMedia(api, "user-1", {
+      itemId: "item-1",
+      seriesId: "show-1",
     }),
-    "Primary",
+  ).resolves.toEqual(
+    expect.objectContaining({
+      itemId: "item-2",
+      title: "Next Feature",
+    }),
   );
-  expect(getPostedPlaybackInfo).toHaveBeenCalledWith({
-    enableDirectPlay: false,
-    enableDirectStream: false,
-    enableTranscoding: true,
-    itemId: "item-1",
-    userId: "user-1",
+  expect(getPostedPlaybackInfo).not.toHaveBeenCalled();
+});
+
+it("requires a transcoding URL for playback", async () => {
+  await expect(getPlaybackSource(api, currentMedia, "user-1")).resolves.toEqual(
+    {
+      ...currentMedia,
+      mediaSourceId: "media-source-1",
+      playSessionId: "play-session-1",
+      uri: "https://jellyfin.example.test/videos/item-1/master.m3u8",
+    },
+  );
+
+  expect(getMediaInfoApiMock).toHaveBeenCalledWith(api);
+  expect(getPostedPlaybackInfo).toHaveBeenCalledWith(
+    expect.objectContaining({
+      allowAudioStreamCopy: false,
+      allowVideoStreamCopy: false,
+      enableDirectPlay: false,
+      enableDirectStream: false,
+      enableTranscoding: true,
+      itemId: "item-1",
+      playbackInfoDto: expect.objectContaining({
+        DeviceProfile: expect.objectContaining({
+          Name: "Meercast AVPlayer",
+        }),
+        UserId: "user-1",
+      }),
+      userId: "user-1",
+    }),
+  );
+});
+
+it("resolves relative Jellyfin transcoding URLs against the server URL", async () => {
+  getPostedPlaybackInfo.mockResolvedValueOnce({
+    data: {
+      MediaSources: [
+        {
+          Id: "media-source-1",
+          TranscodingUrl: "/videos/item-1/master.m3u8",
+        },
+      ],
+      PlaySessionId: "play-session-1",
+    },
   });
+
+  await expect(getPlaybackSource(api, currentMedia, "user-1")).resolves.toEqual(
+    expect.objectContaining({
+      uri: "https://jellyfin.example.test/videos/item-1/master.m3u8",
+    }),
+  );
 });
 
 it("does not use episode backdrop as a fallback for episode preview", async () => {
-  await getPlaybackSource(
-    api,
-    {
-      BackdropImageTags: ["episode-backdrop-tag"],
-      Id: "item-1",
-      Name: "Tagged Feature",
-      ParentBackdropImageTags: null,
-      ParentBackdropItemId: null,
-      Type: "Episode",
+  getItems.mockResolvedValueOnce({
+    data: {
+      Items: [
+        {
+          BackdropImageTags: ["episode-backdrop-tag"],
+          Id: "item-1",
+          Name: "Tagged Feature",
+          ParentBackdropImageTags: null,
+          ParentBackdropItemId: null,
+          Type: "Episode",
+        },
+      ],
     },
-    "user-1",
-  );
+  });
+
+  await getRankedCurrentMedia(api, "user-1");
 
   expect(getItemBackdropImageUrls).toHaveBeenCalledWith({
     Id: "item-1",
@@ -773,13 +856,7 @@ it("does not use episode backdrop as a fallback for episode preview", async () =
 it("allows playback when no show backdrop URL exists", async () => {
   getItemBackdropImageUrls.mockReturnValueOnce([]);
 
-  await expect(
-    getPlaybackSource(
-      api,
-      { Id: "item-1", Name: "Tagged Feature", Type: "Episode" },
-      "user-1",
-    ),
-  ).resolves.toEqual(
+  await expect(getRankedCurrentMedia(api, "user-1")).resolves.toEqual(
     expect.objectContaining({
       backdropUri: null,
       title: "Tagged Feature",
@@ -803,9 +880,9 @@ it("rejects playback when Jellyfin does not return a transcoding URL", async () 
     },
   });
 
-  await expect(
-    getPlaybackSource(api, { Id: "item-1", Name: "Tagged Feature" }, "user-1"),
-  ).rejects.toThrow("The meercast video does not have a transcoding URL.");
+  await expect(getPlaybackSource(api, currentMedia, "user-1")).rejects.toThrow(
+    "The meercast video does not have a transcoding URL.",
+  );
 });
 
 it("reports playback start to Jellyfin playstate", async () => {

@@ -2,6 +2,7 @@ import { Jellyfin, type Api } from "@jellyfin/sdk";
 import type { AuthenticationResult } from "@jellyfin/sdk/lib/generated-client/models/authentication-result";
 import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models/base-item-dto";
 import type { BaseItemKind } from "@jellyfin/sdk/lib/generated-client/models/base-item-kind";
+import type { DeviceProfile } from "@jellyfin/sdk/lib/generated-client/models/device-profile";
 import type { ImageType } from "@jellyfin/sdk/lib/generated-client/models/image-type";
 import type { MediaType } from "@jellyfin/sdk/lib/generated-client/models/media-type";
 import type { PlayMethod } from "@jellyfin/sdk/lib/generated-client/models/play-method";
@@ -54,16 +55,18 @@ export type QuickConnectAuthResult = Pick<
   AuthenticationResult,
   "AccessToken" | "User"
 >;
-export type PlaybackSource = {
+export type CurrentMedia = {
   itemId: string;
-  mediaSourceId: string | null;
-  playSessionId: string | null;
   backdropUri: string | null;
   runtimeLabel: string | null;
   seriesId: string | null;
   seriesName: string | null;
   thumbnailUri: string | null;
   title: string;
+};
+export type PlaybackSource = CurrentMedia & {
+  mediaSourceId: string | null;
+  playSessionId: string | null;
   uri: string;
 };
 export type RankedMeercastQueueOptions = {
@@ -91,6 +94,20 @@ const PREVIEW_IMAGE_TYPES: ImageType[] = [
   PRIMARY_IMAGE_TYPE,
   BACKDROP_IMAGE_TYPE,
 ];
+const AVPLAYER_TRANSCODING_DEVICE_PROFILE: DeviceProfile = {
+  MaxStreamingBitrate: 120_000_000,
+  Name: "Meercast AVPlayer",
+  TranscodingProfiles: [
+    {
+      AudioCodec: "aac,mp3,ac3,eac3",
+      Container: "ts",
+      Context: "Streaming",
+      Protocol: "hls",
+      Type: "Video",
+      VideoCodec: "h264",
+    },
+  ],
+};
 const TRANSCODE_PLAY_METHOD: PlayMethod = "Transcode";
 const TICKS_PER_SECOND = 10_000_000;
 const NEXT_TAGGED_VIDEO_LOOKUP_LIMIT = 25;
@@ -308,6 +325,16 @@ export async function getRankedCurrentPlaybackSource(
   userId: string,
   options: { excludedSeriesId?: string | null; tag?: string } = {},
 ): Promise<PlaybackSource> {
+  const media = await getRankedCurrentMedia(api, userId, options);
+
+  return getPlaybackSource(api, media, userId);
+}
+
+export async function getRankedCurrentMedia(
+  api: JellyfinApi,
+  userId: string,
+  options: { excludedSeriesId?: string | null; tag?: string } = {},
+): Promise<CurrentMedia> {
   const rankedCandidates = await getRankedMeercastQueue(api, {
     excludedSeriesId: options.excludedSeriesId,
     tag: options.tag,
@@ -319,7 +346,7 @@ export async function getRankedCurrentPlaybackSource(
     throw new Error("No meercast video found.");
   }
 
-  return getPlaybackSource(api, rankedCandidate.item, userId);
+  return toCurrentMedia(api, rankedCandidate.item);
 }
 
 export async function getRankedNextPlaybackSource(
@@ -328,6 +355,17 @@ export async function getRankedNextPlaybackSource(
   current: Pick<PlaybackSource, "itemId" | "seriesId">,
   tag = "meercast",
 ): Promise<PlaybackSource | null> {
+  const media = await getRankedNextMedia(api, userId, current, tag);
+
+  return media ? getPlaybackSource(api, media, userId) : null;
+}
+
+export async function getRankedNextMedia(
+  api: JellyfinApi,
+  userId: string,
+  current: Pick<CurrentMedia, "itemId" | "seriesId">,
+  tag = "meercast",
+): Promise<CurrentMedia | null> {
   const rankedCandidates = await getRankedMeercastQueue(api, {
     excludeItemId: current.itemId,
     excludedSeriesId: current.seriesId,
@@ -340,7 +378,7 @@ export async function getRankedNextPlaybackSource(
     return null;
   }
 
-  return getPlaybackSource(api, rankedCandidate.item, userId);
+  return toCurrentMedia(api, rankedCandidate.item);
 }
 
 function formatRuntimeLabel(runTimeTicks?: number | null): string | null {
@@ -377,20 +415,51 @@ function getThumbnailUri(
   return getImageApi(api).getItemImageUrl(item, PRIMARY_IMAGE_TYPE) ?? null;
 }
 
-export async function getPlaybackSource(
-  api: JellyfinApi,
-  item: TaggedVideoItem,
-  userId: string,
-): Promise<PlaybackSource> {
+function toAbsoluteJellyfinUrl(api: JellyfinApi, uri: string): string {
+  return new URL(uri, `${api.basePath}/`).toString();
+}
+
+function toCurrentMedia(api: JellyfinApi, item: TaggedVideoItem): CurrentMedia {
   if (!item.Id) {
     throw new Error("The meercast video is missing an item id.");
   }
 
+  return {
+    backdropUri: getShowBackdropUri(api, item),
+    itemId: item.Id,
+    runtimeLabel: formatRuntimeLabel(item.RunTimeTicks),
+    seriesId: item.SeriesId ?? null,
+    seriesName: item.SeriesName ?? null,
+    thumbnailUri: getThumbnailUri(api, item),
+    title: item.Name ?? "Meercast video",
+  };
+}
+
+export async function getPlaybackSource(
+  api: JellyfinApi,
+  media: CurrentMedia,
+  userId: string,
+): Promise<PlaybackSource> {
+  if (!media.itemId) {
+    throw new Error("The meercast video is missing an item id.");
+  }
+
   const { data } = await getMediaInfoApi(api).getPostedPlaybackInfo({
+    allowAudioStreamCopy: false,
+    allowVideoStreamCopy: false,
     enableDirectPlay: false,
     enableDirectStream: false,
     enableTranscoding: true,
-    itemId: item.Id,
+    itemId: media.itemId,
+    playbackInfoDto: {
+      AllowAudioStreamCopy: false,
+      AllowVideoStreamCopy: false,
+      DeviceProfile: AVPLAYER_TRANSCODING_DEVICE_PROFILE,
+      EnableDirectPlay: false,
+      EnableDirectStream: false,
+      EnableTranscoding: true,
+      UserId: userId,
+    },
     userId,
   });
   const uri = data.MediaSources?.[0]?.TranscodingUrl;
@@ -401,16 +470,10 @@ export async function getPlaybackSource(
   }
 
   return {
-    backdropUri: getShowBackdropUri(api, item),
-    itemId: item.Id,
+    ...media,
     mediaSourceId,
     playSessionId: data.PlaySessionId ?? null,
-    runtimeLabel: formatRuntimeLabel(item.RunTimeTicks),
-    seriesId: item.SeriesId ?? null,
-    seriesName: item.SeriesName ?? null,
-    thumbnailUri: getThumbnailUri(api, item),
-    title: item.Name ?? "Meercast video",
-    uri,
+    uri: toAbsoluteJellyfinUrl(api, uri),
   };
 }
 

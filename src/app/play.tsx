@@ -1,13 +1,15 @@
 import { type Href, useRouter } from "expo-router";
 import { VideoView } from "expo-video";
 import { useEffect, useRef, useState } from "react";
-import { Image, Pressable, Text, View } from "react-native";
+import { ActivityIndicator, Image, Pressable, Text, View } from "react-native";
 
 import { useMedia } from "../context/media";
 import { useSession } from "../context/session";
 import { styles } from "../styles";
 import {
-  getRankedNextPlaybackSource,
+  getPlaybackSource,
+  getRankedNextMedia,
+  type CurrentMedia,
   type JellyfinApi,
   type PlaybackSource,
 } from "../jellyfin/client";
@@ -17,8 +19,13 @@ const AUTH_ROUTE = "/" as Href;
 const PREVIEW_ROUTE = "/preview" as Href;
 
 type NextMediaState =
-  | { media: PlaybackSource; status: "ready"; sourceItemId: string }
+  | { media: CurrentMedia; status: "ready"; sourceItemId: string }
   | { status: "empty"; sourceItemId: string };
+
+type PlaybackState =
+  | { status: "loading" }
+  | { message: string; status: "failed" }
+  | { source: PlaybackSource; status: "ready" };
 
 export default function PlayScreen() {
   const router = useRouter();
@@ -70,11 +77,14 @@ function PlaybackPlayer({
   userId,
 }: {
   api: JellyfinApi;
-  media: PlaybackSource;
-  onNaturalEnd: (media: PlaybackSource) => void;
-  onPlayNext: (media: PlaybackSource) => void;
+  media: CurrentMedia;
+  onNaturalEnd: (media: CurrentMedia) => void;
+  onPlayNext: (media: CurrentMedia) => void;
   userId: string;
 }) {
+  const [playbackState, setPlaybackState] = useState<PlaybackState>({
+    status: "loading",
+  });
   const [focusedControl, setFocusedControl] = useState<string | null>(null);
   const [nextMediaState, setNextMediaState] = useState<NextMediaState>({
     sourceItemId: media.itemId,
@@ -85,30 +95,50 @@ function PlaybackPlayer({
     nextMediaState.status === "ready"
       ? nextMediaState.media
       : null;
-  const nextMediaRef = useRef<PlaybackSource | null>(nextMedia);
+  const nextMediaRef = useRef<CurrentMedia | null>(nextMedia);
 
   useEffect(() => {
     nextMediaRef.current = nextMedia;
   }, [nextMedia]);
 
-  const { isNearEnd, player } = useVideoPlayer({
-    api,
-    media,
-    onNaturalEnd: () => {
-      onNaturalEnd(media);
+  useEffect(() => {
+    let isCurrent = true;
 
-      if (nextMediaRef.current) {
-        onPlayNext(nextMediaRef.current);
+    async function loadPlaybackSource() {
+      setPlaybackState({ status: "loading" });
+
+      try {
+        const source = await getPlaybackSource(api, media, userId);
+
+        if (isCurrent) {
+          setPlaybackState({ source, status: "ready" });
+        }
+      } catch (error) {
+        if (isCurrent) {
+          setPlaybackState({
+            message:
+              error instanceof Error
+                ? error.message
+                : "Unable to start playback.",
+            status: "failed",
+          });
+        }
       }
-    },
-  });
+    }
+
+    void loadPlaybackSource();
+
+    return () => {
+      isCurrent = false;
+    };
+  }, [api, media, userId]);
 
   useEffect(() => {
     let isCurrent = true;
 
     async function loadNextMedia() {
       try {
-        const source = await getRankedNextPlaybackSource(api, userId, media);
+        const source = await getRankedNextMedia(api, userId, media);
 
         if (!source) {
           if (isCurrent) {
@@ -144,6 +174,76 @@ function PlaybackPlayer({
     };
   }, [api, media, userId]);
 
+  if (playbackState.status === "loading") {
+    return (
+      <View style={styles.container}>
+        <View style={styles.statusRow}>
+          <ActivityIndicator color="#ffffff" />
+          <Text style={styles.mutedText}>Starting playback...</Text>
+        </View>
+      </View>
+    );
+  }
+
+  if (playbackState.status === "failed") {
+    return (
+      <View style={styles.container}>
+        <Text style={styles.errorText}>{playbackState.message}</Text>
+      </View>
+    );
+  }
+
+  return (
+    <ResolvedPlaybackPlayer
+      api={api}
+      focusedControl={focusedControl}
+      media={media}
+      nextMedia={nextMedia}
+      onFocusControl={setFocusedControl}
+      onNaturalEnd={onNaturalEnd}
+      onPlayNext={onPlayNext}
+      playbackSource={playbackState.source}
+    />
+  );
+}
+
+function ResolvedPlaybackPlayer({
+  api,
+  focusedControl,
+  media,
+  nextMedia,
+  onFocusControl,
+  onNaturalEnd,
+  onPlayNext,
+  playbackSource,
+}: {
+  api: JellyfinApi;
+  focusedControl: string | null;
+  media: CurrentMedia;
+  nextMedia: CurrentMedia | null;
+  onFocusControl: (control: string | null) => void;
+  onNaturalEnd: (media: CurrentMedia) => void;
+  onPlayNext: (media: CurrentMedia) => void;
+  playbackSource: PlaybackSource;
+}) {
+  const nextMediaRef = useRef<CurrentMedia | null>(nextMedia);
+
+  useEffect(() => {
+    nextMediaRef.current = nextMedia;
+  }, [nextMedia]);
+
+  const { isNearEnd, player } = useVideoPlayer({
+    api,
+    media: playbackSource,
+    onNaturalEnd: () => {
+      onNaturalEnd(media);
+
+      if (nextMediaRef.current) {
+        onPlayNext(nextMediaRef.current);
+      }
+    },
+  });
+
   return (
     <View style={styles.container}>
       <VideoView
@@ -160,12 +260,12 @@ function PlaybackPlayer({
           focusable
           hasTVPreferredFocus
           onBlur={() => {
-            setFocusedControl((currentFocus) =>
-              currentFocus === "up-next" ? null : currentFocus,
+            onFocusControl(
+              focusedControl === "up-next" ? null : focusedControl,
             );
           }}
           onFocus={() => {
-            setFocusedControl("up-next");
+            onFocusControl("up-next");
           }}
           onPress={() => {
             onPlayNext(nextMedia);

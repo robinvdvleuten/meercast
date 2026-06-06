@@ -2,9 +2,11 @@ import { beforeEach, expect, it } from "@jest/globals";
 import { screen, userEvent, waitFor } from "@testing-library/react-native";
 
 import {
+  defaultPlaybackSource,
   defaultMedia,
   emitVideoEvent,
-  getRankedNextPlaybackSourceMock,
+  getPlaybackSourceMock,
+  getRankedNextMediaMock,
   mockRouter,
   mockSecureStoreGetItemAsync,
   mockSecureStoreSetItemAsync,
@@ -26,8 +28,29 @@ beforeEach(() => {
 it("starts the current media", async () => {
   renderWithSession(<PlayScreen />, defaultMedia);
 
+  expect(await screen.findByText("Starting playback...")).toBeTruthy();
+  expect(getPlaybackSourceMock).toHaveBeenCalledWith(
+    expect.anything(),
+    defaultMedia,
+    "user-1",
+  );
   expect(await screen.findByLabelText("Playing Tagged Feature")).toBeTruthy();
   expect(mockVideoPlay).toHaveBeenCalled();
+});
+
+it("shows playback source resolution failures on the play route", async () => {
+  getPlaybackSourceMock.mockRejectedValueOnce(
+    new Error("The meercast video does not have a transcoding URL."),
+  );
+
+  renderWithSession(<PlayScreen />, defaultMedia);
+
+  expect(
+    await screen.findByText(
+      "The meercast video does not have a transcoding URL.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByLabelText("Playing Tagged Feature")).toBeNull();
 });
 
 it("loads ranked next media from the authenticated session", async () => {
@@ -36,7 +59,7 @@ it("loads ranked next media from the authenticated session", async () => {
   await screen.findByLabelText("Playing Tagged Feature");
 
   await waitFor(() => {
-    expect(getRankedNextPlaybackSourceMock).toHaveBeenCalledWith(
+    expect(getRankedNextMediaMock).toHaveBeenCalledWith(
       expect.anything(),
       "user-1",
       defaultMedia,
@@ -48,7 +71,7 @@ it("does not show up next before the final 30 seconds", async () => {
   renderWithSession(<PlayScreen />, defaultMedia);
   await screen.findByLabelText("Playing Tagged Feature");
   await waitFor(() => {
-    expect(getRankedNextPlaybackSourceMock).toHaveBeenCalledWith(
+    expect(getRankedNextMediaMock).toHaveBeenCalledWith(
       expect.anything(),
       "user-1",
       defaultMedia,
@@ -64,7 +87,7 @@ it("shows the up next tile near the end with tvOS focus props", async () => {
   renderWithSession(<PlayScreen />, defaultMedia);
   await screen.findByLabelText("Playing Tagged Feature");
   await waitFor(() => {
-    expect(getRankedNextPlaybackSourceMock).toHaveBeenCalledWith(
+    expect(getRankedNextMediaMock).toHaveBeenCalledWith(
       expect.anything(),
       "user-1",
       defaultMedia,
@@ -93,7 +116,7 @@ it("plays the next media when pressing the up next tile", async () => {
   renderWithSession(<PlayScreen />, defaultMedia);
   await screen.findByLabelText("Playing Tagged Feature");
   await waitFor(() => {
-    expect(getRankedNextPlaybackSourceMock).toHaveBeenCalledWith(
+    expect(getRankedNextMediaMock).toHaveBeenCalledWith(
       expect.anything(),
       "user-1",
       defaultMedia,
@@ -113,7 +136,7 @@ it("autoplays ranked next media when the current video ends naturally", async ()
   renderWithSession(<PlayScreen />, defaultMedia);
   await screen.findByLabelText("Playing Tagged Feature");
   await waitFor(() => {
-    expect(getRankedNextPlaybackSourceMock).toHaveBeenCalledWith(
+    expect(getRankedNextMediaMock).toHaveBeenCalledWith(
       expect.anything(),
       "user-1",
       defaultMedia,
@@ -158,9 +181,7 @@ it("persists last completed queue context when the video ends naturally", async 
 });
 
 it("hides up next when the ranked lookup fails", async () => {
-  getRankedNextPlaybackSourceMock.mockRejectedValueOnce(
-    new Error("Lookup failed"),
-  );
+  getRankedNextMediaMock.mockRejectedValueOnce(new Error("Lookup failed"));
 
   renderWithSession(<PlayScreen />, defaultMedia);
   await screen.findByLabelText("Playing Tagged Feature");
@@ -168,14 +189,14 @@ it("hides up next when the ranked lookup fails", async () => {
   emitVideoEvent("timeUpdate", { currentTime: 72 });
 
   await waitFor(() => {
-    expect(getRankedNextPlaybackSourceMock).toHaveBeenCalled();
+    expect(getRankedNextMediaMock).toHaveBeenCalled();
   });
   expect(screen.queryByText("Up Next")).toBeNull();
   expect(screen.getByLabelText("Playing Tagged Feature")).toBeTruthy();
 });
 
 it("keeps current end behavior when no ranked next media exists", async () => {
-  getRankedNextPlaybackSourceMock.mockResolvedValueOnce(null);
+  getRankedNextMediaMock.mockResolvedValueOnce(null);
 
   renderWithSession(<PlayScreen />, defaultMedia);
   await screen.findByLabelText("Playing Tagged Feature");
@@ -183,7 +204,7 @@ it("keeps current end behavior when no ranked next media exists", async () => {
   emitVideoEvent("timeUpdate", { currentTime: 72 });
 
   await waitFor(() => {
-    expect(getRankedNextPlaybackSourceMock).toHaveBeenCalled();
+    expect(getRankedNextMediaMock).toHaveBeenCalled();
   });
   expect(screen.queryByText("Up Next")).toBeNull();
 
@@ -202,7 +223,7 @@ it("reports playback start once on first playing event", async () => {
   expect(reportPlaybackStartedMock).toHaveBeenCalledTimes(1);
   expect(reportPlaybackStartedMock).toHaveBeenCalledWith(
     expect.anything(),
-    defaultMedia,
+    defaultPlaybackSource,
     0,
   );
 });
@@ -216,7 +237,7 @@ it("reports playback progress from time updates", async () => {
 
   expect(reportPlaybackProgressMock).toHaveBeenCalledWith(
     expect.anything(),
-    defaultMedia,
+    defaultPlaybackSource,
     42,
     false,
   );
@@ -233,20 +254,20 @@ it("reports paused and resumed progress", async () => {
 
   expect(reportPlaybackProgressMock).toHaveBeenCalledWith(
     expect.anything(),
-    defaultMedia,
+    defaultPlaybackSource,
     12,
     true,
   );
   expect(reportPlaybackProgressMock).toHaveBeenCalledWith(
     expect.anything(),
-    defaultMedia,
+    defaultPlaybackSource,
     12,
     false,
   );
 });
 
 it("reports playback stopped once when the video ends", async () => {
-  getRankedNextPlaybackSourceMock.mockResolvedValueOnce(null);
+  getRankedNextMediaMock.mockResolvedValueOnce(null);
   const { unmount } = renderWithSession(<PlayScreen />, defaultMedia);
   await screen.findByLabelText("Playing Tagged Feature");
 
@@ -257,7 +278,7 @@ it("reports playback stopped once when the video ends", async () => {
   expect(reportPlaybackStoppedMock).toHaveBeenCalledTimes(1);
   expect(reportPlaybackStoppedMock).toHaveBeenCalledWith(
     expect.anything(),
-    defaultMedia,
+    defaultPlaybackSource,
     84,
     false,
   );
@@ -272,7 +293,7 @@ it("reports playback stopped on unmount with the last known position", async () 
 
   expect(reportPlaybackStoppedMock).toHaveBeenCalledWith(
     expect.anything(),
-    defaultMedia,
+    defaultPlaybackSource,
     21,
     false,
   );

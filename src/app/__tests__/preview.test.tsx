@@ -4,7 +4,8 @@ import { screen, userEvent, waitFor } from "@testing-library/react-native";
 import {
   api,
   defaultMedia,
-  getRankedCurrentPlaybackSourceMock,
+  getPlaybackSourceMock,
+  getRankedCurrentMediaMock,
   MediaProbe,
   mockRouter,
   renderWithProviders,
@@ -26,18 +27,17 @@ it("loads meercast media after authentication", async () => {
   expect(screen.getByText("23 min")).toBeTruthy();
   expect(screen.getByLabelText("Show backdrop")).toBeTruthy();
   expect(screen.getByLabelText("Tagged Feature thumbnail")).toBeTruthy();
-  expect(getRankedCurrentPlaybackSourceMock).toHaveBeenCalledWith(
-    api,
-    "user-1",
-    { excludedSeriesId: null },
-  );
+  expect(getRankedCurrentMediaMock).toHaveBeenCalledWith(api, "user-1", {
+    excludedSeriesId: null,
+  });
+  expect(getPlaybackSourceMock).not.toHaveBeenCalled();
 });
 
 it("uses current media without reloading when preview state already exists", async () => {
   renderWithSession(<PreviewScreen />, defaultMedia);
 
   expect(await screen.findByText("Tagged Feature")).toBeTruthy();
-  expect(getRankedCurrentPlaybackSourceMock).not.toHaveBeenCalled();
+  expect(getRankedCurrentMediaMock).not.toHaveBeenCalled();
 });
 
 it("passes the last completed series to ranked startup selection", async () => {
@@ -49,17 +49,13 @@ it("passes the last completed series to ranked startup selection", async () => {
 
   await screen.findByText("Tagged Feature");
 
-  expect(getRankedCurrentPlaybackSourceMock).toHaveBeenCalledWith(
-    api,
-    "user-1",
-    { excludedSeriesId: "show-previous" },
-  );
+  expect(getRankedCurrentMediaMock).toHaveBeenCalledWith(api, "user-1", {
+    excludedSeriesId: "show-previous",
+  });
 });
 
 it("shows loading while fetching the meercast video", async () => {
-  getRankedCurrentPlaybackSourceMock.mockReturnValueOnce(
-    new Promise(() => undefined),
-  );
+  getRankedCurrentMediaMock.mockReturnValueOnce(new Promise(() => undefined));
 
   renderWithSession(<PreviewScreen />);
 
@@ -67,7 +63,7 @@ it("shows loading while fetching the meercast video", async () => {
 });
 
 it("allows playback without a show backdrop", async () => {
-  getRankedCurrentPlaybackSourceMock.mockResolvedValueOnce({
+  getRankedCurrentMediaMock.mockResolvedValueOnce({
     ...defaultMedia,
     backdropUri: null,
   });
@@ -94,7 +90,7 @@ it("navigates to play when pressing Play", async () => {
 });
 
 it("shows meercast lookup failures", async () => {
-  getRankedCurrentPlaybackSourceMock.mockRejectedValueOnce(
+  getRankedCurrentMediaMock.mockRejectedValueOnce(
     new Error("No meercast video found."),
   );
 

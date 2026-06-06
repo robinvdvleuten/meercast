@@ -13,7 +13,7 @@ import {
 import { useMedia } from "../context/media";
 import { useSession } from "../context/session";
 import { styles } from "../styles";
-import { getRankedCurrentPlaybackSource } from "../jellyfin/client";
+import { getRankedCurrentMedia } from "../jellyfin/client";
 
 const AUTH_ROUTE = "/" as Href;
 const PLAY_ROUTE = "/play" as Href;
@@ -56,7 +56,7 @@ export default function PreviewScreen() {
       setPreviewState({ status: "loading" });
 
       try {
-        const source = await getRankedCurrentPlaybackSource(
+        const media = await getRankedCurrentMedia(
           activeSession.api,
           activeSession.user.Id,
           {
@@ -65,7 +65,7 @@ export default function PreviewScreen() {
         );
 
         if (isCurrent) {
-          setCurrent(source);
+          setCurrent(media);
           setPreviewState({ status: "ready" });
         }
       } catch (error) {
