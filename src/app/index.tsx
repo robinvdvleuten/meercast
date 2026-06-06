@@ -9,9 +9,9 @@ import {
   View,
 } from "react-native";
 
-import { ServerUrlInput } from "./components/ServerUrlInput";
-import { useSession } from "./context/session";
-import { styles } from "./styles";
+import { ServerUrlInput } from "../components/ServerUrlInput";
+import { useSession } from "../context/session";
+import { styles } from "../styles";
 import { useServerSetup } from "../hooks/useServerSetup";
 
 const PREVIEW_ROUTE = "/preview" as Href;

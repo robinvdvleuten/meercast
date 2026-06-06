@@ -4,12 +4,16 @@ import * as SecureStore from "expo-secure-store";
 import { type ReactElement } from "react";
 import { Text } from "react-native";
 
-import { MediaProvider, type CurrentMedia, useMedia } from "../context/media";
+import {
+  MediaProvider,
+  type CurrentMedia,
+  useMedia,
+} from "../../context/media";
 import {
   type JellyfinQueue,
   SessionProvider,
   useSession,
-} from "../context/session";
+} from "../../context/session";
 import {
   type JellyfinApi,
   authenticateQuickConnect,

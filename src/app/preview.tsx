@@ -10,9 +10,9 @@ import {
   View,
 } from "react-native";
 
-import { useMedia } from "./context/media";
-import { useSession } from "./context/session";
-import { styles } from "./styles";
+import { useMedia } from "../context/media";
+import { useSession } from "../context/session";
+import { styles } from "../styles";
 import { getRankedCurrentPlaybackSource } from "../jellyfin/client";
 
 const AUTH_ROUTE = "/" as Href;

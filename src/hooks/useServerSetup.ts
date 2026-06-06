@@ -13,8 +13,8 @@ import {
   pollQuickConnect,
   startQuickConnect,
 } from "../jellyfin/client";
-import { useMedia } from "../app/context/media";
-import { useSession } from "../app/context/session";
+import { useMedia } from "../context/media";
+import { useSession } from "../context/session";
 
 const QUICK_CONNECT_POLL_INTERVAL_MS = 2_000;
 const QUICK_CONNECT_TIMEOUT_MS = 5 * 60_000;

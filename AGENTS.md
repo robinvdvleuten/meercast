@@ -13,9 +13,12 @@ Do not rely on older Expo Router, config, testing, or React Native assumptions.
 This is a small Expo Router React Native app using Expo SDK 56, React 19.2, and the React Native TVOS package.
 
 - `src/index.ts` is the app entrypoint from `package.json`. It sets up the React Native URL polyfill, then imports `expo-router/entry`.
-- `src/app/` contains Expo Router screens. `src/app/index.tsx` is the initial route.
+- `src/app/` contains Expo Router route files only. Do not put shared components, context, styles, helpers, or other non-route modules under `src/app`; Expo Router will treat them as routes and warn if they lack a default screen export.
 - `src/app/__tests__/` contains tests for app route components. Keep tests in a sibling `__tests__` directory next to the code they exercise.
-- `src/hooks/` contains shared React hooks. `src/hooks/useServerSetupFlow.ts` owns the server setup state machine and Quick Connect polling.
+- `src/components/` contains shared React components.
+- `src/context/` contains shared React context providers and hooks.
+- `src/styles.ts` contains shared route styles.
+- `src/hooks/` contains shared React hooks. `src/hooks/useServerSetup.ts` owns the server setup state machine and Quick Connect polling.
 - `src/jellyfin/` contains Jellyfin integration code. `src/jellyfin/client.ts` owns SDK setup and public server info fetching.
 - `src/jellyfin/__tests__/` contains Jellyfin helper tests.
 - `assets/` contains Expo icons and splash assets.
@@ -32,7 +35,7 @@ The current app supports an initial Jellyfin setup flow:
 - Authenticate with the Quick Connect secret once the server reports the request as authorized.
 - Treat the selected public user as the intended account; reject Quick Connect if the authorized user id does not match the selected user id.
 
-Authentication is memory-only for now. Do not add token persistence, media browsing, library fetching, playback, or native prebuild changes unless explicitly requested.
+Authentication is persisted with Expo SecureStore. Do not add media browsing, library fetching, native prebuild changes, or new persistence surfaces unless explicitly requested.
 
 ## tvOS Interaction Requirements
 
@@ -47,7 +50,7 @@ Jellyfin SDK notes:
 - React Native needs URL/URLSearchParams polyfills; this is centralized in `src/index.ts`.
 - Keep Jellyfin SDK details behind `src/jellyfin/client.ts`.
 - Quick Connect is a device-login flow, not a public-user API parameter; selected-user matching is app-level validation.
-- Keep server setup UI state and polling orchestration in `src/hooks/useServerSetupFlow.ts`; route components should primarily render state and dispatch actions.
+- Keep server setup UI state and polling orchestration in `src/hooks/useServerSetup.ts`; route components should primarily render state and dispatch actions.
 
 ## Playback Architecture And Queue
 

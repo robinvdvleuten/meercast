@@ -7,7 +7,7 @@ import {
   useState,
 } from "react";
 
-import type { PlaybackSource } from "../../jellyfin/client";
+import type { PlaybackSource } from "../jellyfin/client";
 
 export type CurrentMedia = PlaybackSource;
 

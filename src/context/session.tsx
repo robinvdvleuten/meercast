@@ -10,7 +10,7 @@ import {
 } from "react";
 import * as SecureStore from "expo-secure-store";
 
-import { createJellyfinApi, type JellyfinApi } from "../../jellyfin/client";
+import { createJellyfinApi, type JellyfinApi } from "../jellyfin/client";
 
 const SESSION_STORAGE_KEY = "meercast.jellyfin.session";
 const SECURE_STORE_UNAVAILABLE_MESSAGE =

@@ -3,9 +3,9 @@ import { VideoView } from "expo-video";
 import { useEffect, useRef, useState } from "react";
 import { Image, Pressable, Text, View } from "react-native";
 
-import { useMedia } from "./context/media";
-import { useSession } from "./context/session";
-import { styles } from "./styles";
+import { useMedia } from "../context/media";
+import { useSession } from "../context/session";
+import { styles } from "../styles";
 import {
   getRankedNextPlaybackSource,
   type JellyfinApi,
