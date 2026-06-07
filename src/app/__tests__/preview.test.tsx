@@ -4,8 +4,8 @@ import { screen, userEvent, waitFor } from "@testing-library/react-native";
 import {
   api,
   defaultMedia,
+  getMeercastStartupMediaMock,
   getPlaybackSourceMock,
-  getRankedCurrentMediaMock,
   MediaProbe,
   mockConsoleError,
   mockConsoleLog,
@@ -33,8 +33,9 @@ it("loads meercast media after authentication", async () => {
   expect(screen.getByText("23 min")).toBeTruthy();
   expect(screen.getByLabelText("Show backdrop")).toBeTruthy();
   expect(screen.getByLabelText("Tagged Feature thumbnail")).toBeTruthy();
-  expect(getRankedCurrentMediaMock).toHaveBeenCalledWith(api, "user-1", {
+  expect(getMeercastStartupMediaMock).toHaveBeenCalledWith(api, "user-1", {
     excludedSeriesId: null,
+    lastActiveItemId: null,
   });
   expect(getPlaybackSourceMock).not.toHaveBeenCalled();
   expect(mockConsoleLog).toHaveBeenCalledWith(
@@ -51,11 +52,14 @@ it("uses current media without reloading when preview state already exists", asy
   renderWithSession(<PreviewScreen />, defaultMedia);
 
   expect(await screen.findByText("Tagged Feature")).toBeTruthy();
-  expect(getRankedCurrentMediaMock).not.toHaveBeenCalled();
+  expect(getMeercastStartupMediaMock).not.toHaveBeenCalled();
 });
 
-it("passes the last completed series to ranked startup selection", async () => {
+it("passes startup queue context to startup selection", async () => {
   renderWithSession(<PreviewScreen />, null, {
+    lastActiveItemId: "item-active",
+    lastActiveSeriesId: "show-active",
+    lastActiveUpdatedAt: "2026-06-05T12:00:00.000Z",
     lastCompletedItemId: "item-previous",
     lastCompletedSeriesId: "show-previous",
     updatedAt: "2026-06-05T12:00:00.000Z",
@@ -63,13 +67,14 @@ it("passes the last completed series to ranked startup selection", async () => {
 
   await screen.findByText("Tagged Feature");
 
-  expect(getRankedCurrentMediaMock).toHaveBeenCalledWith(api, "user-1", {
+  expect(getMeercastStartupMediaMock).toHaveBeenCalledWith(api, "user-1", {
     excludedSeriesId: "show-previous",
+    lastActiveItemId: "item-active",
   });
 });
 
 it("shows loading while fetching the meercast video", async () => {
-  getRankedCurrentMediaMock.mockReturnValueOnce(new Promise(() => undefined));
+  getMeercastStartupMediaMock.mockReturnValueOnce(new Promise(() => undefined));
 
   renderWithSession(<PreviewScreen />);
 
@@ -77,7 +82,7 @@ it("shows loading while fetching the meercast video", async () => {
 });
 
 it("allows playback without a show backdrop", async () => {
-  getRankedCurrentMediaMock.mockResolvedValueOnce({
+  getMeercastStartupMediaMock.mockResolvedValueOnce({
     ...defaultMedia,
     backdropUri: null,
   });
@@ -104,7 +109,7 @@ it("navigates to play when pressing Play", async () => {
 });
 
 it("shows meercast lookup failures", async () => {
-  getRankedCurrentMediaMock.mockRejectedValueOnce(
+  getMeercastStartupMediaMock.mockRejectedValueOnce(
     new Error("No meercast video found."),
   );
 

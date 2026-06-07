@@ -20,6 +20,7 @@ type VideoPlayerOptions = {
   api: JellyfinApi;
   media: PlaybackSource;
   onNaturalEnd?: () => void;
+  onPlaybackProgress?: (positionSeconds: number) => void;
 };
 
 type VideoPlayerState = {
@@ -40,6 +41,7 @@ export function useVideoPlayer({
   api,
   media,
   onNaturalEnd,
+  onPlaybackProgress,
 }: VideoPlayerOptions): VideoPlayerState {
   const lastPositionSecondsRef = useRef(0);
   const hasReportedStartRef = useRef(false);
@@ -148,6 +150,10 @@ export function useVideoPlayer({
 
   useEventListener(player, "timeUpdate", ({ currentTime }) => {
     lastPositionSecondsRef.current = currentTime;
+
+    if (hasReportedStartRef.current) {
+      onPlaybackProgress?.(currentTime);
+    }
 
     if (Number.isFinite(player.duration) && player.duration > 0) {
       setRemainingSeconds(Math.max(0, player.duration - currentTime));

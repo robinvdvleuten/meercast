@@ -1,6 +1,6 @@
 import { type Href, useRouter } from "expo-router";
 import { VideoAirPlayButton, VideoView } from "expo-video";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Image, Pressable, Text, View } from "react-native";
 
 import { useMedia } from "../context/media";
@@ -31,7 +31,7 @@ type PlaybackState =
 export default function PlayScreen() {
   const router = useRouter();
   const { current, setCurrent } = useMedia();
-  const { session, status: sessionStatus, updateQueue } = useSession();
+  const { queue, session, status: sessionStatus, updateQueue } = useSession();
 
   useEffect(() => {
     if (sessionStatus === "loading") {
@@ -50,6 +50,22 @@ export default function PlayScreen() {
     }
   }, [current, router, session, sessionStatus]);
 
+  const updateLastActive = useCallback(
+    (media: CurrentMedia, positionSeconds: number) => {
+      if (positionSeconds <= 0) {
+        return;
+      }
+
+      void updateQueue({
+        ...queue,
+        lastActiveItemId: media.itemId,
+        lastActiveSeriesId: media.seriesId,
+        lastActiveUpdatedAt: new Date().toISOString(),
+      });
+    },
+    [queue, updateQueue],
+  );
+
   if (sessionStatus === "loading" || !session || !current) {
     return <View style={styles.container} />;
   }
@@ -65,11 +81,16 @@ export default function PlayScreen() {
           seriesId: completedMedia.seriesId,
         });
         void updateQueue({
+          ...queue,
+          lastActiveItemId: null,
+          lastActiveSeriesId: null,
+          lastActiveUpdatedAt: null,
           lastCompletedItemId: completedMedia.itemId,
           lastCompletedSeriesId: completedMedia.seriesId,
           updatedAt: new Date().toISOString(),
         });
       }}
+      onPlaybackProgress={updateLastActive}
       onPlayNext={setCurrent}
       userId={session.user.Id}
     />
@@ -80,12 +101,14 @@ function PlaybackPlayer({
   api,
   media,
   onNaturalEnd,
+  onPlaybackProgress,
   onPlayNext,
   userId,
 }: {
   api: JellyfinApi;
   media: CurrentMedia;
   onNaturalEnd: (media: CurrentMedia) => void;
+  onPlaybackProgress: (media: CurrentMedia, positionSeconds: number) => void;
   onPlayNext: (media: CurrentMedia) => void;
   userId: string;
 }) {
@@ -234,6 +257,7 @@ function PlaybackPlayer({
       nextMedia={nextMedia}
       onFocusControl={setFocusedControl}
       onNaturalEnd={onNaturalEnd}
+      onPlaybackProgress={onPlaybackProgress}
       onPlayNext={onPlayNext}
       playbackSource={playbackState.source}
     />
@@ -247,6 +271,7 @@ function ResolvedPlaybackPlayer({
   nextMedia,
   onFocusControl,
   onNaturalEnd,
+  onPlaybackProgress,
   onPlayNext,
   playbackSource,
 }: {
@@ -256,6 +281,7 @@ function ResolvedPlaybackPlayer({
   nextMedia: CurrentMedia | null;
   onFocusControl: (control: string | null) => void;
   onNaturalEnd: (media: CurrentMedia) => void;
+  onPlaybackProgress: (media: CurrentMedia, positionSeconds: number) => void;
   onPlayNext: (media: CurrentMedia) => void;
   playbackSource: PlaybackSource;
 }) {
@@ -279,6 +305,9 @@ function ResolvedPlaybackPlayer({
         });
         onPlayNext(nextMediaRef.current);
       }
+    },
+    onPlaybackProgress: (positionSeconds) => {
+      onPlaybackProgress(media, positionSeconds);
     },
   });
 

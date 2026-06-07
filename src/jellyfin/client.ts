@@ -23,6 +23,7 @@ import { getUserApi } from "@jellyfin/sdk/lib/utils/api/user-api";
 import Constants from "expo-constants";
 
 import { rankPlaybackCandidates } from "../playback/PlaybackCandidateRanker";
+import { log } from "../logger";
 
 const DEVELOPMENT_DEVICE_ID = "meercast-demo-device";
 
@@ -75,6 +76,11 @@ export type RankedMeercastQueueOptions = {
   tag?: string;
   userId: string;
 };
+export type MeercastStartupMediaOptions = {
+  excludedSeriesId?: string | null;
+  lastActiveItemId?: string | null;
+  tag?: string;
+};
 export type RankedMeercastCandidate = {
   id: string;
   item: TaggedVideoItem;
@@ -111,6 +117,7 @@ const AVPLAYER_TRANSCODING_DEVICE_PROFILE: DeviceProfile = {
 const TRANSCODE_PLAY_METHOD: PlayMethod = "Transcode";
 const TICKS_PER_SECOND = 10_000_000;
 const NEXT_TAGGED_VIDEO_LOOKUP_LIMIT = 25;
+const RESUME_ITEMS_LOOKUP_LIMIT = 25;
 
 export function normalizeServerUrl(serverUrl: string): string {
   const normalizedUrl = serverUrl.trim().replace(/\/+$/, "");
@@ -279,6 +286,16 @@ function toPlaybackCandidate(item: TaggedVideoItem):
   };
 }
 
+function isPartiallyWatched(item: TaggedVideoItem): boolean {
+  return (item.UserData?.PlaybackPositionTicks ?? 0) > 0;
+}
+
+function hasTag(item: TaggedVideoItem, tag: string): boolean {
+  return (item.Tags ?? []).some(
+    (candidateTag) => candidateTag.toLowerCase() === tag.toLowerCase(),
+  );
+}
+
 async function getTaggedVideoQueuePage(
   api: JellyfinApi,
   userId: string,
@@ -300,6 +317,113 @@ async function getTaggedVideoQueuePage(
   return (data.Items ?? []).map(toTaggedVideoItem);
 }
 
+async function getResumeVideoPage(
+  api: JellyfinApi,
+  userId: string,
+): Promise<TaggedVideoItem[]> {
+  const { data } = await getItemsApi(api).getResumeItems({
+    enableImages: true,
+    enableImageTypes: PREVIEW_IMAGE_TYPES,
+    enableUserData: true,
+    imageTypeLimit: 1,
+    includeItemTypes: MEERCAST_VIDEO_ITEM_TYPES,
+    limit: RESUME_ITEMS_LOOKUP_LIMIT,
+    mediaTypes: VIDEO_MEDIA_TYPES,
+    userId,
+  });
+
+  return (data.Items ?? []).map(toTaggedVideoItem);
+}
+
+async function getItemsById(
+  api: JellyfinApi,
+  userId: string,
+  itemIds: string[],
+): Promise<TaggedVideoItem[]> {
+  if (!itemIds.length) {
+    return [];
+  }
+
+  const { data } = await getItemsApi(api).getItems({
+    enableUserData: true,
+    enableImages: true,
+    enableImageTypes: PREVIEW_IMAGE_TYPES,
+    ids: itemIds,
+    imageTypeLimit: 1,
+    includeItemTypes: MEERCAST_VIDEO_ITEM_TYPES,
+    limit: itemIds.length,
+    mediaTypes: VIDEO_MEDIA_TYPES,
+    userId,
+  });
+
+  return (data.Items ?? []).map(toTaggedVideoItem);
+}
+
+async function getTaggedItemById(
+  api: JellyfinApi,
+  userId: string,
+  itemId: string,
+  tag = "meercast",
+): Promise<TaggedVideoItem | null> {
+  const { data } = await getItemsApi(api).getItems({
+    includeItemTypes: MEERCAST_VIDEO_ITEM_TYPES,
+    enableUserData: true,
+    enableImages: true,
+    enableImageTypes: PREVIEW_IMAGE_TYPES,
+    ids: [itemId],
+    imageTypeLimit: 1,
+    limit: 1,
+    mediaTypes: VIDEO_MEDIA_TYPES,
+    recursive: true,
+    tags: [tag],
+    userId,
+  });
+  const item = data.Items?.[0];
+
+  return item?.Id ? toTaggedVideoItem(item) : null;
+}
+
+export async function findFirstResumableTaggedVideo(
+  api: JellyfinApi,
+  userId: string,
+  tag = "meercast",
+): Promise<TaggedVideoItem | null> {
+  const resumeItems = await getResumeVideoPage(api, userId);
+  const partialResumeItemIds = resumeItems.flatMap((item) =>
+    item.Id && isPartiallyWatched(item) ? [item.Id] : [],
+  );
+  const resumeItemsWithTags = await getItemsById(
+    api,
+    userId,
+    partialResumeItemIds,
+  );
+  const resumeItemsWithTagsById = new Map(
+    resumeItemsWithTags.flatMap((item) => (item.Id ? [[item.Id, item]] : [])),
+  );
+
+  for (const item of resumeItems) {
+    if (!item.Id || !isPartiallyWatched(item)) {
+      continue;
+    }
+
+    const taggedItem = resumeItemsWithTagsById.get(item.Id) ?? item;
+
+    if (hasTag(taggedItem, tag)) {
+      log.info("jellyfin.resume_tagged_item_selected", {
+        itemId: taggedItem.Id,
+        userId,
+      });
+      return taggedItem;
+    }
+  }
+
+  log.info("jellyfin.resume_tagged_item_empty", {
+    resumeItemCount: resumeItems.length,
+    userId,
+  });
+  return null;
+}
+
 export async function getRankedMeercastQueue(
   api: JellyfinApi,
   {
@@ -318,6 +442,45 @@ export async function getRankedMeercastQueue(
   return rankPlaybackCandidates(candidates, { excludedSeriesId }).map(
     ({ id, item }) => ({ id, item }),
   );
+}
+
+export async function getMeercastStartupMedia(
+  api: JellyfinApi,
+  userId: string,
+  {
+    excludedSeriesId,
+    lastActiveItemId,
+    tag = "meercast",
+  }: MeercastStartupMediaOptions = {},
+): Promise<CurrentMedia> {
+  const resumeItem = await findFirstResumableTaggedVideo(api, userId, tag);
+
+  if (resumeItem) {
+    return toCurrentMedia(api, resumeItem);
+  }
+
+  if (lastActiveItemId) {
+    const lastActiveItem = await getTaggedItemById(
+      api,
+      userId,
+      lastActiveItemId,
+      tag,
+    );
+
+    if (lastActiveItem && isPartiallyWatched(lastActiveItem)) {
+      log.info("jellyfin.startup_media_last_active_selected", {
+        itemId: lastActiveItem.Id,
+        userId,
+      });
+      return toCurrentMedia(api, lastActiveItem);
+    }
+  }
+
+  log.info("jellyfin.startup_media_ranked_fallback", {
+    excludedSeriesId,
+    userId,
+  });
+  return getRankedCurrentMedia(api, userId, { excludedSeriesId, tag });
 }
 
 export async function getRankedCurrentPlaybackSource(

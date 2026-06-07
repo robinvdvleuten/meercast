@@ -195,6 +195,9 @@ it("starts Quick Connect when selecting a user and completes after polling", asy
         "user-1": {
           accessToken: "access-token",
           queue: {
+            lastActiveItemId: null,
+            lastActiveSeriesId: null,
+            lastActiveUpdatedAt: null,
             lastCompletedItemId: null,
             lastCompletedSeriesId: null,
             updatedAt: null,
@@ -506,6 +509,9 @@ it("adds a Quick Connect user without deleting existing saved users", async () =
         "user-1": {
           accessToken: "access-token",
           queue: {
+            lastActiveItemId: null,
+            lastActiveSeriesId: null,
+            lastActiveUpdatedAt: null,
             lastCompletedItemId: null,
             lastCompletedSeriesId: null,
             updatedAt: null,

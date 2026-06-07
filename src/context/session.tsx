@@ -32,6 +32,9 @@ export type JellyfinSession = {
 };
 
 export type JellyfinQueue = {
+  lastActiveItemId?: string | null;
+  lastActiveSeriesId?: string | null;
+  lastActiveUpdatedAt?: string | null;
   lastCompletedItemId?: string | null;
   lastCompletedSeriesId?: string | null;
   updatedAt?: string | null;
@@ -85,6 +88,9 @@ type SessionProviderProps = PropsWithChildren<{
 
 const SessionContext = createContext<SessionContextValue | null>(null);
 const EMPTY_QUEUE: JellyfinQueue = {
+  lastActiveItemId: null,
+  lastActiveSeriesId: null,
+  lastActiveUpdatedAt: null,
   lastCompletedItemId: null,
   lastCompletedSeriesId: null,
   updatedAt: null,
@@ -92,6 +98,9 @@ const EMPTY_QUEUE: JellyfinQueue = {
 
 function normalizeQueue(queue: JellyfinQueue): JellyfinQueue {
   return {
+    lastActiveItemId: queue.lastActiveItemId ?? null,
+    lastActiveSeriesId: queue.lastActiveSeriesId ?? null,
+    lastActiveUpdatedAt: queue.lastActiveUpdatedAt ?? null,
     lastCompletedItemId: queue.lastCompletedItemId ?? null,
     lastCompletedSeriesId: queue.lastCompletedSeriesId ?? null,
     updatedAt: queue.updatedAt ?? null,
@@ -106,6 +115,15 @@ function isJellyfinQueue(value: unknown): value is JellyfinQueue {
   const candidate = value as Partial<JellyfinQueue>;
 
   return (
+    (candidate.lastActiveItemId === undefined ||
+      candidate.lastActiveItemId === null ||
+      typeof candidate.lastActiveItemId === "string") &&
+    (candidate.lastActiveSeriesId === undefined ||
+      candidate.lastActiveSeriesId === null ||
+      typeof candidate.lastActiveSeriesId === "string") &&
+    (candidate.lastActiveUpdatedAt === undefined ||
+      candidate.lastActiveUpdatedAt === null ||
+      typeof candidate.lastActiveUpdatedAt === "string") &&
     (candidate.lastCompletedItemId === undefined ||
       candidate.lastCompletedItemId === null ||
       typeof candidate.lastCompletedItemId === "string") &&
@@ -516,6 +534,8 @@ export function SessionProvider({
       await writePersistedStore(nextStore);
       setQueueState(normalizedQueue);
       log.info("session.queue_updated", {
+        lastActiveItemId: normalizedQueue.lastActiveItemId,
+        lastActiveSeriesId: normalizedQueue.lastActiveSeriesId,
         lastCompletedItemId: normalizedQueue.lastCompletedItemId,
         lastCompletedSeriesId: normalizedQueue.lastCompletedSeriesId,
         userId: activeUserId,

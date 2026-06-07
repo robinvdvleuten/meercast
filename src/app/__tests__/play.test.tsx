@@ -179,6 +179,9 @@ it("persists last completed queue context when the video ends naturally", async 
         "user-1": {
           accessToken: "stored-token",
           queue: {
+            lastActiveItemId: "item-1",
+            lastActiveSeriesId: "show-1",
+            lastActiveUpdatedAt: "2026-06-05T12:00:00.000Z",
             lastCompletedItemId: null,
             lastCompletedSeriesId: null,
             updatedAt: null,
@@ -218,6 +221,9 @@ it("persists last completed queue context when the video ends naturally", async 
 
   expect(parsedSession.users["user-1"].queue).toEqual(
     expect.objectContaining({
+      lastActiveItemId: null,
+      lastActiveSeriesId: null,
+      lastActiveUpdatedAt: null,
       lastCompletedItemId: "item-1",
       lastCompletedSeriesId: "show-1",
     }),
@@ -227,6 +233,57 @@ it("persists last completed queue context when the video ends naturally", async 
     lastCompletedSeriesId: "sam-show",
     updatedAt: "2026-06-05T12:00:00.000Z",
   });
+});
+
+it("persists last active queue context while playback is partially watched", async () => {
+  mockSecureStoreGetItemAsync.mockResolvedValueOnce(
+    JSON.stringify({
+      activeUserId: "user-1",
+      serverUrl: "http://jellyfin.local:8096",
+      users: {
+        "user-1": {
+          accessToken: "stored-token",
+          queue: {
+            lastActiveItemId: null,
+            lastActiveSeriesId: null,
+            lastActiveUpdatedAt: null,
+            lastCompletedItemId: "completed-item",
+            lastCompletedSeriesId: "completed-show",
+            updatedAt: "2026-06-05T12:00:00.000Z",
+          },
+          user: { Id: "user-1", Name: "Alex" },
+        },
+      },
+    }),
+  );
+
+  renderWithSessionRestore(<PlayScreen />, defaultMedia);
+  await screen.findByLabelText("Playing Tagged Feature");
+
+  emitVideoEvent("playingChange", { isPlaying: true });
+  emitVideoEvent("timeUpdate", { currentTime: 42 });
+
+  await waitFor(() => {
+    expect(mockSecureStoreSetItemAsync).toHaveBeenCalledWith(
+      "meercast.jellyfin.session",
+      expect.stringContaining('"lastActiveItemId":"item-1"'),
+    );
+  });
+
+  const [, storedSession] =
+    mockSecureStoreSetItemAsync.mock.calls[
+      mockSecureStoreSetItemAsync.mock.calls.length - 1
+    ];
+  const parsedSession = JSON.parse(storedSession);
+
+  expect(parsedSession.users["user-1"].queue).toEqual(
+    expect.objectContaining({
+      lastActiveItemId: "item-1",
+      lastActiveSeriesId: "show-1",
+      lastCompletedItemId: "completed-item",
+      lastCompletedSeriesId: "completed-show",
+    }),
+  );
 });
 
 it("hides up next when the ranked lookup fails", async () => {

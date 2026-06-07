@@ -20,6 +20,7 @@ import {
   clearAccessToken,
   createJellyfinApi,
   findFirstTaggedVideo,
+  getMeercastStartupMedia,
   getRankedCurrentMedia,
   getPlaybackSource,
   getPublicUsers,
@@ -137,6 +138,7 @@ jest.mock("../../jellyfin/client", () => ({
   clearAccessToken: jest.fn(),
   createJellyfinApi: jest.fn(),
   findFirstTaggedVideo: jest.fn(),
+  getMeercastStartupMedia: jest.fn(),
   getRankedCurrentMedia: jest.fn(),
   getPlaybackSource: jest.fn(),
   getPublicUsers: jest.fn(),
@@ -152,6 +154,7 @@ jest.mock("../../jellyfin/client", () => ({
 export const api = { accessToken: "" } as unknown as JellyfinApi;
 export const createJellyfinApiMock = jest.mocked(createJellyfinApi);
 export const findFirstTaggedVideoMock = jest.mocked(findFirstTaggedVideo);
+export const getMeercastStartupMediaMock = jest.mocked(getMeercastStartupMedia);
 export const getRankedCurrentMediaMock = jest.mocked(getRankedCurrentMedia);
 export const getPlaybackSourceMock = jest.mocked(getPlaybackSource);
 export const getRankedNextMediaMock = jest.mocked(getRankedNextMedia);
@@ -233,6 +236,7 @@ export function resetAppRouteMocks() {
     Id: "item-1",
     Name: "Tagged Feature",
   });
+  getMeercastStartupMediaMock.mockResolvedValue(defaultMedia);
   getRankedCurrentMediaMock.mockResolvedValue(defaultMedia);
   getRankedNextMediaMock.mockResolvedValue(nextMedia);
   getPlaybackSourceMock.mockImplementation(async (_api, media) =>

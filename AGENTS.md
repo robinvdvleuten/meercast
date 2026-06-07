@@ -80,13 +80,17 @@ Queue behavior is intentionally split:
 
 Expected queue behavior:
 
-- Unfinished items are resumed first on startup.
+- On fresh startup, a tagged Jellyfin Continue Watching item wins first when it is partially watched. Partially watched means Jellyfin `UserData.PlaybackPositionTicks > 0`.
+- If Jellyfin Continue Watching has no partially watched `meercast` item, a per-user persisted `lastActive` item id may be used only as a hint. Resolve it fresh through Jellyfin and accept it only if it is still tagged `meercast` and partially watched.
+- If neither Continue Watching nor `lastActive` yields a valid item, use the ranked startup policy.
 - After naturally finishing an episode, startup preview should prefer a different series.
 - The same series remains a fallback when no better candidate exists.
 - Up Next and natural-end autoplay use the same ranked next candidate.
 - Do not use Jellyfin Next Up endpoints, random shuffle, remote-control playback, or full queue persistence unless explicitly requested.
 
-The current queue policy is stable and deterministic. Rank candidates in this order:
+Persisted `lastActive` is not current media. It stores only lightweight per-user ids and timestamps, never playback URLs, full media metadata, positions, or artwork. Only partially watched playback may set `lastActive`; natural end clears it for that item.
+
+When startup falls back to ranking, the current queue policy is stable and deterministic. Rank candidates in this order:
 
 1. Prefer unfinished/resumable items first. A candidate is unfinished when `PlaybackPositionTicks > 0`.
 2. Prefer items outside the excluded show when `excludedSeriesId` is available. Only candidates with the same non-null `SeriesId` are penalized.

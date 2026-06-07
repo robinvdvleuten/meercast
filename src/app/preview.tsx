@@ -13,7 +13,7 @@ import {
 import { useMedia } from "../context/media";
 import { useSession } from "../context/session";
 import { styles } from "../styles";
-import { getRankedCurrentMedia } from "../jellyfin/client";
+import { getMeercastStartupMedia } from "../jellyfin/client";
 import { errorMessage, log } from "../logger";
 
 const AUTH_ROUTE = "/" as Href;
@@ -64,15 +64,17 @@ export default function PreviewScreen() {
       setPreviewState({ status: "loading" });
       log.info("preview.media_lookup_started", {
         excludedSeriesId: queue.lastCompletedSeriesId,
+        lastActiveItemId: queue.lastActiveItemId,
         userId: activeSession.user.Id,
       });
 
       try {
-        const media = await getRankedCurrentMedia(
+        const media = await getMeercastStartupMedia(
           activeSession.api,
           activeSession.user.Id,
           {
             excludedSeriesId: queue.lastCompletedSeriesId,
+            lastActiveItemId: queue.lastActiveItemId,
           },
         );
 
@@ -110,6 +112,7 @@ export default function PreviewScreen() {
   }, [
     clearCurrent,
     currentItemId,
+    queue.lastActiveItemId,
     queue.lastCompletedSeriesId,
     router,
     session,

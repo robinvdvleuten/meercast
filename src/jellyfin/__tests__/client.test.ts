@@ -1,6 +1,16 @@
-import { beforeEach, describe, expect, it, jest } from "@jest/globals";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  jest,
+} from "@jest/globals";
 import { Jellyfin } from "@jellyfin/sdk";
-import type { ItemsApiGetItemsRequest } from "@jellyfin/sdk/lib/generated-client/api/items-api";
+import type {
+  ItemsApiGetItemsRequest,
+  ItemsApiGetResumeItemsRequest,
+} from "@jellyfin/sdk/lib/generated-client/api/items-api";
 import type { MediaInfoApiGetPostedPlaybackInfoRequest } from "@jellyfin/sdk/lib/generated-client/api/media-info-api";
 import { getImageApi } from "@jellyfin/sdk/lib/utils/api/image-api";
 import { getItemsApi } from "@jellyfin/sdk/lib/utils/api/items-api";
@@ -16,6 +26,7 @@ import {
   clearAccessToken,
   createJellyfinApi,
   findFirstTaggedVideo,
+  getMeercastStartupMedia,
   getPlaybackSource,
   getPublicUsers,
   getRankedCurrentMedia,
@@ -119,6 +130,29 @@ const getItems = jest.fn<
     };
   }>
 >();
+const getResumeItems = jest.fn<
+  (request?: ItemsApiGetResumeItemsRequest) => Promise<{
+    data: {
+      Items?: {
+        Id?: string;
+        ImageTags?: Record<string, string> | null;
+        Name?: string | null;
+        ParentBackdropImageTags?: string[] | null;
+        ParentBackdropItemId?: string | null;
+        RunTimeTicks?: number | null;
+        SeriesId?: string | null;
+        SeriesName?: string | null;
+        Tags?: string[] | null;
+        Type?: string;
+        UserData?: {
+          LastPlayedDate?: string | null;
+          PlayCount?: number;
+          PlaybackPositionTicks?: number;
+        };
+      }[];
+    };
+  }>
+>();
 const getItemBackdropImageUrls = jest.fn<(_item?: unknown) => string[]>();
 const getItemImageUrl =
   jest.fn<(_item?: unknown, _imageType?: unknown) => string | undefined>();
@@ -187,9 +221,13 @@ const getPlaystateApiMock = getPlaystateApi as unknown as jest.Mock;
 const getQuickConnectApiMock = getQuickConnectApi as unknown as jest.Mock;
 const getSystemApiMock = getSystemApi as unknown as jest.Mock;
 const getUserApiMock = getUserApi as unknown as jest.Mock;
+let consoleLogSpy: jest.SpiedFunction<typeof console.log>;
 
 beforeEach(() => {
   jest.clearAllMocks();
+  consoleLogSpy = jest
+    .spyOn(console, "log")
+    .mockImplementation(() => undefined);
   api.accessToken = "token";
 
   JellyfinMock.mockImplementation(() => ({ createApi }));
@@ -198,7 +236,7 @@ beforeEach(() => {
     getItemBackdropImageUrls,
     getItemImageUrl,
   });
-  getItemsApiMock.mockReturnValue({ getItems });
+  getItemsApiMock.mockReturnValue({ getItems, getResumeItems });
   getMediaInfoApiMock.mockReturnValue({ getPostedPlaybackInfo });
   getPlaystateApiMock.mockReturnValue({
     reportPlaybackProgress: reportPlaybackProgressMock,
@@ -244,6 +282,11 @@ beforeEach(() => {
       ],
     },
   });
+  getResumeItems.mockResolvedValue({
+    data: {
+      Items: [],
+    },
+  });
   getItemBackdropImageUrls.mockReturnValue([
     "https://jellyfin.example.test/Items/show-1/Images/Backdrop?tag=show-backdrop-tag",
   ]);
@@ -275,6 +318,10 @@ beforeEach(() => {
       User: { Id: "user-1", Name: "Alex" },
     },
   });
+});
+
+afterEach(() => {
+  consoleLogSpy.mockRestore();
 });
 
 describe("createJellyfinApi", () => {
@@ -742,6 +789,192 @@ it("resolves lightweight ranked current metadata without playback negotiation", 
   });
 
   expect(getPostedPlaybackInfo).not.toHaveBeenCalled();
+});
+
+it("uses the first partially watched tagged resume item for startup", async () => {
+  getResumeItems.mockResolvedValueOnce({
+    data: {
+      Items: [
+        {
+          Id: "not-tagged",
+          Name: "Not Tagged",
+          Type: "Episode",
+          UserData: { PlaybackPositionTicks: 120_000_000 },
+        },
+        {
+          Id: "item-2",
+          Name: "Resume Feature",
+          SeriesId: "show-2",
+          SeriesName: "Resume Show",
+          Type: "Episode",
+          UserData: { PlaybackPositionTicks: 180_000_000 },
+        },
+      ],
+    },
+  });
+  getItems.mockResolvedValueOnce({
+    data: {
+      Items: [
+        {
+          Id: "not-tagged",
+          Name: "Not Tagged",
+          Tags: ["other"],
+          Type: "Episode",
+          UserData: { PlaybackPositionTicks: 120_000_000 },
+        },
+        {
+          Id: "item-2",
+          Name: "Resume Feature",
+          SeriesId: "show-2",
+          SeriesName: "Resume Show",
+          Tags: ["meercast"],
+          Type: "Episode",
+          UserData: { PlaybackPositionTicks: 180_000_000 },
+        },
+      ],
+    },
+  });
+
+  await expect(getMeercastStartupMedia(api, "user-1")).resolves.toEqual(
+    expect.objectContaining({
+      itemId: "item-2",
+      title: "Resume Feature",
+    }),
+  );
+
+  expect(getResumeItems).toHaveBeenCalledWith({
+    enableImages: true,
+    enableImageTypes: ["Primary", "Backdrop"],
+    enableUserData: true,
+    imageTypeLimit: 1,
+    includeItemTypes: ["Movie", "Episode", "Video", "MusicVideo", "Trailer"],
+    limit: 25,
+    mediaTypes: ["Video"],
+    userId: "user-1",
+  });
+  const request = getResumeItems.mock.calls[0][0] as
+    | Record<string, unknown>
+    | undefined;
+
+  expect(request?.sortBy).toBeUndefined();
+  expect(request?.sortOrder).toBeUndefined();
+  expect(getItems).toHaveBeenNthCalledWith(
+    1,
+    expect.objectContaining({
+      ids: ["not-tagged", "item-2"],
+      includeItemTypes: ["Movie", "Episode", "Video", "MusicVideo", "Trailer"],
+      userId: "user-1",
+    }),
+  );
+});
+
+it("ignores resume items without a partial playback position", async () => {
+  getResumeItems.mockResolvedValueOnce({
+    data: {
+      Items: [
+        {
+          Id: "item-2",
+          Name: "Zero Position Resume",
+          Type: "Episode",
+          UserData: { PlaybackPositionTicks: 0 },
+        },
+      ],
+    },
+  });
+  getItems
+    .mockResolvedValueOnce({
+      data: {
+        Items: [
+          {
+            Id: "item-1",
+            Name: "Ranked Fallback",
+            Tags: ["meercast"],
+            Type: "Episode",
+          },
+        ],
+      },
+    })
+    .mockResolvedValueOnce({ data: { Items: [] } });
+
+  await expect(getMeercastStartupMedia(api, "user-1")).resolves.toEqual(
+    expect.objectContaining({
+      itemId: "item-1",
+      title: "Ranked Fallback",
+    }),
+  );
+});
+
+it("uses a validated last active item only when still tagged and partially watched", async () => {
+  getItems.mockResolvedValueOnce({
+    data: {
+      Items: [
+        {
+          Id: "item-active",
+          Name: "Last Active",
+          SeriesId: "show-active",
+          Type: "Episode",
+          UserData: { PlaybackPositionTicks: 120_000_000 },
+        },
+      ],
+    },
+  });
+
+  await expect(
+    getMeercastStartupMedia(api, "user-1", {
+      lastActiveItemId: "item-active",
+    }),
+  ).resolves.toEqual(
+    expect.objectContaining({
+      itemId: "item-active",
+      title: "Last Active",
+    }),
+  );
+
+  expect(getItems).toHaveBeenCalledWith(
+    expect.objectContaining({
+      ids: ["item-active"],
+      tags: ["meercast"],
+      userId: "user-1",
+    }),
+  );
+});
+
+it("falls back to ranked current when the last active hint is not resumable", async () => {
+  getItems
+    .mockResolvedValueOnce({
+      data: {
+        Items: [
+          {
+            Id: "item-active",
+            Name: "Last Active",
+            Type: "Episode",
+            UserData: { PlaybackPositionTicks: 0 },
+          },
+        ],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        Items: [
+          {
+            Id: "item-ranked",
+            Name: "Ranked Current",
+            Type: "Episode",
+          },
+        ],
+      },
+    });
+
+  await expect(
+    getMeercastStartupMedia(api, "user-1", {
+      lastActiveItemId: "item-active",
+    }),
+  ).resolves.toEqual(
+    expect.objectContaining({
+      itemId: "item-ranked",
+      title: "Ranked Current",
+    }),
+  );
 });
 
 it("resolves lightweight ranked next metadata without playback negotiation", async () => {
