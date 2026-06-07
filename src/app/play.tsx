@@ -1,5 +1,5 @@
 import { type Href, useRouter } from "expo-router";
-import { VideoView } from "expo-video";
+import { VideoAirPlayButton, VideoView } from "expo-video";
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Image, Pressable, Text, View } from "react-native";
 
@@ -249,10 +249,20 @@ function ResolvedPlaybackPlayer({
       <VideoView
         accessibilityLabel={`Playing ${media.title}`}
         contentFit="contain"
+        fullscreenOptions={{ enable: true, orientation: "landscape" }}
         nativeControls
         player={player}
         style={styles.fullscreenVideoPlayer}
       />
+      <View style={styles.airPlayButtonContainer}>
+        <VideoAirPlayButton
+          accessibilityLabel="AirPlay"
+          activeTint="#0a84ff"
+          prioritizeVideoDevices
+          style={styles.airPlayButton}
+          tint="#ffffff"
+        />
+      </View>
       {nextMedia && isNearEnd ? (
         <Pressable
           accessibilityLabel={`Play next: ${nextMedia.title}`}

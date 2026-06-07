@@ -44,12 +44,14 @@ export function useVideoPlayer({
 
   const player = useExpoVideoPlayer(
     {
+      contentType: "hls",
       metadata: {
         title: media.title,
       },
       uri: media.uri,
     },
     (nextPlayer) => {
+      nextPlayer.allowsExternalPlayback = true;
       nextPlayer.timeUpdateEventInterval = PLAYBACK_REPORTING_INTERVAL_SECONDS;
       nextPlayer.play();
     },

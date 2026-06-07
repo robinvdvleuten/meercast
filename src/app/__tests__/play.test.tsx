@@ -35,6 +35,8 @@ it("starts the current media", async () => {
     "user-1",
   );
   expect(await screen.findByLabelText("Playing Tagged Feature")).toBeTruthy();
+  expect(screen.getByText("Video player fullscreen")).toBeTruthy();
+  expect(screen.getByLabelText("AirPlay")).toBeTruthy();
   expect(mockVideoPlay).toHaveBeenCalled();
 });
 

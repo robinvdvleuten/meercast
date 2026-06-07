@@ -176,6 +176,23 @@ export const styles = StyleSheet.create({
     backgroundColor: "#000000",
     width: "100%",
   },
+  airPlayButtonContainer: {
+    position: "absolute",
+    top: 20,
+    right: 20,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(0, 0, 0, 0.62)",
+    borderColor: "rgba(255, 255, 255, 0.18)",
+    borderRadius: 8,
+    borderWidth: 1,
+    height: 44,
+    width: 44,
+  },
+  airPlayButton: {
+    height: 28,
+    width: 28,
+  },
   upNextTile: {
     position: "absolute",
     right: 20,

@@ -45,6 +45,7 @@ type MockVideoEventListener<TEventName extends MockVideoEventName> = (
 
 export const mockVideoPlay = jest.fn();
 export const mockVideoPlayer = {
+  allowsExternalPlayback: false,
   duration: 100,
   play: mockVideoPlay,
   timeUpdateEventInterval: 0,
@@ -62,9 +63,20 @@ const mockVideoEventListeners: {
 };
 const mockVideoView = ({
   accessibilityLabel,
+  fullscreenOptions,
 }: {
   accessibilityLabel?: string;
-}) => <Text accessibilityLabel={accessibilityLabel}>Video player</Text>;
+  fullscreenOptions?: unknown;
+}) => (
+  <Text accessibilityLabel={accessibilityLabel}>
+    {fullscreenOptions ? "Video player fullscreen" : "Video player"}
+  </Text>
+);
+const mockVideoAirPlayButton = ({
+  accessibilityLabel,
+}: {
+  accessibilityLabel?: string;
+}) => <Text accessibilityLabel={accessibilityLabel}>AirPlay</Text>;
 
 jest.mock("expo-router", () => ({
   useRouter: () => mockRouter,
@@ -95,6 +107,7 @@ jest.mock("expo-video", () => ({
     (
       _source: unknown,
       setup?: (player: {
+        allowsExternalPlayback: boolean;
         duration: number;
         play: () => void;
         timeUpdateEventInterval: number;
@@ -106,6 +119,7 @@ jest.mock("expo-video", () => ({
       return mockVideoPlayer;
     },
   ),
+  VideoAirPlayButton: mockVideoAirPlayButton,
   VideoView: mockVideoView,
 }));
 
@@ -198,6 +212,7 @@ export function resetAppRouteMocks() {
   jest.clearAllMocks();
   api.accessToken = "";
   mockVideoPlay.mockClear();
+  mockVideoPlayer.allowsExternalPlayback = false;
   mockVideoPlayer.duration = 100;
   mockVideoPlayer.timeUpdateEventInterval = 0;
   mockVideoEventListeners.playingChange = [];
