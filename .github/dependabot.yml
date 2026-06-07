@@ -17,6 +17,12 @@ updates:
         patterns:
           - "eslint"
           - "eslint-*"
+      jest:
+        patterns:
+          - "jest"
+          - "@react-native/jest-preset"
+          - "@testing-library/*"
+          - "@types/jest"
     ignore:
       # Expo SDK pins these — upgrade via `npx expo install --fix`, not Dependabot.
       - dependency-name: "expo"
