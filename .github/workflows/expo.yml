@@ -1,0 +1,61 @@
+name: Expo
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  deps:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci
+      - name: Verify Expo/RN dependency alignment
+        id: expo_deps
+        shell: bash
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          npx expo install --check --json > expo-install-check.json
+          jq -e '.upToDate == true' expo-install-check.json > /dev/null
+      - name: Annotate and fail on Expo/RN dependency drift
+        if: ${{ steps.expo_deps.outcome == 'failure' }}
+        shell: bash
+        run: |
+          echo "::error::Expo/RN dependency drift detected. Run 'npx expo install --fix' and commit the lockfile changes."
+          jq -r '.dependencies[] | "::error title=Dependency drift::\(.packageName): expected \(.expectedVersionOrRange), got \(.actualVersion)"' expo-install-check.json
+          exit 1
+
+  doctor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci
+      - name: Run Expo Doctor
+        id: expo_doctor
+        shell: bash
+        continue-on-error: true
+        run: npx expo-doctor
+      - name: Annotate and fail on Expo Doctor issues
+        if: ${{ steps.expo_doctor.outcome == 'failure' }}
+        shell: bash
+        run: |
+          echo "::error::Expo Doctor reported issues. Review the Expo Doctor step logs for details."
+          exit 1
