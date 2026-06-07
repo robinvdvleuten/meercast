@@ -26,7 +26,13 @@ type PreviewState =
 export default function PreviewScreen() {
   const router = useRouter();
   const { clearCurrent, current, setCurrent } = useMedia();
-  const { clearSession, queue, session, status: sessionStatus } = useSession();
+  const {
+    clearActiveSession,
+    clearAllSessions,
+    queue,
+    session,
+    status: sessionStatus,
+  } = useSession();
   const currentItemId = current?.itemId;
   const [focusedControl, setFocusedControl] = useState<string | null>(null);
   const [previewState, setPreviewState] = useState<PreviewState>({
@@ -99,7 +105,13 @@ export default function PreviewScreen() {
 
   const changeServer = async () => {
     clearCurrent();
-    await clearSession();
+    await clearAllSessions();
+    router.replace(AUTH_ROUTE);
+  };
+
+  const switchUser = async () => {
+    clearCurrent();
+    await clearActiveSession();
     router.replace(AUTH_ROUTE);
   };
 
@@ -166,6 +178,26 @@ export default function PreviewScreen() {
             <Text style={styles.primaryButtonText}>Play</Text>
           </Pressable>
         ) : null}
+
+        <Pressable
+          accessibilityRole="button"
+          focusable
+          onBlur={() => {
+            setFocusedControl((currentFocus) =>
+              currentFocus === "switch-user" ? null : currentFocus,
+            );
+          }}
+          onFocus={() => {
+            setFocusedControl("switch-user");
+          }}
+          onPress={switchUser}
+          style={[
+            styles.secondaryButton,
+            focusedControl === "switch-user" ? styles.focusedControl : null,
+          ]}
+        >
+          <Text style={styles.secondaryButtonText}>Switch user</Text>
+        </Pressable>
 
         <Pressable
           accessibilityRole="button"

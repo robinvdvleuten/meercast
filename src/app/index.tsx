@@ -18,7 +18,13 @@ const PREVIEW_ROUTE = "/preview" as Href;
 
 export default function HomeScreen() {
   const router = useRouter();
-  const { restoreError, session, status: sessionStatus } = useSession();
+  const {
+    restoreError,
+    savedServerUrl,
+    savedUsers,
+    session,
+    status: sessionStatus,
+  } = useSession();
   const showPreview = useCallback(() => {
     router.replace(PREVIEW_ROUTE);
   }, [router]);
@@ -29,6 +35,7 @@ export default function HomeScreen() {
   const canEditServer =
     state.status === "editingServer" || state.status === "failed";
   const serverUrlDraftRef = useRef(state.serverUrl);
+  const hasReconnectedSavedServerRef = useRef(false);
   const updateServerUrlDraft = useCallback((serverUrl: string) => {
     serverUrlDraftRef.current = serverUrl;
   }, []);
@@ -41,6 +48,22 @@ export default function HomeScreen() {
       router.replace(PREVIEW_ROUTE);
     }
   }, [router, session, sessionStatus]);
+
+  useEffect(() => {
+    if (
+      sessionStatus !== "ready" ||
+      session ||
+      !savedServerUrl ||
+      hasReconnectedSavedServerRef.current
+    ) {
+      return;
+    }
+
+    hasReconnectedSavedServerRef.current = true;
+    void actions.connectToServer(savedServerUrl, {
+      preserveSavedSessions: true,
+    });
+  }, [actions, savedServerUrl, session, sessionStatus]);
 
   if (sessionStatus === "loading" || session) {
     return (
@@ -101,6 +124,9 @@ export default function HomeScreen() {
                     const isSelected = state.selectedUser?.Id === user.Id;
                     const focusId = `user-${user.Id ?? user.Name ?? index}`;
                     const isFocused = focusedControl === focusId;
+                    const isSavedUser = savedUsers.some(
+                      (savedUser) => savedUser.Id === user.Id,
+                    );
 
                     return (
                       <Pressable
@@ -137,7 +163,9 @@ export default function HomeScreen() {
                             {user.Name ?? "Unnamed user"}
                           </Text>
                           <Text style={styles.userMeta}>
-                            Requires Quick Connect once
+                            {isSavedUser
+                              ? "Saved session"
+                              : "Requires Quick Connect once"}
                           </Text>
                         </View>
                       </Pressable>

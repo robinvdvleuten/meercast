@@ -187,14 +187,19 @@ it("starts Quick Connect when selecting a user and completes after polling", asy
   expect(mockSecureStoreSetItemAsync).toHaveBeenCalledWith(
     "meercast.jellyfin.session",
     JSON.stringify({
-      accessToken: "access-token",
-      queue: {
-        lastCompletedItemId: null,
-        lastCompletedSeriesId: null,
-        updatedAt: null,
-      },
+      activeUserId: "user-1",
       serverUrl: "",
-      user: { Id: "user-1", Name: "Alex" },
+      users: {
+        "user-1": {
+          accessToken: "access-token",
+          queue: {
+            lastCompletedItemId: null,
+            lastCompletedSeriesId: null,
+            updatedAt: null,
+          },
+          user: { Id: "user-1", Name: "Alex" },
+        },
+      },
     }),
   );
   expect(mockRouter.replace).toHaveBeenCalledWith("/preview");
@@ -289,14 +294,19 @@ it("rejects Quick Connect when the authorized user does not match the selected u
 it("restores a saved session and redirects to preview", async () => {
   mockSecureStoreGetItemAsync.mockResolvedValueOnce(
     JSON.stringify({
-      accessToken: "stored-token",
-      queue: {
-        lastCompletedItemId: "item-previous",
-        lastCompletedSeriesId: "show-previous",
-        updatedAt: "2026-06-05T12:00:00.000Z",
-      },
+      activeUserId: "user-1",
       serverUrl: "http://jellyfin.local:8096",
-      user: { Id: "user-1", Name: "Alex" },
+      users: {
+        "user-1": {
+          accessToken: "stored-token",
+          queue: {
+            lastCompletedItemId: "item-previous",
+            lastCompletedSeriesId: "show-previous",
+            updatedAt: "2026-06-05T12:00:00.000Z",
+          },
+          user: { Id: "user-1", Name: "Alex" },
+        },
+      },
     }),
   );
 
@@ -318,6 +328,164 @@ it("restores a saved session and redirects to preview", async () => {
     "http://jellyfin.local:8096",
   );
   expect(api.accessToken).toBe("stored-token");
+});
+
+it("reconnects to a saved server and marks saved users", async () => {
+  mockSecureStoreGetItemAsync.mockResolvedValueOnce(
+    JSON.stringify({
+      activeUserId: null,
+      serverUrl: "http://jellyfin.local:8096",
+      users: {
+        "user-1": {
+          accessToken: "stored-token",
+          queue: {
+            lastCompletedItemId: null,
+            lastCompletedSeriesId: null,
+            updatedAt: null,
+          },
+          user: { Id: "user-1", Name: "Alex" },
+        },
+      },
+    }),
+  );
+
+  renderWithSessionRestore(<HomeScreen />);
+
+  expect(await screen.findByText("Alex")).toBeTruthy();
+  expect(screen.getByText("Saved session")).toBeTruthy();
+  expect(screen.getByText("Requires Quick Connect once")).toBeTruthy();
+  expect(createJellyfinApiMock).toHaveBeenCalledWith(
+    "http://jellyfin.local:8096",
+  );
+});
+
+it("activates a saved user without Quick Connect", async () => {
+  const user = userEvent.setup();
+
+  mockSecureStoreGetItemAsync.mockResolvedValueOnce(
+    JSON.stringify({
+      activeUserId: null,
+      serverUrl: "http://jellyfin.local:8096",
+      users: {
+        "user-1": {
+          accessToken: "stored-token",
+          queue: {
+            lastCompletedItemId: "item-previous",
+            lastCompletedSeriesId: "show-previous",
+            updatedAt: "2026-06-05T12:00:00.000Z",
+          },
+          user: { Id: "user-1", Name: "Alex" },
+        },
+      },
+    }),
+  );
+
+  renderWithSessionRestore(
+    <>
+      <HomeScreen />
+      <QueueProbe />
+      <SessionProbe />
+    </>,
+  );
+
+  await user.press(await screen.findByText("Alex"));
+
+  expect(startQuickConnectMock).not.toHaveBeenCalled();
+  expect(screen.getByText("Session: Alex")).toBeTruthy();
+  expect(screen.getByText("Queue: show-previous")).toBeTruthy();
+  expect(mockRouter.replace).toHaveBeenCalledWith("/preview");
+  expect(mockSecureStoreSetItemAsync).toHaveBeenLastCalledWith(
+    "meercast.jellyfin.session",
+    expect.stringContaining('"activeUserId":"user-1"'),
+  );
+});
+
+it("starts Quick Connect for unsaved users on a saved server", async () => {
+  const user = userEvent.setup();
+
+  mockSecureStoreGetItemAsync.mockResolvedValueOnce(
+    JSON.stringify({
+      activeUserId: null,
+      serverUrl: "http://jellyfin.local:8096",
+      users: {
+        "user-1": {
+          accessToken: "stored-token",
+          queue: {
+            lastCompletedItemId: null,
+            lastCompletedSeriesId: null,
+            updatedAt: null,
+          },
+          user: { Id: "user-1", Name: "Alex" },
+        },
+      },
+    }),
+  );
+
+  renderWithSessionRestore(<HomeScreen />);
+
+  await user.press(await screen.findByText("Sam"));
+
+  expect(startQuickConnectMock).toHaveBeenCalledWith(api);
+  expect(await screen.findByText("ABC123")).toBeTruthy();
+});
+
+it("adds a Quick Connect user without deleting existing saved users", async () => {
+  jest.useFakeTimers();
+  const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+
+  mockSecureStoreGetItemAsync.mockResolvedValueOnce(
+    JSON.stringify({
+      activeUserId: null,
+      serverUrl: "http://jellyfin.local:8096",
+      users: {
+        "user-2": {
+          accessToken: "sam-token",
+          queue: {
+            lastCompletedItemId: "sam-item",
+            lastCompletedSeriesId: "sam-show",
+            updatedAt: "2026-06-05T12:00:00.000Z",
+          },
+          user: { Id: "user-2", Name: "Sam" },
+        },
+      },
+    }),
+  );
+
+  renderWithSessionRestore(<HomeScreen />);
+
+  await user.press(await screen.findByText("Alex"));
+
+  await act(async () => {
+    jest.advanceTimersByTime(2_000);
+  });
+
+  expect(mockSecureStoreSetItemAsync).toHaveBeenLastCalledWith(
+    "meercast.jellyfin.session",
+    JSON.stringify({
+      activeUserId: "user-1",
+      serverUrl: "http://jellyfin.local:8096",
+      users: {
+        "user-2": {
+          accessToken: "sam-token",
+          queue: {
+            lastCompletedItemId: "sam-item",
+            lastCompletedSeriesId: "sam-show",
+            updatedAt: "2026-06-05T12:00:00.000Z",
+          },
+          user: { Id: "user-2", Name: "Sam" },
+        },
+        "user-1": {
+          accessToken: "access-token",
+          queue: {
+            lastCompletedItemId: null,
+            lastCompletedSeriesId: null,
+            updatedAt: null,
+          },
+          user: { Id: "user-1", Name: "Alex" },
+        },
+      },
+    }),
+  );
 });
 
 it("shows an auth error when secure session storage is unavailable", async () => {
@@ -360,8 +528,14 @@ it("fails Quick Connect visibly when secure session storage cannot be written", 
 it("clears invalid stored session data without migration", async () => {
   mockSecureStoreGetItemAsync.mockResolvedValueOnce(
     JSON.stringify({
-      token: "old-token",
-      userId: "user-1",
+      accessToken: "old-token",
+      queue: {
+        lastCompletedItemId: null,
+        lastCompletedSeriesId: null,
+        updatedAt: null,
+      },
+      serverUrl: "http://jellyfin.local:8096",
+      user: { Id: "user-1", Name: "Alex" },
     }),
   );
 

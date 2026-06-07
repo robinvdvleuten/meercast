@@ -26,7 +26,7 @@ This is a small Expo Router React Native app using Expo SDK 56, React 19.2, and 
 
 ## Current Jellyfin Scope
 
-The current app supports an initial Jellyfin setup flow:
+The current app supports Jellyfin setup, persisted multi-user sessions, preview, and local playback:
 
 - Enter a Jellyfin server URL. The default value is blank, but example servers such as `https://demo.jellyfin.org/stable` or `http://192.0.2.10:8096` are supported.
 - Fetch public system info and public users from the entered server.
@@ -35,7 +35,19 @@ The current app supports an initial Jellyfin setup flow:
 - Authenticate with the Quick Connect secret once the server reports the request as authorized.
 - Treat the selected public user as the intended account; reject Quick Connect if the authorized user id does not match the selected user id.
 
-Authentication is persisted with Expo SecureStore. Do not add media browsing, library fetching, native prebuild changes, or new persistence surfaces unless explicitly requested.
+Authentication is persisted with Expo SecureStore as a server-scoped multi-user session store:
+
+1. Store one Jellyfin server URL at a time.
+2. Store multiple saved users for that server, keyed by user id.
+3. Store the active user id separately from the saved user records.
+4. Keep runtime `session` auth-only for the active user: `{ api, user }`.
+5. Store lightweight queue context per saved user.
+6. Do not persist current media, full queues, playback URLs, or playback state.
+7. Do not add backwards compatibility or migrations for old persisted session shapes unless explicitly requested.
+
+`Switch user` clears active runtime session/media and returns to auth while preserving saved users. Selecting a saved user activates immediately without Quick Connect. Selecting an unsaved public user still requires Quick Connect once. `Change server` is destructive for the device: it clears all saved users, active session, queue context, media, and setup state.
+
+Do not add media browsing, library fetching, native prebuild changes, or new persistence surfaces unless explicitly requested.
 
 ## tvOS Interaction Requirements
 
@@ -128,4 +140,5 @@ Do not upgrade Jest to 30 without checking `jest-expo` and React Native preset c
 - Preserve Expo Router file conventions under `src/app`.
 - Do not move the URL polyfill out of `src/index.ts` unless there is a clear app-wide reason.
 - If you add a new source file, add its tests in a neighboring `__tests__` directory.
+- Update `AGENTS.md` in the same change whenever session, queue, playback, routing, persistence, or other architectural/behavioral contracts change.
 - Run both TypeScript and Jest before handing off changes.

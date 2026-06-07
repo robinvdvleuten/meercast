@@ -45,7 +45,10 @@ export type ServerSetupState = {
 
 export type ServerSetupActions = {
   cancelQuickConnect: () => void;
-  connectToServer: (serverUrlOverride?: string) => Promise<void>;
+  connectToServer: (
+    serverUrlOverride?: string,
+    options?: { preserveSavedSessions?: boolean },
+  ) => Promise<void>;
   editServer: () => void;
   selectUser: (user: PublicUser) => void;
   setServerUrl: (serverUrl: string) => void;
@@ -64,7 +67,13 @@ export function useServerSetup({
   onAuthenticated,
 }: ServerSetupOptions = {}): ServerSetup {
   const { clearCurrent } = useMedia();
-  const { clearSession, setSession } = useSession();
+  const {
+    activateSavedUser,
+    clearActiveSession,
+    clearAllSessions,
+    saveAuthenticatedSession,
+    savedUsers,
+  } = useSession();
   const [serverUrl, setServerUrl] = useState("");
   const [status, setStatus] = useState<ServerSetupStatus>("editingServer");
   const [connectedServer, setConnectedServer] =
@@ -99,11 +108,11 @@ export function useServerSetup({
     (nextMessage: string) => {
       stopPolling();
       clearCurrent();
-      void clearSession();
+      void clearActiveSession();
       setStatus("failed");
       setMessage(nextMessage);
     },
-    [clearCurrent, clearSession, stopPolling],
+    [clearActiveSession, clearCurrent, stopPolling],
   );
 
   const scheduleQuickConnectPoll = useCallback(
@@ -148,7 +157,7 @@ export function useServerSetup({
           if (!authenticatedUserId || authenticatedUserId !== expectedUser.Id) {
             clearAccessToken(api);
             clearCurrent();
-            void clearSession();
+            void clearActiveSession();
             fail(
               `Quick Connect was authorized as ${authenticatedUser?.Name ?? "another user"}, not ${
                 expectedUser.Name ?? "the selected user"
@@ -165,28 +174,14 @@ export function useServerSetup({
 
           stopPolling();
           try {
-            await setSession(
-              {
-                api,
-                user: {
-                  Id: authenticatedUserId,
-                  Name: authenticatedUser.Name,
-                },
+            await saveAuthenticatedSession({
+              accessToken,
+              serverUrl: authenticatedServerUrl,
+              user: {
+                Id: authenticatedUserId,
+                Name: authenticatedUser.Name,
               },
-              {
-                accessToken,
-                queue: {
-                  lastCompletedItemId: null,
-                  lastCompletedSeriesId: null,
-                  updatedAt: null,
-                },
-                serverUrl: authenticatedServerUrl,
-                user: {
-                  Id: authenticatedUserId,
-                  Name: authenticatedUser.Name,
-                },
-              },
-            );
+            });
           } catch (error) {
             clearAccessToken(api);
             fail(
@@ -209,10 +204,10 @@ export function useServerSetup({
     },
     [
       clearCurrent,
-      clearSession,
+      clearActiveSession,
       fail,
       onAuthenticated,
-      setSession,
+      saveAuthenticatedSession,
       stopPolling,
     ],
   );
@@ -224,12 +219,19 @@ export function useServerSetup({
   useEffect(() => stopPolling, [stopPolling]);
 
   const connectToServer = useCallback(
-    async (serverUrlOverride?: string) => {
+    async (
+      serverUrlOverride?: string,
+      options: { preserveSavedSessions?: boolean } = {},
+    ) => {
       const nextServerUrl = serverUrlOverride ?? serverUrl;
 
       stopPolling();
       clearCurrent();
-      void clearSession();
+      if (options.preserveSavedSessions) {
+        void clearActiveSession();
+      } else {
+        void clearAllSessions();
+      }
       setServerUrl(nextServerUrl);
       setStatus("loadingServer");
       setConnectedServer(null);
@@ -259,7 +261,14 @@ export function useServerSetup({
         );
       }
     },
-    [clearCurrent, clearSession, fail, serverUrl, stopPolling],
+    [
+      clearActiveSession,
+      clearAllSessions,
+      clearCurrent,
+      fail,
+      serverUrl,
+      stopPolling,
+    ],
   );
 
   const startQuickConnectForUser = useCallback(
@@ -302,10 +311,36 @@ export function useServerSetup({
     (user: PublicUser) => {
       if (status === "serverReady") {
         setSelectedUser(user);
+
+        if (
+          user.Id &&
+          savedUsers.some((savedUser) => savedUser.Id === user.Id)
+        ) {
+          void activateSavedUser(user.Id)
+            .then(() => {
+              onAuthenticated?.();
+            })
+            .catch((error) => {
+              fail(
+                error instanceof Error
+                  ? error.message
+                  : "Unable to activate the saved Jellyfin session.",
+              );
+            });
+          return;
+        }
+
         void startQuickConnectForUser(user);
       }
     },
-    [startQuickConnectForUser, status],
+    [
+      activateSavedUser,
+      fail,
+      onAuthenticated,
+      savedUsers,
+      startQuickConnectForUser,
+      status,
+    ],
   );
 
   const cancelQuickConnect = useCallback(() => {
@@ -318,13 +353,13 @@ export function useServerSetup({
   const editServer = useCallback(() => {
     stopPolling();
     clearCurrent();
-    void clearSession();
+    void clearAllSessions();
     setStatus("editingServer");
     setConnectedServer(null);
     setSelectedUser(null);
     setQuickConnectSession(null);
     setMessage(null);
-  }, [clearCurrent, clearSession, stopPolling]);
+  }, [clearAllSessions, clearCurrent, stopPolling]);
 
   return {
     actions: {

@@ -8,8 +8,12 @@ import {
   getRankedCurrentMediaMock,
   MediaProbe,
   mockRouter,
+  mockSecureStoreDeleteItemAsync,
+  mockSecureStoreGetItemAsync,
+  mockSecureStoreSetItemAsync,
   renderWithProviders,
   renderWithSession,
+  renderWithSessionRestore,
   resetAppRouteMocks,
   SessionProbe,
 } from "./utils";
@@ -107,7 +111,51 @@ it("redirects to auth when session is missing", async () => {
   });
 });
 
-it("clears the session and media when changing server", async () => {
+it("clears active session and media when switching user", async () => {
+  const user = userEvent.setup();
+
+  mockSecureStoreGetItemAsync.mockResolvedValueOnce(
+    JSON.stringify({
+      activeUserId: "user-1",
+      serverUrl: "http://jellyfin.local:8096",
+      users: {
+        "user-1": {
+          accessToken: "stored-token",
+          queue: {
+            lastCompletedItemId: null,
+            lastCompletedSeriesId: null,
+            updatedAt: null,
+          },
+          user: { Id: "user-1", Name: "Alex" },
+        },
+      },
+    }),
+  );
+
+  renderWithSessionRestore(
+    <>
+      <PreviewScreen />
+      <SessionProbe />
+      <MediaProbe />
+    </>,
+    defaultMedia,
+  );
+
+  await screen.findByText("Session: Alex");
+
+  await user.press(screen.getByRole("button", { name: "Switch user" }));
+
+  expect(screen.getByText("No session")).toBeTruthy();
+  expect(screen.getByText("No media")).toBeTruthy();
+  expect(mockSecureStoreDeleteItemAsync).not.toHaveBeenCalled();
+  expect(mockSecureStoreSetItemAsync).toHaveBeenCalledWith(
+    "meercast.jellyfin.session",
+    expect.stringContaining('"activeUserId":null'),
+  );
+  expect(mockRouter.replace).toHaveBeenCalledWith("/");
+});
+
+it("clears all saved sessions and media when changing server", async () => {
   const user = userEvent.setup();
 
   renderWithSession(
@@ -125,5 +173,8 @@ it("clears the session and media when changing server", async () => {
 
   expect(screen.getByText("No session")).toBeTruthy();
   expect(screen.getByText("No media")).toBeTruthy();
+  expect(mockSecureStoreDeleteItemAsync).toHaveBeenCalledWith(
+    "meercast.jellyfin.session",
+  );
   expect(mockRouter.replace).toHaveBeenCalledWith("/");
 });

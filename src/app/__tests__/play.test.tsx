@@ -154,14 +154,28 @@ it("autoplays ranked next media when the current video ends naturally", async ()
 it("persists last completed queue context when the video ends naturally", async () => {
   mockSecureStoreGetItemAsync.mockResolvedValueOnce(
     JSON.stringify({
-      accessToken: "stored-token",
-      queue: {
-        lastCompletedItemId: null,
-        lastCompletedSeriesId: null,
-        updatedAt: null,
-      },
+      activeUserId: "user-1",
       serverUrl: "http://jellyfin.local:8096",
-      user: { Id: "user-1", Name: "Alex" },
+      users: {
+        "user-1": {
+          accessToken: "stored-token",
+          queue: {
+            lastCompletedItemId: null,
+            lastCompletedSeriesId: null,
+            updatedAt: null,
+          },
+          user: { Id: "user-1", Name: "Alex" },
+        },
+        "user-2": {
+          accessToken: "sam-token",
+          queue: {
+            lastCompletedItemId: "sam-item",
+            lastCompletedSeriesId: "sam-show",
+            updatedAt: "2026-06-05T12:00:00.000Z",
+          },
+          user: { Id: "user-2", Name: "Sam" },
+        },
+      },
     }),
   );
 
@@ -176,10 +190,24 @@ it("persists last completed queue context when the video ends naturally", async 
       expect.stringContaining('"lastCompletedItemId":"item-1"'),
     );
   });
-  expect(mockSecureStoreSetItemAsync).toHaveBeenCalledWith(
-    "meercast.jellyfin.session",
-    expect.stringContaining('"lastCompletedSeriesId":"show-1"'),
+
+  const [, storedSession] =
+    mockSecureStoreSetItemAsync.mock.calls[
+      mockSecureStoreSetItemAsync.mock.calls.length - 1
+    ];
+  const parsedSession = JSON.parse(storedSession);
+
+  expect(parsedSession.users["user-1"].queue).toEqual(
+    expect.objectContaining({
+      lastCompletedItemId: "item-1",
+      lastCompletedSeriesId: "show-1",
+    }),
   );
+  expect(parsedSession.users["user-2"].queue).toEqual({
+    lastCompletedItemId: "sam-item",
+    lastCompletedSeriesId: "sam-show",
+    updatedAt: "2026-06-05T12:00:00.000Z",
+  });
 });
 
 it("hides up next when the ranked lookup fails", async () => {
