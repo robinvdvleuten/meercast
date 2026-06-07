@@ -12,6 +12,11 @@ updates:
     commit-message:
       prefix: "chore"
       include: "scope"
+    groups:
+      eslint:
+        patterns:
+          - "eslint"
+          - "eslint-*"
     ignore:
       # Expo SDK pins these — upgrade via `npx expo install --fix`, not Dependabot.
       - dependency-name: "expo"
