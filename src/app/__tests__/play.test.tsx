@@ -7,6 +7,8 @@ import {
   emitVideoEvent,
   getPlaybackSourceMock,
   getRankedNextMediaMock,
+  mockConsoleError,
+  mockConsoleLog,
   mockRouter,
   mockSecureStoreGetItemAsync,
   mockSecureStoreSetItemAsync,
@@ -38,6 +40,15 @@ it("starts the current media", async () => {
   expect(screen.getByText("Video player fullscreen")).toBeTruthy();
   expect(screen.getByLabelText("AirPlay")).toBeTruthy();
   expect(mockVideoPlay).toHaveBeenCalled();
+  expect(mockConsoleLog).toHaveBeenCalledWith(
+    "[meercast]",
+    "play.playback_source_lookup_succeeded",
+    expect.objectContaining({
+      itemId: "[redacted]",
+      mediaSourceId: "medi...-1",
+      playSessionId: "play...-1",
+    }),
+  );
 });
 
 it("shows playback source resolution failures on the play route", async () => {
@@ -53,6 +64,14 @@ it("shows playback source resolution failures on the play route", async () => {
     ),
   ).toBeTruthy();
   expect(screen.queryByLabelText("Playing Tagged Feature")).toBeNull();
+  expect(mockConsoleError).toHaveBeenCalledWith(
+    "[meercast]",
+    "play.playback_source_lookup_failed",
+    expect.objectContaining({
+      error: "The meercast video does not have a transcoding URL.",
+      itemId: "[redacted]",
+    }),
+  );
 });
 
 it("loads ranked next media from the authenticated session", async () => {
@@ -223,6 +242,14 @@ it("hides up next when the ranked lookup fails", async () => {
   });
   expect(screen.queryByText("Up Next")).toBeNull();
   expect(screen.getByLabelText("Playing Tagged Feature")).toBeTruthy();
+  expect(mockConsoleError).toHaveBeenCalledWith(
+    "[meercast]",
+    "play.next_media_lookup_failed",
+    expect.objectContaining({
+      error: "Lookup failed",
+      itemId: "[redacted]",
+    }),
+  );
 });
 
 it("keeps current end behavior when no ranked next media exists", async () => {
@@ -335,9 +362,19 @@ it("keeps playback visible when reporting fails", async () => {
   );
 
   renderWithSession(<PlayScreen />, defaultMedia);
+  expect(await screen.findByLabelText("Playing Tagged Feature")).toBeTruthy();
+
   emitVideoEvent("playingChange", { isPlaying: true });
 
-  expect(await screen.findByLabelText("Playing Tagged Feature")).toBeTruthy();
+  await waitFor(() => {
+    expect(mockConsoleError).toHaveBeenCalledWith(
+      "[meercast]",
+      "video.reporting_start_failed",
+      expect.objectContaining({
+        error: "Reporting failed",
+      }),
+    );
+  });
 });
 
 it("redirects to preview when current media is missing", async () => {

@@ -44,6 +44,15 @@ type MockVideoEventListener<TEventName extends MockVideoEventName> = (
 ) => void;
 
 export const mockVideoPlay = jest.fn();
+export const mockConsoleError = jest
+  .spyOn(console, "error")
+  .mockImplementation(() => undefined);
+export const mockConsoleLog = jest
+  .spyOn(console, "log")
+  .mockImplementation(() => undefined);
+export const mockConsoleWarn = jest
+  .spyOn(console, "warn")
+  .mockImplementation(() => undefined);
 export const mockVideoPlayer = {
   allowsExternalPlayback: false,
   duration: 100,

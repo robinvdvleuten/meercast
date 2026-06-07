@@ -15,6 +15,7 @@ import {
 } from "../jellyfin/client";
 import { useMedia } from "../context/media";
 import { useSession } from "../context/session";
+import { errorMessage, log } from "../logger";
 
 const QUICK_CONNECT_POLL_INTERVAL_MS = 2_000;
 const QUICK_CONNECT_TIMEOUT_MS = 5 * 60_000;
@@ -111,6 +112,9 @@ export function useServerSetup({
       void clearActiveSession();
       setStatus("failed");
       setMessage(nextMessage);
+      log.error("setup.failed", {
+        message: nextMessage,
+      });
     },
     [clearActiveSession, clearCurrent, stopPolling],
   );
@@ -130,6 +134,9 @@ export function useServerSetup({
         }
 
         if (Date.now() - startedAt >= QUICK_CONNECT_TIMEOUT_MS) {
+          log.warn("quick_connect.timeout", {
+            userId: expectedUser.Id,
+          });
           fail("Quick Connect timed out. Start a new code and try again.");
           return;
         }
@@ -138,6 +145,9 @@ export function useServerSetup({
           const quickConnectState = await pollQuickConnect(api, secret);
 
           if (!quickConnectState.Authenticated) {
+            log.info("quick_connect.poll_pending", {
+              userId: expectedUser.Id,
+            });
             scheduleQuickConnectPollRef.current(
               api,
               secret,
@@ -158,6 +168,10 @@ export function useServerSetup({
             clearAccessToken(api);
             clearCurrent();
             void clearActiveSession();
+            log.warn("quick_connect.user_mismatch", {
+              authenticatedUserId,
+              expectedUserId: expectedUser.Id,
+            });
             fail(
               `Quick Connect was authorized as ${authenticatedUser?.Name ?? "another user"}, not ${
                 expectedUser.Name ?? "the selected user"
@@ -168,12 +182,18 @@ export function useServerSetup({
 
           if (!accessToken) {
             clearAccessToken(api);
+            log.error("quick_connect.missing_access_token", {
+              userId: authenticatedUserId,
+            });
             fail("Jellyfin did not return an access token.");
             return;
           }
 
           stopPolling();
           try {
+            log.info("quick_connect.authenticated", {
+              userId: authenticatedUserId,
+            });
             await saveAuthenticatedSession({
               accessToken,
               serverUrl: authenticatedServerUrl,
@@ -184,6 +204,10 @@ export function useServerSetup({
             });
           } catch (error) {
             clearAccessToken(api);
+            log.error("quick_connect.session_save_failed", {
+              error: errorMessage(error),
+              userId: authenticatedUserId,
+            });
             fail(
               error instanceof Error
                 ? error.message
@@ -196,6 +220,10 @@ export function useServerSetup({
           setMessage(null);
           onAuthenticated?.();
         } catch (error) {
+          log.error("quick_connect.failed", {
+            error: errorMessage(error),
+            userId: expectedUser.Id,
+          });
           fail(
             error instanceof Error ? error.message : "Quick Connect failed.",
           );
@@ -238,6 +266,9 @@ export function useServerSetup({
       setSelectedUser(null);
       setQuickConnectSession(null);
       setMessage(null);
+      log.info("setup.connect_started", {
+        preserveSavedSessions: Boolean(options.preserveSavedSessions),
+      });
 
       try {
         const api = createJellyfinApi(nextServerUrl);
@@ -253,7 +284,13 @@ export function useServerSetup({
           users,
         });
         setStatus("serverReady");
+        log.info("setup.connect_succeeded", {
+          publicUserCount: users.length,
+        });
       } catch (error) {
+        log.error("setup.connect_failed", {
+          error: errorMessage(error),
+        });
         fail(
           error instanceof Error
             ? error.message
@@ -280,6 +317,9 @@ export function useServerSetup({
 
       stopPolling();
       setMessage(null);
+      log.info("quick_connect.start_requested", {
+        userId: user.Id,
+      });
 
       try {
         const session = await startQuickConnect(connectedServer.api);
@@ -288,6 +328,9 @@ export function useServerSetup({
         pollRunRef.current = runId;
         setQuickConnectSession(session);
         setStatus("quickConnectPending");
+        log.info("quick_connect.started", {
+          userId: user.Id,
+        });
         scheduleQuickConnectPoll(
           connectedServer.api,
           session.secret,
@@ -297,6 +340,10 @@ export function useServerSetup({
           runId,
         );
       } catch (error) {
+        log.error("quick_connect.start_failed", {
+          error: errorMessage(error),
+          userId: user.Id,
+        });
         fail(
           error instanceof Error
             ? error.message
@@ -316,11 +363,18 @@ export function useServerSetup({
           user.Id &&
           savedUsers.some((savedUser) => savedUser.Id === user.Id)
         ) {
+          log.info("setup.saved_user_selected", {
+            userId: user.Id,
+          });
           void activateSavedUser(user.Id)
             .then(() => {
               onAuthenticated?.();
             })
             .catch((error) => {
+              log.error("setup.saved_user_activation_failed", {
+                error: errorMessage(error),
+                userId: user.Id,
+              });
               fail(
                 error instanceof Error
                   ? error.message
@@ -348,6 +402,7 @@ export function useServerSetup({
     setQuickConnectSession(null);
     setStatus("serverReady");
     setMessage(null);
+    log.info("quick_connect.cancelled");
   }, [stopPolling]);
 
   const editServer = useCallback(() => {
@@ -359,6 +414,7 @@ export function useServerSetup({
     setSelectedUser(null);
     setQuickConnectSession(null);
     setMessage(null);
+    log.info("setup.change_server");
   }, [clearAllSessions, clearCurrent, stopPolling]);
 
   return {

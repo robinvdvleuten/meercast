@@ -11,6 +11,8 @@ import {
   getPublicUsersMock,
   getServerInfoMock,
   MediaProbe,
+  mockConsoleLog,
+  mockConsoleWarn,
   mockRouter,
   mockSecureStoreDeleteItemAsync,
   mockSecureStoreGetItemAsync,
@@ -207,6 +209,17 @@ it("starts Quick Connect when selecting a user and completes after polling", asy
   expect(getPlaybackSourceMock).not.toHaveBeenCalled();
   expect(pollQuickConnectMock).toHaveBeenCalledWith(api, "secret-1");
   expect(authenticateQuickConnectMock).toHaveBeenCalledWith(api, "secret-1");
+  expect(mockConsoleLog).toHaveBeenCalledWith(
+    "[meercast]",
+    "quick_connect.authenticated",
+    expect.objectContaining({
+      userId: "[redacted]",
+    }),
+  );
+  expect(JSON.stringify(mockConsoleLog.mock.calls)).not.toContain(
+    "access-token",
+  );
+  expect(JSON.stringify(mockConsoleLog.mock.calls)).not.toContain("secret-1");
 });
 
 it("cancels Quick Connect polling and returns to the user list", async () => {
@@ -289,6 +302,14 @@ it("rejects Quick Connect when the authorized user does not match the selected u
     "meercast.jellyfin.session",
   );
   expect(screen.getByText("No session")).toBeTruthy();
+  expect(mockConsoleWarn).toHaveBeenCalledWith(
+    "[meercast]",
+    "quick_connect.user_mismatch",
+    expect.objectContaining({
+      authenticatedUserId: "[redacted]",
+      expectedUserId: "[redacted]",
+    }),
+  );
 });
 
 it("restores a saved session and redirects to preview", async () => {
@@ -328,6 +349,14 @@ it("restores a saved session and redirects to preview", async () => {
     "http://jellyfin.local:8096",
   );
   expect(api.accessToken).toBe("stored-token");
+  expect(mockConsoleLog).toHaveBeenCalledWith(
+    "[meercast]",
+    "session.restore_active_user",
+    expect.objectContaining({
+      savedUserCount: 1,
+      userId: "[redacted]",
+    }),
+  );
 });
 
 it("reconnects to a saved server and marks saved users", async () => {

@@ -11,6 +11,7 @@ import {
 import * as SecureStore from "expo-secure-store";
 
 import { createJellyfinApi, type JellyfinApi } from "../jellyfin/client";
+import { errorMessage, log } from "../logger";
 
 const SESSION_STORAGE_KEY = "meercast.jellyfin.session";
 const SECURE_STORE_UNAVAILABLE_MESSAGE =
@@ -249,8 +250,12 @@ export function SessionProvider({
           SESSION_STORAGE_KEY,
           JSON.stringify(store),
         );
-      } catch {
+      } catch (error) {
         setRestoreError(SESSION_SAVE_ERROR_MESSAGE);
+        log.error("session.store_write_failed", {
+          error: errorMessage(error),
+          savedUserCount: Object.keys(store.users).length,
+        });
         throw new Error(SESSION_SAVE_ERROR_MESSAGE);
       }
 
@@ -289,6 +294,7 @@ export function SessionProvider({
         isSecureStoreAvailableRef.current = isAvailable;
 
         if (!isAvailable) {
+          log.warn("session.secure_store_unavailable");
           setRestoreError(SECURE_STORE_UNAVAILABLE_MESSAGE);
           setStatus("ready");
           return;
@@ -302,6 +308,7 @@ export function SessionProvider({
         }
 
         if (!storedSession) {
+          log.info("session.restore_empty");
           setStatus("ready");
           return;
         }
@@ -312,6 +319,7 @@ export function SessionProvider({
           parsedSession = JSON.parse(storedSession);
         } catch {
           await SecureStore.deleteItemAsync(SESSION_STORAGE_KEY);
+          log.warn("session.restore_invalid_json_deleted");
 
           if (isCurrent) {
             setStatus("ready");
@@ -321,6 +329,7 @@ export function SessionProvider({
 
         if (!isPersistedJellyfinSessionStore(parsedSession)) {
           await SecureStore.deleteItemAsync(SESSION_STORAGE_KEY);
+          log.warn("session.restore_invalid_store_deleted");
 
           if (isCurrent) {
             setStatus("ready");
@@ -337,16 +346,27 @@ export function SessionProvider({
           setSessionState(
             createSession(parsedSession.serverUrl, activeUserSession),
           );
+          log.info("session.restore_active_user", {
+            savedUserCount: Object.keys(parsedSession.users).length,
+            userId: activeUserSession.user.Id,
+          });
+        } else {
+          log.info("session.restore_saved_users", {
+            savedUserCount: Object.keys(parsedSession.users).length,
+          });
         }
 
         setStatus("ready");
-      } catch {
+      } catch (error) {
         if (isCurrent) {
           setSessionState(null);
           setQueueState(EMPTY_QUEUE);
           publishPersistedStore(null);
           setRestoreError(SESSION_RESTORE_ERROR_MESSAGE);
           setStatus("ready");
+          log.error("session.restore_failed", {
+            error: errorMessage(error),
+          });
         }
       }
     }
@@ -389,6 +409,10 @@ export function SessionProvider({
       await writePersistedStore(nextStore);
       setQueueState(nextUserSession.queue);
       setSessionState(createSession(serverUrl, nextUserSession));
+      log.info("session.saved_authenticated_user", {
+        savedUserCount: Object.keys(nextStore.users).length,
+        userId: user.Id,
+      });
     },
     [requireSecureStore, writePersistedStore],
   );
@@ -412,6 +436,10 @@ export function SessionProvider({
       await writePersistedStore(nextStore);
       setQueueState(normalizeQueue(userSession.queue));
       setSessionState(createSession(store.serverUrl, userSession));
+      log.info("session.activated_saved_user", {
+        savedUserCount: Object.keys(nextStore.users).length,
+        userId,
+      });
     },
     [requireSecureStore, writePersistedStore],
   );
@@ -423,6 +451,7 @@ export function SessionProvider({
     const store = persistedStoreRef.current;
 
     if (!store) {
+      log.info("session.clear_active_without_store");
       return;
     }
 
@@ -430,6 +459,9 @@ export function SessionProvider({
     await writePersistedStore({
       ...store,
       activeUserId: null,
+    });
+    log.info("session.cleared_active", {
+      savedUserCount: Object.keys(store.users).length,
     });
   }, [requireSecureStore, writePersistedStore]);
 
@@ -444,14 +476,17 @@ export function SessionProvider({
       isSecureStoreAvailableRef.current = isAvailable;
 
       if (!isAvailable) {
+        log.warn("session.clear_all_secure_store_unavailable");
         return;
       }
     }
 
     try {
       await SecureStore.deleteItemAsync(SESSION_STORAGE_KEY);
+      log.info("session.cleared_all");
     } catch {
       setRestoreError(SESSION_RESTORE_ERROR_MESSAGE);
+      log.error("session.clear_all_failed");
     }
   }, [publishPersistedStore]);
 
@@ -461,6 +496,7 @@ export function SessionProvider({
       const activeUserId = store?.activeUserId;
 
       if (!store || !activeUserId || !store.users[activeUserId]) {
+        log.warn("session.queue_update_without_active_user");
         return;
       }
 
@@ -479,6 +515,11 @@ export function SessionProvider({
       await requireSecureStore();
       await writePersistedStore(nextStore);
       setQueueState(normalizedQueue);
+      log.info("session.queue_updated", {
+        lastCompletedItemId: normalizedQueue.lastCompletedItemId,
+        lastCompletedSeriesId: normalizedQueue.lastCompletedSeriesId,
+        userId: activeUserId,
+      });
     },
     [requireSecureStore, writePersistedStore],
   );

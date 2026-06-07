@@ -7,6 +7,8 @@ import {
   getPlaybackSourceMock,
   getRankedCurrentMediaMock,
   MediaProbe,
+  mockConsoleError,
+  mockConsoleLog,
   mockRouter,
   mockSecureStoreDeleteItemAsync,
   mockSecureStoreGetItemAsync,
@@ -35,6 +37,14 @@ it("loads meercast media after authentication", async () => {
     excludedSeriesId: null,
   });
   expect(getPlaybackSourceMock).not.toHaveBeenCalled();
+  expect(mockConsoleLog).toHaveBeenCalledWith(
+    "[meercast]",
+    "preview.media_lookup_succeeded",
+    expect.objectContaining({
+      itemId: "[redacted]",
+      seriesId: "[redacted]",
+    }),
+  );
 });
 
 it("uses current media without reloading when preview state already exists", async () => {
@@ -101,6 +111,14 @@ it("shows meercast lookup failures", async () => {
   renderWithSession(<PreviewScreen />);
 
   expect(await screen.findByText("No meercast video found.")).toBeTruthy();
+  expect(mockConsoleError).toHaveBeenCalledWith(
+    "[meercast]",
+    "preview.media_lookup_failed",
+    expect.objectContaining({
+      error: "No meercast video found.",
+      userId: "[redacted]",
+    }),
+  );
 });
 
 it("redirects to auth when session is missing", async () => {

@@ -98,6 +98,16 @@ The current queue policy is stable and deterministic. Rank candidates in this or
 
 Items from the same show remain valid fallbacks when no better candidate exists. Do not add random shuffle or remote-control playback paths unless explicitly requested.
 
+## Logging
+
+Logging is console-only and flows through `src/logger.ts`. Do not call console methods directly from app code unless you are changing the logger itself.
+
+- Log structured flow events from effects, callbacks, async handlers, hooks, and Jellyfin/session helper boundaries. Do not log during render.
+- Use stable event names such as `quick_connect.started` or `play.next_media_ready`.
+- Log useful metadata such as counts, statuses, booleans, route decisions, and redacted ids.
+- Never log access tokens, Quick Connect secrets, SecureStore payloads, playback URLs, full server URLs, or full Jellyfin ids.
+- Keep logs diagnostic only; logging must not affect UI behavior, playback, routing, persistence, or queue ranking.
+
 ## Testing Conventions
 
 Use Jest with `jest-expo` and React Native Testing Library.

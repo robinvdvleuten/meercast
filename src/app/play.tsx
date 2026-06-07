@@ -14,6 +14,7 @@ import {
   type PlaybackSource,
 } from "../jellyfin/client";
 import { useVideoPlayer } from "../hooks/useVideoPlayer";
+import { errorMessage, log } from "../logger";
 
 const AUTH_ROUTE = "/" as Href;
 const PREVIEW_ROUTE = "/preview" as Href;
@@ -38,11 +39,13 @@ export default function PlayScreen() {
     }
 
     if (!session) {
+      log.warn("play.redirect_missing_session");
       router.replace(AUTH_ROUTE);
       return;
     }
 
     if (!current) {
+      log.warn("play.redirect_missing_media");
       router.replace(PREVIEW_ROUTE);
     }
   }, [current, router, session, sessionStatus]);
@@ -57,6 +60,10 @@ export default function PlayScreen() {
       key={current.itemId}
       media={current}
       onNaturalEnd={(completedMedia) => {
+        log.info("play.natural_end_queue_update", {
+          itemId: completedMedia.itemId,
+          seriesId: completedMedia.seriesId,
+        });
         void updateQueue({
           lastCompletedItemId: completedMedia.itemId,
           lastCompletedSeriesId: completedMedia.seriesId,
@@ -106,15 +113,28 @@ function PlaybackPlayer({
 
     async function loadPlaybackSource() {
       setPlaybackState({ status: "loading" });
+      log.info("play.playback_source_lookup_started", {
+        itemId: media.itemId,
+        userId,
+      });
 
       try {
         const source = await getPlaybackSource(api, media, userId);
 
         if (isCurrent) {
           setPlaybackState({ source, status: "ready" });
+          log.info("play.playback_source_lookup_succeeded", {
+            itemId: media.itemId,
+            mediaSourceId: source.mediaSourceId,
+            playSessionId: source.playSessionId,
+          });
         }
       } catch (error) {
         if (isCurrent) {
+          log.error("play.playback_source_lookup_failed", {
+            error: errorMessage(error),
+            itemId: media.itemId,
+          });
           setPlaybackState({
             message:
               error instanceof Error
@@ -146,6 +166,10 @@ function PlaybackPlayer({
               sourceItemId: media.itemId,
               status: "empty",
             });
+            log.info("play.next_media_empty", {
+              itemId: media.itemId,
+              seriesId: media.seriesId,
+            });
           }
           return;
         }
@@ -156,12 +180,21 @@ function PlaybackPlayer({
             sourceItemId: media.itemId,
             status: "ready",
           });
+          log.info("play.next_media_ready", {
+            itemId: source.itemId,
+            seriesId: source.seriesId,
+            sourceItemId: media.itemId,
+          });
         }
-      } catch {
+      } catch (error) {
         if (isCurrent) {
           setNextMediaState({
             sourceItemId: media.itemId,
             status: "empty",
+          });
+          log.error("play.next_media_lookup_failed", {
+            error: errorMessage(error),
+            itemId: media.itemId,
           });
         }
       }
@@ -239,6 +272,11 @@ function ResolvedPlaybackPlayer({
       onNaturalEnd(media);
 
       if (nextMediaRef.current) {
+        log.info("play.natural_end_autoplay_next", {
+          itemId: nextMediaRef.current.itemId,
+          seriesId: nextMediaRef.current.seriesId,
+          sourceItemId: media.itemId,
+        });
         onPlayNext(nextMediaRef.current);
       }
     },
@@ -278,6 +316,11 @@ function ResolvedPlaybackPlayer({
             onFocusControl("up-next");
           }}
           onPress={() => {
+            log.info("play.up_next_pressed", {
+              itemId: nextMedia.itemId,
+              seriesId: nextMedia.seriesId,
+              sourceItemId: media.itemId,
+            });
             onPlayNext(nextMedia);
           }}
           style={[

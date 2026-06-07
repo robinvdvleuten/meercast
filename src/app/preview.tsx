@@ -14,6 +14,7 @@ import { useMedia } from "../context/media";
 import { useSession } from "../context/session";
 import { styles } from "../styles";
 import { getRankedCurrentMedia } from "../jellyfin/client";
+import { errorMessage, log } from "../logger";
 
 const AUTH_ROUTE = "/" as Href;
 const PLAY_ROUTE = "/play" as Href;
@@ -47,6 +48,7 @@ export default function PreviewScreen() {
 
     if (!session) {
       clearCurrent();
+      log.warn("preview.redirect_missing_session");
       router.replace(AUTH_ROUTE);
       return;
     }
@@ -60,6 +62,10 @@ export default function PreviewScreen() {
 
     async function loadMeercastVideo() {
       setPreviewState({ status: "loading" });
+      log.info("preview.media_lookup_started", {
+        excludedSeriesId: queue.lastCompletedSeriesId,
+        userId: activeSession.user.Id,
+      });
 
       try {
         const media = await getRankedCurrentMedia(
@@ -73,10 +79,18 @@ export default function PreviewScreen() {
         if (isCurrent) {
           setCurrent(media);
           setPreviewState({ status: "ready" });
+          log.info("preview.media_lookup_succeeded", {
+            itemId: media.itemId,
+            seriesId: media.seriesId,
+          });
         }
       } catch (error) {
         if (isCurrent) {
           clearCurrent();
+          log.error("preview.media_lookup_failed", {
+            error: errorMessage(error),
+            userId: activeSession.user.Id,
+          });
           setPreviewState({
             message:
               error instanceof Error
@@ -104,12 +118,14 @@ export default function PreviewScreen() {
   ]);
 
   const changeServer = async () => {
+    log.info("preview.change_server");
     clearCurrent();
     await clearAllSessions();
     router.replace(AUTH_ROUTE);
   };
 
   const switchUser = async () => {
+    log.info("preview.switch_user");
     clearCurrent();
     await clearActiveSession();
     router.replace(AUTH_ROUTE);
@@ -168,6 +184,10 @@ export default function PreviewScreen() {
               setFocusedControl("play");
             }}
             onPress={() => {
+              log.info("preview.play_pressed", {
+                itemId: current.itemId,
+                seriesId: current.seriesId,
+              });
               router.push(PLAY_ROUTE);
             }}
             style={[

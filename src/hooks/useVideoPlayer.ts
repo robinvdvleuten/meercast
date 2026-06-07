@@ -11,6 +11,7 @@ import {
   reportPlaybackStarted,
   reportPlaybackStopped,
 } from "../jellyfin/client";
+import { errorMessage, log } from "../logger";
 
 const PLAYBACK_REPORTING_INTERVAL_SECONDS = 10;
 const UP_NEXT_REMAINING_SECONDS = 30;
@@ -27,8 +28,12 @@ type VideoPlayerState = {
   remainingSeconds: number | null;
 };
 
-function ignoreReportingFailure(promise: Promise<void>) {
-  void promise.catch(() => undefined);
+function ignoreReportingFailure(event: string, promise: Promise<void>) {
+  void promise.catch((error) => {
+    log.error(event, {
+      error: errorMessage(error),
+    });
+  });
 }
 
 export function useVideoPlayer({
@@ -64,8 +69,13 @@ export function useVideoPlayer({
 
     hasReportedStartRef.current = true;
     ignoreReportingFailure(
+      "video.reporting_start_failed",
       reportPlaybackStarted(api, media, lastPositionSecondsRef.current),
     );
+    log.info("video.reporting_start_sent", {
+      itemId: media.itemId,
+      positionSeconds: lastPositionSecondsRef.current,
+    });
   }, [api, media]);
 
   const reportProgress = useCallback(
@@ -75,12 +85,25 @@ export function useVideoPlayer({
       }
 
       ignoreReportingFailure(
+        isPaused
+          ? "video.reporting_pause_failed"
+          : "video.reporting_progress_failed",
         reportPlaybackProgress(
           api,
           media,
           lastPositionSecondsRef.current,
           isPaused,
         ),
+      );
+      log.info(
+        isPaused
+          ? "video.reporting_pause_sent"
+          : "video.reporting_progress_sent",
+        {
+          itemId: media.itemId,
+          isPaused,
+          positionSeconds: lastPositionSecondsRef.current,
+        },
       );
     },
     [api, media],
@@ -94,6 +117,7 @@ export function useVideoPlayer({
 
       hasReportedStoppedRef.current = true;
       ignoreReportingFailure(
+        "video.reporting_stop_failed",
         reportPlaybackStopped(
           api,
           media,
@@ -101,17 +125,24 @@ export function useVideoPlayer({
           failed,
         ),
       );
+      log.info("video.reporting_stop_sent", {
+        failed,
+        itemId: media.itemId,
+        positionSeconds: lastPositionSecondsRef.current,
+      });
     },
     [api, media],
   );
 
   useEventListener(player, "playingChange", ({ isPlaying }) => {
     if (isPlaying) {
+      log.info("video.playing");
       reportStartOnce();
       reportProgress(false);
       return;
     }
 
+    log.info("video.paused");
     reportProgress(true);
   });
 
@@ -128,6 +159,10 @@ export function useVideoPlayer({
   });
 
   useEventListener(player, "playToEnd", () => {
+    log.info("video.play_to_end", {
+      itemId: media.itemId,
+      positionSeconds: lastPositionSecondsRef.current,
+    });
     reportStoppedOnce(false);
 
     if (hasHandledNaturalEndRef.current) {
