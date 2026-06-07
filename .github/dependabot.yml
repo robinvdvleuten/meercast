@@ -13,17 +13,26 @@ updates:
       prefix: "chore"
       include: "scope"
     groups:
-      eslint:
+      lint:
         patterns:
           - "eslint"
           - "eslint-*"
-      jest:
+          - "prettier"
+      test:
         patterns:
           - "jest"
           - "@react-native/jest-preset"
           - "@testing-library/*"
           - "@types/jest"
     ignore:
+      # Ignore major updates of linting and testing libraries, 
+      # as they probably require some additional code changes.
+      - dependency-name: "eslint"
+        update-types:
+          - "version-update:semver-major" 
+      - dependency-name: "jest"
+        update-types:
+          - "version-update:semver-major" 
       # Expo SDK pins these — upgrade via `npx expo install --fix`, not Dependabot.
       - dependency-name: "expo"
       - dependency-name: "expo-*"
