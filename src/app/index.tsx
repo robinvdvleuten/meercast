@@ -31,6 +31,7 @@ export default function HomeScreen() {
   const { actions, state } = useServerSetup({
     onAuthenticated: showPreview,
   });
+  const { connectToServer: connectToServerAction } = actions;
   const [focusedControl, setFocusedControl] = useState<string | null>(null);
   const canEditServer =
     state.status === "editingServer" || state.status === "failed";
@@ -40,8 +41,8 @@ export default function HomeScreen() {
     serverUrlDraftRef.current = serverUrl;
   }, []);
   const connectToServer = useCallback(() => {
-    void actions.connectToServer(serverUrlDraftRef.current);
-  }, [actions]);
+    void connectToServerAction(serverUrlDraftRef.current);
+  }, [connectToServerAction]);
 
   useEffect(() => {
     if (
@@ -55,10 +56,10 @@ export default function HomeScreen() {
 
     hasReconnectedSavedServerRef.current = true;
     serverUrlDraftRef.current = savedServerUrl;
-    void actions.connectToServer(savedServerUrl, {
+    void connectToServerAction(savedServerUrl, {
       preserveSavedSessions: true,
     });
-  }, [actions, savedServerUrl, session, sessionStatus]);
+  }, [connectToServerAction, savedServerUrl, session, sessionStatus]);
 
   if (sessionStatus === "loading") {
     return (
