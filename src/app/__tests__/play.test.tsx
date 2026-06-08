@@ -34,7 +34,6 @@ it("starts the current media", async () => {
   expect(getPlaybackSourceMock).toHaveBeenCalledWith(defaultMedia);
   expect(await screen.findByLabelText("Playing Tagged Feature")).toBeTruthy();
   expect(screen.getByText("Video player fullscreen")).toBeTruthy();
-  expect(screen.getByLabelText("AirPlay")).toBeTruthy();
   expect(mockVideoPlay).toHaveBeenCalled();
   expect(mockConsoleLog).toHaveBeenCalledWith(
     "[meercast]",

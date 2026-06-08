@@ -76,12 +76,6 @@ const mockVideoView = ({
     {fullscreenOptions ? "Video player fullscreen" : "Video player"}
   </Text>
 );
-const mockVideoAirPlayButton = ({
-  accessibilityLabel,
-}: {
-  accessibilityLabel?: string;
-}) => <Text accessibilityLabel={accessibilityLabel}>AirPlay</Text>;
-
 jest.mock("expo-router", () => ({
   useRouter: () => mockRouter,
   Redirect: ({ href }: { href: string }) => {
@@ -128,7 +122,6 @@ jest.mock("expo-video", () => ({
       return mockVideoPlayer;
     },
   ),
-  VideoAirPlayButton: mockVideoAirPlayButton,
   VideoView: mockVideoView,
 }));
 
