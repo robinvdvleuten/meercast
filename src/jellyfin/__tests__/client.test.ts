@@ -342,7 +342,7 @@ it("resolves the ranked next meercast-tagged playback source", async () => {
 
   const params = getParams("/Items");
 
-  expect(params.get("fields")).toBe("Tags");
+  expect(params.get("fields")?.split(",")).toContain("Tags");
   expect(params.get("enableUserData")).toBe("true");
   expect(params.has("sortBy")).toBe(false);
   expect(params.has("sortOrder")).toBe(false);
@@ -599,7 +599,7 @@ it("uses the first partially watched tagged resume item for startup", async () =
 
   const params = getParams("/UserItems/Resume");
 
-  expect(params.get("fields")).toBe("Tags");
+  expect(params.get("fields")?.split(",")).toContain("Tags");
   expect(params.get("enableUserData")).toBe("true");
   expect(params.has("sortBy")).toBe(false);
   expect(params.has("sortOrder")).toBe(false);

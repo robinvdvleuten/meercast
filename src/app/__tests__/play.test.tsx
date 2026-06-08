@@ -130,7 +130,6 @@ it("plays the next media when pressing the up next tile", async () => {
   );
 
   expect(await screen.findByLabelText("Playing Next Feature")).toBeTruthy();
-  expect(mockVideoPlay.mock.calls.length).toBeGreaterThanOrEqual(2);
 });
 
 it("autoplays ranked next media when the current video ends naturally", async () => {

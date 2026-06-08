@@ -177,6 +177,7 @@ Follow Testing Library/Kent C. Dodds style:
 - Keep component tests focused on visible states: server editing, loading, user list, Quick Connect code/polling, success, failure, retry/change server, cancel, timeout, and mismatch.
 - For tvOS interactions, assert remote-focus props on controls where behavior depends on focusability, and cover controlled native `TextInput` draft behavior when editing state is intentionally isolated to prevent rerender glitches.
 - For persisted SecureStore payloads, grab the `setItemAsync` call args, `JSON.parse` the stored string, and assert with `toEqual`/`expect.objectContaining`. Do not assert against an exact `JSON.stringify(...)` string (brittle to key ordering and additive fields).
+- When a request must include a required field (e.g. `fields=Tags`), assert membership (`params.get("fields")?.split(",")).toContain("Tags")`), not exact-string equality, so adding other requested fields later does not break the contract test. Assert visible outcomes over call counts; avoid implementation-detail assertions like `mock.calls.length >= n` when a rendered state already proves the behavior.
 
 ## Commands
 
