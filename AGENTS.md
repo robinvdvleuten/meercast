@@ -232,3 +232,4 @@ Do not upgrade Jest to 30 without checking `jest-expo` and React Native preset c
 - Route constants use bare typed string literals (e.g. `const PREVIEW_ROUTE = "/preview";`), not `as Href` casts (unnecessary casts are lint-enforced; see Enforced by tooling). Their literal type satisfies the generated `Href` union; regenerate `.expo/types` (see Commands) if `tsc` cannot resolve a route literal.
 - Do not move the URL polyfill out of `src/index.ts` unless there is a clear app-wide reason.
 - If you add a new source file, add its tests in a neighboring `__tests__` directory.
+- Commit messages follow Conventional Commits (e.g. `feat:`, `fix:`, `chore:`, `test:`, `docs:`, `refactor:`), but must not include a scope: use `type: description`, never `type(scope): description`.
