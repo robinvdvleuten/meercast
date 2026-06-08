@@ -1,6 +1,6 @@
 import { Redirect } from "expo-router";
 import { VideoView } from "expo-video";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Image, Pressable, Text, View } from "react-native";
 
 import { useMedia } from "../context/media";
@@ -12,7 +12,10 @@ import {
   type JellyfinClient,
   type PlaybackSource,
 } from "../jellyfin/client";
-import { useVideoPlayer } from "../hooks/useVideoPlayer";
+import {
+  usePersistentVideoPlayer,
+  usePlaystateReporting,
+} from "../hooks/useVideoPlayer";
 import { errorMessage, log } from "../logger";
 
 const AUTH_ROUTE = "/";
@@ -23,9 +26,9 @@ type NextMediaState =
   | { status: "empty"; sourceItemId: string };
 
 type PlaybackState =
-  | { status: "loading" }
-  | { message: string; status: "failed" }
-  | { source: PlaybackSource; status: "ready" };
+  | { itemId: string; status: "loading" }
+  | { itemId: string; message: string; status: "failed" }
+  | { itemId: string; source: PlaybackSource; status: "ready" };
 
 export default function PlayScreen() {
   const { current, setCurrent } = useMedia();
@@ -67,7 +70,6 @@ export default function PlayScreen() {
   return (
     <PlaybackPlayer
       client={client}
-      key={current.itemId}
       media={current}
       onNaturalEnd={(completedMedia) => {
         log.info("play.natural_end_queue_update", {
@@ -104,6 +106,7 @@ function PlaybackPlayer({
   onPlayNext: (media: CurrentMedia) => void;
 }) {
   const [playbackState, setPlaybackState] = useState<PlaybackState>({
+    itemId: media.itemId,
     status: "loading",
   });
   const [focusedControl, setFocusedControl] = useState<string | null>(null);
@@ -111,17 +114,65 @@ function PlaybackPlayer({
     sourceItemId: media.itemId,
     status: "empty",
   });
+  const pendingNaturalEndItemIdRef = useRef<string | null>(null);
   const nextMedia =
     nextMediaState.sourceItemId === media.itemId &&
     nextMediaState.status === "ready"
       ? nextMediaState.media
       : null;
+  const playbackSource =
+    playbackState.itemId === media.itemId && playbackState.status === "ready"
+      ? playbackState.source
+      : null;
+  const {
+    isNearEnd,
+    player,
+    status: videoStatus,
+  } = usePersistentVideoPlayer({
+    source: playbackSource,
+  });
+
+  const playNext = useCallback(
+    (nextMediaToPlay: CurrentMedia) => {
+      pendingNaturalEndItemIdRef.current = null;
+      onPlayNext(nextMediaToPlay);
+    },
+    [onPlayNext],
+  );
+
+  usePlaystateReporting({
+    client,
+    onNaturalEnd: () => {
+      onNaturalEnd(media);
+
+      if (!nextMedia) {
+        pendingNaturalEndItemIdRef.current = media.itemId;
+        log.info("play.natural_end_waiting_for_next", {
+          itemId: media.itemId,
+          seriesId: media.seriesId,
+        });
+        return;
+      }
+
+      log.info("play.natural_end_autoplay_next", {
+        itemId: nextMedia.itemId,
+        seriesId: nextMedia.seriesId,
+        sourceItemId: media.itemId,
+      });
+      playNext(nextMedia);
+    },
+    onPlaybackProgress: (positionSeconds) => {
+      onPlaybackProgress(media, positionSeconds);
+    },
+    player,
+    source: playbackSource,
+  });
 
   useEffect(() => {
     let isCurrent = true;
 
     async function loadPlaybackSource() {
-      setPlaybackState({ status: "loading" });
+      setPlaybackState({ itemId: media.itemId, status: "loading" });
       log.info("play.playback_source_lookup_started", {
         itemId: media.itemId,
       });
@@ -130,7 +181,11 @@ function PlaybackPlayer({
         const source = await client.getPlaybackSource(media);
 
         if (isCurrent) {
-          setPlaybackState({ source, status: "ready" });
+          setPlaybackState({
+            itemId: media.itemId,
+            source,
+            status: "ready",
+          });
           log.info("play.playback_source_lookup_succeeded", {
             itemId: media.itemId,
             mediaSourceId: source.mediaSourceId,
@@ -144,6 +199,7 @@ function PlaybackPlayer({
             itemId: media.itemId,
           });
           setPlaybackState({
+            itemId: media.itemId,
             message: errorMessage(error, "Unable to start playback."),
             status: "failed",
           });
@@ -175,6 +231,9 @@ function PlaybackPlayer({
               itemId: media.itemId,
               seriesId: media.seriesId,
             });
+            if (pendingNaturalEndItemIdRef.current === media.itemId) {
+              pendingNaturalEndItemIdRef.current = null;
+            }
           }
           return;
         }
@@ -190,6 +249,14 @@ function PlaybackPlayer({
             seriesId: source.seriesId,
             sourceItemId: media.itemId,
           });
+          if (pendingNaturalEndItemIdRef.current === media.itemId) {
+            log.info("play.natural_end_autoplay_next", {
+              itemId: source.itemId,
+              seriesId: source.seriesId,
+              sourceItemId: media.itemId,
+            });
+            playNext(source);
+          }
         }
       } catch (error) {
         if (isCurrent) {
@@ -201,6 +268,9 @@ function PlaybackPlayer({
             error: errorMessage(error),
             itemId: media.itemId,
           });
+          if (pendingNaturalEndItemIdRef.current === media.itemId) {
+            pendingNaturalEndItemIdRef.current = null;
+          }
         }
       }
     }
@@ -210,9 +280,14 @@ function PlaybackPlayer({
     return () => {
       isCurrent = false;
     };
-  }, [client, media]);
+  }, [client, media, playNext]);
 
-  if (playbackState.status === "loading") {
+  const isLoadingPlaybackSource =
+    playbackState.itemId !== media.itemId || playbackState.status === "loading";
+  const isLoadingVideo =
+    playbackSource !== null && videoStatus.status === "loading";
+
+  if (isLoadingPlaybackSource || isLoadingVideo) {
     return (
       <View style={styles.container}>
         <View style={styles.statusRow}>
@@ -223,7 +298,10 @@ function PlaybackPlayer({
     );
   }
 
-  if (playbackState.status === "failed") {
+  if (
+    playbackState.status === "failed" &&
+    playbackState.itemId === media.itemId
+  ) {
     return (
       <View style={styles.container}>
         <Text style={styles.errorText}>{playbackState.message}</Text>
@@ -231,61 +309,13 @@ function PlaybackPlayer({
     );
   }
 
-  return (
-    <ResolvedPlaybackPlayer
-      client={client}
-      focusedControl={focusedControl}
-      media={media}
-      nextMedia={nextMedia}
-      onFocusControl={setFocusedControl}
-      onNaturalEnd={onNaturalEnd}
-      onPlaybackProgress={onPlaybackProgress}
-      onPlayNext={onPlayNext}
-      playbackSource={playbackState.source}
-    />
-  );
-}
-
-function ResolvedPlaybackPlayer({
-  client,
-  focusedControl,
-  media,
-  nextMedia,
-  onFocusControl,
-  onNaturalEnd,
-  onPlaybackProgress,
-  onPlayNext,
-  playbackSource,
-}: {
-  client: JellyfinClient;
-  focusedControl: string | null;
-  media: CurrentMedia;
-  nextMedia: CurrentMedia | null;
-  onFocusControl: (control: string | null) => void;
-  onNaturalEnd: (media: CurrentMedia) => void;
-  onPlaybackProgress: (media: CurrentMedia, positionSeconds: number) => void;
-  onPlayNext: (media: CurrentMedia) => void;
-  playbackSource: PlaybackSource;
-}) {
-  const { isNearEnd, player } = useVideoPlayer({
-    client,
-    media: playbackSource,
-    onNaturalEnd: () => {
-      onNaturalEnd(media);
-
-      if (nextMedia) {
-        log.info("play.natural_end_autoplay_next", {
-          itemId: nextMedia.itemId,
-          seriesId: nextMedia.seriesId,
-          sourceItemId: media.itemId,
-        });
-        onPlayNext(nextMedia);
-      }
-    },
-    onPlaybackProgress: (positionSeconds) => {
-      onPlaybackProgress(media, positionSeconds);
-    },
-  });
+  if (videoStatus.status === "error") {
+    return (
+      <View style={styles.container}>
+        <Text style={styles.errorText}>{videoStatus.message}</Text>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.container}>
@@ -304,12 +334,12 @@ function ResolvedPlaybackPlayer({
           focusable
           hasTVPreferredFocus
           onBlur={() => {
-            onFocusControl(
+            setFocusedControl(
               focusedControl === "up-next" ? null : focusedControl,
             );
           }}
           onFocus={() => {
-            onFocusControl("up-next");
+            setFocusedControl("up-next");
           }}
           onPress={() => {
             log.info("play.up_next_pressed", {
@@ -317,7 +347,7 @@ function ResolvedPlaybackPlayer({
               seriesId: nextMedia.seriesId,
               sourceItemId: media.itemId,
             });
-            onPlayNext(nextMedia);
+            playNext(nextMedia);
           }}
           style={[
             styles.upNextTile,

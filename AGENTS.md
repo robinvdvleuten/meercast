@@ -127,6 +127,10 @@ Startup resume selection has an extra contract:
 
 Playback is local video playback through `expo-video`. Keep preview screens lightweight: preview metadata should not create a player, preflight HLS, or report Jellyfin playstate.
 
+Play owns one persistent native `expo-video` player and swaps item sources with awaited `replaceAsync`; do not key-remount the player per item. Expo's `useVideoPlayer(source)` recreates its native object when the source argument changes (`useReleasingSharedObject` depends on the parsed source), and key-remounting also tears down the native view. Either pattern can overlap Jellyfin HLS transcodes during autoplay. Create the player with a stable `null` source, call `replaceAsync` for each resolved `PlaybackSource`, then `play()` only after the replacement resolves.
+
+Jellyfin playstate reporting is a separate `playSessionId`-keyed synchronization concern: report start from the session effect body and report stop from its cleanup or natural-end handler. Progress/pause reporting listens to player events and keeps the 10s `timeUpdate` cadence. Keep reporting and native-player source swapping as explicit hook composition in `src/app/play.tsx`; do not hide cross-concern state behind shared boolean refs.
+
 Queue behavior is intentionally split:
 
 - Keep Jellyfin SDK calls and playable-source resolution in `src/jellyfin/client.ts`.
@@ -144,7 +148,7 @@ Expected queue behavior:
 - If neither Continue Watching nor `lastActive` yields a valid item, use the ranked startup policy.
 - After naturally finishing an episode, startup preview should prefer a different series.
 - The same series remains a fallback when no better candidate exists.
-- Up Next and natural-end autoplay use the same ranked next candidate. (See Code-pointer notes for how natural-end reads the latest next candidate.)
+- Up Next and natural-end autoplay use the same ranked next candidate. If natural end fires before the next lookup resolves, play records the pending ended item and advances once the next candidate arrives. (See Code-pointer notes for how natural-end and source swapping are composed.)
 - Do not use Jellyfin Next Up endpoints, random shuffle, remote-control playback, or full queue persistence unless explicitly requested.
 
 Persisted `lastActive` is not current media. It stores only lightweight per-user ids and timestamps, never playback URLs, full media metadata, positions, or artwork. Only partially watched playback may set `lastActive`; natural end clears it for that item. (See Code-pointer notes for the persistence cadence.)
@@ -200,8 +204,8 @@ Follow Testing Library/Kent C. Dodds style:
 Behavioral details live in code and tests; these pointers exist so they are not reinvented.
 
 - Controlled tvOS draft isolation lives in `src/components/ServerUrlInput.tsx` (and its `__tests__`). It resyncs to the `serverUrl` prop via a during-render reset against a stored committed value (no commit-on-sync `useEffect`) and does not echo the prop back through `onDraftChange`. The parent (`src/app/index.tsx`) owns `state.serverUrl` and keeps its `serverUrlDraftRef` in sync inside its own state-changing handlers (e.g. seeding it on saved-server reconnect), not via a render-time side effect.
-- Natural-end autoplay reads the latest `nextMedia` directly through expo's `useEventListener` (which always invokes the current listener closure) in `src/app/play.tsx`; do not reintroduce a manual `nextMediaRef` sync.
-- `lastActive` is persisted on pause and on unmount (when playback started and did not end naturally), not on every progress tick, in `src/hooks/useVideoPlayer.ts` (covered by `play.test.tsx`). Jellyfin playstate reporting keeps its own 10s `timeUpdate` cadence and must not change; `useVideoPlayer` reads the latest persist callback through a ref so the pause/unmount write captures the current position without re-subscribing each tick.
+- Natural-end autoplay and the single-player source swap are composed in `src/app/play.tsx`: `usePersistentVideoPlayer(source)` owns the stable native player and awaited `replaceAsync`, while `usePlaystateReporting(player, source)` reports Jellyfin playstate. Natural-end uses the latest `nextMedia` from expo's `useEventListener`; if `nextMedia` is still loading, `pendingNaturalEndItemId` advances once the lookup resolves. Do not reintroduce a manual `nextMediaRef` sync or `key={current.itemId}` remount.
+- `lastActive` is persisted on pause and on cleanup (when playback started and did not end naturally), not on every progress tick, in `src/hooks/useVideoPlayer.ts` (covered by `play.test.tsx`). Jellyfin playstate reporting keeps its own 10s `timeUpdate` cadence and must not change; `usePlaystateReporting` reads the latest persist callback through a ref so the pause/cleanup write captures the current position without re-subscribing each tick.
 
 ## Commands
 

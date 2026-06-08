@@ -1,5 +1,5 @@
 import { beforeEach, expect, it } from "@jest/globals";
-import { screen, userEvent, waitFor } from "@testing-library/react-native";
+import { act, screen, userEvent, waitFor } from "@testing-library/react-native";
 
 import {
   defaultPlaybackSource,
@@ -13,6 +13,10 @@ import {
   mockSecureStoreGetItemAsync,
   mockSecureStoreSetItemAsync,
   mockVideoPlay,
+  mockVideoPlayerSetup,
+  mockVideoReplaceAsync,
+  nextMedia,
+  nextPlaybackSource,
   reportPlaybackProgressMock,
   reportPlaybackStartedMock,
   reportPlaybackStoppedMock,
@@ -27,14 +31,28 @@ beforeEach(() => {
   resetAppRouteMocks();
 });
 
+function isSourceWithUri(
+  source: unknown,
+  uri: string,
+): source is { uri: string } {
+  return (
+    typeof source === "object" &&
+    source !== null &&
+    "uri" in source &&
+    source.uri === uri
+  );
+}
+
 it("starts the current media", async () => {
   renderWithSession(<PlayScreen />, defaultMedia);
 
   expect(await screen.findByText("Starting playback...")).toBeTruthy();
   expect(getPlaybackSourceMock).toHaveBeenCalledWith(defaultMedia);
   expect(await screen.findByLabelText("Playing Tagged Feature")).toBeTruthy();
-  expect(screen.getByText("Video player fullscreen")).toBeTruthy();
-  expect(mockVideoPlay).toHaveBeenCalled();
+  expect(await screen.findByText("Video player fullscreen")).toBeTruthy();
+  await waitFor(() => {
+    expect(mockVideoPlay).toHaveBeenCalled();
+  });
   expect(mockConsoleLog).toHaveBeenCalledWith(
     "[meercast]",
     "play.playback_source_lookup_succeeded",
@@ -140,6 +158,64 @@ it("autoplays ranked next media when the current video ends naturally", async ()
 
   emitVideoEvent("timeUpdate", { currentTime: 100 });
   emitVideoEvent("playToEnd", undefined);
+
+  expect(await screen.findByLabelText("Playing Next Feature")).toBeTruthy();
+});
+
+it("reuses one player and reports the previous session stopped before loading the next source", async () => {
+  renderWithSession(<PlayScreen />, defaultMedia);
+  await screen.findByLabelText("Playing Tagged Feature");
+  await waitFor(() => {
+    expect(getRankedNextMediaMock).toHaveBeenCalledWith(defaultMedia);
+  });
+
+  emitVideoEvent("timeUpdate", { currentTime: 100 });
+  emitVideoEvent("playToEnd", undefined);
+
+  expect(await screen.findByLabelText("Playing Next Feature")).toBeTruthy();
+  expect(mockVideoPlayerSetup).toHaveBeenCalledTimes(1);
+  expect(reportPlaybackStoppedMock).toHaveBeenCalledWith(
+    defaultPlaybackSource,
+    100,
+    false,
+  );
+
+  const nextPlaybackSourceLookupCallOrder =
+    getPlaybackSourceMock.mock.invocationCallOrder[1];
+  const nextReplaceCallOrder =
+    mockVideoReplaceAsync.mock.invocationCallOrder.find((_callOrder, index) =>
+      isSourceWithUri(
+        mockVideoReplaceAsync.mock.calls[index]?.[0],
+        nextPlaybackSource.uri,
+      ),
+    );
+
+  expect(nextReplaceCallOrder).toBeDefined();
+  expect(reportPlaybackStoppedMock.mock.invocationCallOrder[0]).toBeLessThan(
+    nextPlaybackSourceLookupCallOrder,
+  );
+  expect(reportPlaybackStoppedMock.mock.invocationCallOrder[0]).toBeLessThan(
+    nextReplaceCallOrder ?? 0,
+  );
+});
+
+it("autoplays next media when the current video ends before the next lookup resolves", async () => {
+  let resolveNextMedia: (media: typeof nextMedia) => void = () => undefined;
+  getRankedNextMediaMock.mockReturnValueOnce(
+    new Promise((resolve) => {
+      resolveNextMedia = resolve;
+    }),
+  );
+
+  renderWithSession(<PlayScreen />, defaultMedia);
+  await screen.findByLabelText("Playing Tagged Feature");
+
+  emitVideoEvent("timeUpdate", { currentTime: 100 });
+  emitVideoEvent("playToEnd", undefined);
+
+  await act(async () => {
+    resolveNextMedia(nextMedia);
+  });
 
   expect(await screen.findByLabelText("Playing Next Feature")).toBeTruthy();
 });
@@ -307,7 +383,7 @@ it("keeps current end behavior when no ranked next media exists", async () => {
   expect(screen.getByLabelText("Playing Tagged Feature")).toBeTruthy();
 });
 
-it("reports playback start once on first playing event", async () => {
+it("reports playback start once when the playback source is ready", async () => {
   renderWithSession(<PlayScreen />, defaultMedia);
   await screen.findByLabelText("Playing Tagged Feature");
 

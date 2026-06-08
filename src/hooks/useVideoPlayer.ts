@@ -2,6 +2,8 @@ import { useEventListener } from "expo";
 import {
   useVideoPlayer as useExpoVideoPlayer,
   type VideoPlayer,
+  type VideoPlayerStatus,
+  type VideoSource,
 } from "expo-video";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -12,19 +14,59 @@ const PLAYBACK_REPORTING_INTERVAL_SECONDS = 10;
 const UP_NEXT_REMAINING_SECONDS = 30;
 
 type VideoPlayerOptions = {
-  client: JellyfinClient;
-  media: PlaybackSource;
-  onNaturalEnd?: () => void;
-  onPlaybackProgress?: (positionSeconds: number) => void;
+  source: PlaybackSource | null;
 };
 
-type VideoPlayerState = {
+type PlaystateReportingOptions = {
+  client: JellyfinClient;
+  onNaturalEnd?: () => void;
+  onPlaybackProgress?: (positionSeconds: number) => void;
+  player: VideoPlayer;
+  source: PlaybackSource | null;
+};
+
+type PersistentVideoPlayerState = {
   isNearEnd: boolean;
   player: VideoPlayer;
   remainingSeconds: number | null;
+  status: PersistentVideoStatus;
 };
 
-function ignoreReportingFailure(event: string, promise: Promise<void>) {
+export type PersistentVideoStatus =
+  | { status: "idle" }
+  | { status: "loading" }
+  | { message: string; status: "error" }
+  | { status: "ready" };
+
+function toVideoSource(source: PlaybackSource): VideoSource {
+  return {
+    contentType: "hls",
+    metadata: {
+      title: source.title,
+    },
+    uri: source.uri,
+  };
+}
+
+function toPersistentVideoStatus(
+  status: VideoPlayerStatus,
+): PersistentVideoStatus {
+  switch (status) {
+    case "error":
+      return {
+        message: "Unable to play this video.",
+        status: "error",
+      };
+    case "loading":
+      return { status: "loading" };
+    case "readyToPlay":
+      return { status: "ready" };
+    case "idle":
+      return { status: "idle" };
+  }
+}
+
+function logReportingFailure(event: string, promise: Promise<void>) {
   void promise.catch((error) => {
     log.error(event, {
       error: errorMessage(error),
@@ -32,74 +74,139 @@ function ignoreReportingFailure(event: string, promise: Promise<void>) {
   });
 }
 
-export function useVideoPlayer({
-  client,
-  media,
-  onNaturalEnd,
-  onPlaybackProgress,
-}: VideoPlayerOptions): VideoPlayerState {
-  const lastPositionSecondsRef = useRef(0);
-  const hasReportedStartRef = useRef(false);
-  const hasReportedStoppedRef = useRef(false);
-  const hasHandledNaturalEndRef = useRef(false);
-  const onPlaybackProgressRef = useRef(onPlaybackProgress);
-  const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null);
+function useLatestValue<TValue>(value: TValue) {
+  const ref = useRef(value);
 
   useEffect(() => {
-    onPlaybackProgressRef.current = onPlaybackProgress;
+    ref.current = value;
   });
 
-  const persistProgress = useCallback(() => {
-    if (!hasReportedStartRef.current) {
-      return;
-    }
+  return ref;
+}
 
-    onPlaybackProgressRef.current?.(lastPositionSecondsRef.current);
-  }, []);
+export function usePersistentVideoPlayer({
+  source,
+}: VideoPlayerOptions): PersistentVideoPlayerState {
+  const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null);
+  const [status, setStatus] = useState<PersistentVideoStatus>({
+    status: "idle",
+  });
+  const player = useExpoVideoPlayer(null, (nextPlayer) => {
+    nextPlayer.allowsExternalPlayback = true;
+    nextPlayer.timeUpdateEventInterval = PLAYBACK_REPORTING_INTERVAL_SECONDS;
+  });
 
-  const player = useExpoVideoPlayer(
-    {
-      contentType: "hls",
-      metadata: {
-        title: media.title,
-      },
-      uri: media.uri,
-    },
-    (nextPlayer) => {
-      nextPlayer.allowsExternalPlayback = true;
-      nextPlayer.timeUpdateEventInterval = PLAYBACK_REPORTING_INTERVAL_SECONDS;
-      nextPlayer.play();
-    },
-  );
+  useEffect(() => {
+    let isCurrent = true;
 
-  const reportStartOnce = useCallback(() => {
-    if (hasReportedStartRef.current) {
-      return;
-    }
+    async function replaceSource() {
+      setRemainingSeconds(null);
 
-    hasReportedStartRef.current = true;
-    ignoreReportingFailure(
-      "video.reporting_start_failed",
-      client.reportPlaybackStarted(media, lastPositionSecondsRef.current),
-    );
-    log.info("video.reporting_start_sent", {
-      itemId: media.itemId,
-      positionSeconds: lastPositionSecondsRef.current,
-    });
-  }, [client, media]);
-
-  const reportProgress = useCallback(
-    (isPaused: boolean) => {
-      if (!hasReportedStartRef.current) {
+      if (!source) {
+        setStatus({ status: "idle" });
+        await player.replaceAsync(null);
         return;
       }
 
-      ignoreReportingFailure(
+      setStatus({ status: "loading" });
+      log.info("video.source_replace_started", {
+        itemId: source.itemId,
+        playSessionId: source.playSessionId,
+      });
+
+      try {
+        await player.replaceAsync(toVideoSource(source));
+
+        if (!isCurrent) {
+          return;
+        }
+
+        player.play();
+        setStatus({ status: "ready" });
+        log.info("video.source_replace_succeeded", {
+          itemId: source.itemId,
+          playSessionId: source.playSessionId,
+        });
+      } catch (error) {
+        if (!isCurrent) {
+          return;
+        }
+
+        log.error("video.source_replace_failed", {
+          error: errorMessage(error),
+          itemId: source.itemId,
+          playSessionId: source.playSessionId,
+        });
+        setStatus({
+          message: errorMessage(error, "Unable to play this video."),
+          status: "error",
+        });
+      }
+    }
+
+    void replaceSource();
+
+    return () => {
+      isCurrent = false;
+    };
+  }, [player, source]);
+
+  useEventListener(player, "statusChange", ({ error, status: nextStatus }) => {
+    setStatus(
+      nextStatus === "error" && error
+        ? {
+            message: error.message,
+            status: "error",
+          }
+        : toPersistentVideoStatus(nextStatus),
+    );
+  });
+
+  useEventListener(player, "timeUpdate", ({ currentTime }) => {
+    if (Number.isFinite(player.duration) && player.duration > 0) {
+      setRemainingSeconds(Math.max(0, player.duration - currentTime));
+    } else {
+      setRemainingSeconds(null);
+    }
+  });
+
+  return {
+    isNearEnd:
+      remainingSeconds !== null &&
+      remainingSeconds > 0 &&
+      remainingSeconds <= UP_NEXT_REMAINING_SECONDS,
+    player,
+    remainingSeconds,
+    status,
+  };
+}
+
+export function usePlaystateReporting({
+  client,
+  source,
+  onNaturalEnd,
+  onPlaybackProgress,
+  player,
+}: PlaystateReportingOptions) {
+  const lastPositionSecondsRef = useRef(0);
+  const onNaturalEndRef = useLatestValue(onNaturalEnd);
+  const onPlaybackProgressRef = useLatestValue(onPlaybackProgress);
+  const stopCurrentSessionRef = useRef<
+    ((failed?: boolean, endedNaturally?: boolean) => void) | null
+  >(null);
+
+  const persistProgress = useCallback(() => {
+    onPlaybackProgressRef.current?.(lastPositionSecondsRef.current);
+  }, [onPlaybackProgressRef]);
+
+  const reportProgress = useCallback(
+    (nextSource: PlaybackSource, isPaused: boolean) => {
+      logReportingFailure(
         isPaused
           ? "video.reporting_pause_failed"
           : "video.reporting_progress_failed",
         client.reportPlaybackProgress(
-          media,
+          nextSource,
           lastPositionSecondsRef.current,
           isPaused,
         ),
@@ -109,96 +216,112 @@ export function useVideoPlayer({
           ? "video.reporting_pause_sent"
           : "video.reporting_progress_sent",
         {
-          itemId: media.itemId,
+          itemId: nextSource.itemId,
           isPaused,
           positionSeconds: lastPositionSecondsRef.current,
         },
       );
     },
-    [client, media],
+    [client],
   );
 
-  const reportStoppedOnce = useCallback(
-    (failed = false) => {
-      if (hasReportedStoppedRef.current) {
+  useEffect(() => {
+    if (!source) {
+      stopCurrentSessionRef.current = null;
+      return;
+    }
+
+    const activeSource = source;
+    let hasStopped = false;
+    let hasEndedNaturally = false;
+    lastPositionSecondsRef.current = 0;
+
+    logReportingFailure(
+      "video.reporting_start_failed",
+      client.reportPlaybackStarted(
+        activeSource,
+        lastPositionSecondsRef.current,
+      ),
+    );
+    log.info("video.reporting_start_sent", {
+      itemId: activeSource.itemId,
+      playSessionId: activeSource.playSessionId,
+      positionSeconds: lastPositionSecondsRef.current,
+    });
+
+    function reportStopped(failed = false, endedNaturally = false) {
+      if (hasStopped) {
         return;
       }
 
-      hasReportedStoppedRef.current = true;
-      ignoreReportingFailure(
+      hasStopped = true;
+      hasEndedNaturally = endedNaturally;
+      logReportingFailure(
         "video.reporting_stop_failed",
         client.reportPlaybackStopped(
-          media,
+          activeSource,
           lastPositionSecondsRef.current,
           failed,
         ),
       );
       log.info("video.reporting_stop_sent", {
         failed,
-        itemId: media.itemId,
+        itemId: activeSource.itemId,
+        playSessionId: activeSource.playSessionId,
         positionSeconds: lastPositionSecondsRef.current,
       });
-    },
-    [client, media],
-  );
+    }
+
+    stopCurrentSessionRef.current = reportStopped;
+
+    return () => {
+      if (stopCurrentSessionRef.current === reportStopped) {
+        stopCurrentSessionRef.current = null;
+      }
+
+      if (!hasEndedNaturally) {
+        persistProgress();
+      }
+
+      reportStopped(false);
+    };
+  }, [client, persistProgress, source]);
 
   useEventListener(player, "playingChange", ({ isPlaying }) => {
+    if (!source) {
+      return;
+    }
+
     if (isPlaying) {
       log.info("video.playing");
-      reportStartOnce();
-      reportProgress(false);
+      reportProgress(source, false);
       return;
     }
 
     log.info("video.paused");
-    reportProgress(true);
+    reportProgress(source, true);
     persistProgress();
   });
 
   useEventListener(player, "timeUpdate", ({ currentTime }) => {
     lastPositionSecondsRef.current = currentTime;
 
-    if (Number.isFinite(player.duration) && player.duration > 0) {
-      setRemainingSeconds(Math.max(0, player.duration - currentTime));
-    } else {
-      setRemainingSeconds(null);
+    if (source) {
+      reportProgress(source, false);
     }
-
-    reportProgress(false);
   });
 
   useEventListener(player, "playToEnd", () => {
-    log.info("video.play_to_end", {
-      itemId: media.itemId,
-      positionSeconds: lastPositionSecondsRef.current,
-    });
-    reportStoppedOnce(false);
-
-    if (hasHandledNaturalEndRef.current) {
+    if (!source) {
       return;
     }
 
-    hasHandledNaturalEndRef.current = true;
-    onNaturalEnd?.();
+    log.info("video.play_to_end", {
+      itemId: source.itemId,
+      playSessionId: source.playSessionId,
+      positionSeconds: lastPositionSecondsRef.current,
+    });
+    stopCurrentSessionRef.current?.(false, true);
+    onNaturalEndRef.current?.();
   });
-
-  useEffect(
-    () => () => {
-      if (!hasHandledNaturalEndRef.current) {
-        persistProgress();
-      }
-
-      reportStoppedOnce(false);
-    },
-    [persistProgress, reportStoppedOnce],
-  );
-
-  return {
-    isNearEnd:
-      remainingSeconds !== null &&
-      remainingSeconds > 0 &&
-      remainingSeconds <= UP_NEXT_REMAINING_SECONDS,
-    player,
-    remainingSeconds,
-  };
 }

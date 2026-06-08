@@ -30,6 +30,11 @@ import {
 type MockVideoEventPayloads = {
   playingChange: { isPlaying: boolean };
   playToEnd: undefined;
+  statusChange: {
+    error?: { message: string };
+    oldStatus?: "error" | "idle" | "loading" | "readyToPlay";
+    status: "error" | "idle" | "loading" | "readyToPlay";
+  };
   timeUpdate: { currentTime: number };
 };
 
@@ -39,6 +44,12 @@ type MockVideoEventListener<TEventName extends MockVideoEventName> = (
 ) => void;
 
 export const mockVideoPlay = jest.fn();
+export const mockVideoReplaceAsync = jest.fn<
+  (source: unknown) => Promise<void>
+>(async (source) => {
+  mockVideoPlayer.status = source ? "readyToPlay" : "idle";
+});
+export const mockVideoPlayerSetup = jest.fn();
 export const mockConsoleError = jest
   .spyOn(console, "error")
   .mockImplementation(() => undefined);
@@ -52,8 +63,11 @@ export const mockVideoPlayer = {
   allowsExternalPlayback: false,
   duration: 100,
   play: mockVideoPlay,
+  replaceAsync: mockVideoReplaceAsync,
+  status: "idle" as "error" | "idle" | "loading" | "readyToPlay",
   timeUpdateEventInterval: 0,
 };
+let mockVideoPlayerInitialized = false;
 export const mockRouter = {
   push: jest.fn(),
   replace: jest.fn(),
@@ -63,6 +77,7 @@ const mockVideoEventListeners: {
 } = {
   playingChange: [],
   playToEnd: [],
+  statusChange: [],
   timeUpdate: [],
 };
 const mockVideoView = ({
@@ -113,11 +128,17 @@ jest.mock("expo-video", () => ({
         allowsExternalPlayback: boolean;
         duration: number;
         play: () => void;
+        replaceAsync: (source: unknown) => Promise<void>;
+        status: "error" | "idle" | "loading" | "readyToPlay";
         timeUpdateEventInterval: number;
       }) => void,
     ) => {
-      mockVideoPlayer.timeUpdateEventInterval = 0;
-      setup?.(mockVideoPlayer);
+      if (!mockVideoPlayerInitialized) {
+        mockVideoPlayerInitialized = true;
+        mockVideoPlayer.timeUpdateEventInterval = 0;
+        setup?.(mockVideoPlayer);
+        mockVideoPlayerSetup();
+      }
 
       return mockVideoPlayer;
     },
@@ -233,11 +254,19 @@ export function resetAppRouteMocks() {
   jest.clearAllMocks();
   api.accessToken = "";
   mockVideoPlay.mockClear();
+  mockVideoReplaceAsync.mockClear();
+  mockVideoReplaceAsync.mockImplementation(async (source) => {
+    mockVideoPlayer.status = source ? "readyToPlay" : "idle";
+  });
+  mockVideoPlayerSetup.mockClear();
+  mockVideoPlayerInitialized = false;
   mockVideoPlayer.allowsExternalPlayback = false;
   mockVideoPlayer.duration = 100;
+  mockVideoPlayer.status = "idle";
   mockVideoPlayer.timeUpdateEventInterval = 0;
   mockVideoEventListeners.playingChange = [];
   mockVideoEventListeners.playToEnd = [];
+  mockVideoEventListeners.statusChange = [];
   mockVideoEventListeners.timeUpdate = [];
 
   createJellyfinApiMock.mockReturnValue(api);
