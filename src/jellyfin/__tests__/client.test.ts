@@ -62,7 +62,7 @@ const DEFAULT_PLAYBACK_INFO: PlaybackInfoResponse = {
   PlaySessionId: "play-session-1",
 };
 
-const api = createJellyfinApi(BASE_PATH);
+const api = createJellyfinApi(BASE_PATH, "test-device-id");
 const client = createClient(api, "user-1");
 const currentMedia = {
   backdropUri:
@@ -205,7 +205,10 @@ afterEach(() => {
 
 describe("createJellyfinApi", () => {
   it("normalizes user-entered server URLs before creating an API instance", () => {
-    const built = createJellyfinApi("  http://192.0.2.10:8096///  ");
+    const built = createJellyfinApi(
+      "  http://192.0.2.10:8096///  ",
+      "device-1",
+    );
 
     expect(built.basePath).toBe("http://192.0.2.10:8096");
     expect(built.clientInfo).toEqual({
@@ -213,8 +216,8 @@ describe("createJellyfinApi", () => {
       version: "1.2.3",
     });
     expect(built.deviceInfo).toEqual({
-      name: "Meercast Development Device",
-      id: "meercast-demo-device",
+      name: "Meercast",
+      id: "device-1",
     });
   });
 

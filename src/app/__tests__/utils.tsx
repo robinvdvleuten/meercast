@@ -26,6 +26,7 @@ import {
   pollQuickConnect,
   startQuickConnect,
 } from "../../jellyfin/client";
+import { getOrCreateJellyfinDeviceId } from "../../jellyfin/deviceId";
 
 type MockVideoEventPayloads = {
   playingChange: { isPlaying: boolean };
@@ -157,6 +158,10 @@ jest.mock("../../jellyfin/client", () => ({
   startQuickConnect: jest.fn(),
 }));
 
+jest.mock("../../jellyfin/deviceId", () => ({
+  getOrCreateJellyfinDeviceId: jest.fn(),
+}));
+
 export const api = { accessToken: "" } as unknown as JellyfinApi;
 
 export const getMeercastStartupMediaMock =
@@ -199,6 +204,9 @@ export const authenticateQuickConnectMock = jest.mocked(
   authenticateQuickConnect,
 );
 export const clearAccessTokenMock = jest.mocked(clearAccessToken);
+export const getOrCreateJellyfinDeviceIdMock = jest.mocked(
+  getOrCreateJellyfinDeviceId,
+);
 export const mockSecureStoreDeleteItemAsync = jest.mocked(
   SecureStore.deleteItemAsync,
 );
@@ -271,6 +279,7 @@ export function resetAppRouteMocks() {
 
   createJellyfinApiMock.mockReturnValue(api);
   createClientMock.mockReturnValue(clientMock);
+  getOrCreateJellyfinDeviceIdMock.mockResolvedValue("test-device-id");
   getMeercastStartupMediaMock.mockResolvedValue(defaultMedia);
   getRankedCurrentMediaMock.mockResolvedValue(defaultMedia);
   getRankedNextMediaMock.mockResolvedValue(nextMedia);

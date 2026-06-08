@@ -29,8 +29,6 @@ import {
 } from "../playback/PlaybackCandidateRanker";
 import { log } from "../logger";
 
-const DEVELOPMENT_DEVICE_ID = "meercast-demo-device";
-
 export type JellyfinApi = Api;
 export type ServerInfo = Pick<PublicSystemInfo, "ServerName" | "Version">;
 export type PublicUser = Pick<UserDto, "Id" | "Name">;
@@ -148,15 +146,18 @@ export function normalizeServerUrl(serverUrl: string): string {
   return normalizedUrl;
 }
 
-export function createJellyfinApi(serverUrl: string): JellyfinApi {
+export function createJellyfinApi(
+  serverUrl: string,
+  deviceId: string,
+): JellyfinApi {
   const jellyfin = new Jellyfin({
     clientInfo: {
       name: "Meercast",
       version: Constants.expoConfig?.version ?? "0.0.0",
     },
     deviceInfo: {
-      name: "Meercast Development Device",
-      id: DEVELOPMENT_DEVICE_ID,
+      name: "Meercast",
+      id: deviceId,
     },
   });
 

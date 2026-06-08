@@ -12,6 +12,7 @@ import * as SecureStore from "expo-secure-store";
 import * as v from "valibot";
 
 import { createJellyfinApi, type JellyfinApi } from "../jellyfin/client";
+import { getOrCreateJellyfinDeviceId } from "../jellyfin/deviceId";
 import { errorMessage, log } from "../logger";
 
 const SESSION_STORAGE_KEY = "meercast.jellyfin.session";
@@ -149,8 +150,9 @@ const PersistedJellyfinSessionStoreSchema = v.pipe(
 function createSession(
   serverUrl: string,
   userSession: PersistedJellyfinUserSession,
+  deviceId: string,
 ): JellyfinSession {
-  const api = createJellyfinApi(serverUrl);
+  const api = createJellyfinApi(serverUrl, deviceId);
 
   api.accessToken = userSession.accessToken;
 
@@ -313,8 +315,12 @@ export function SessionProvider({
         const activeUserSession = getActiveUserSession(store);
 
         if (activeUserSession) {
+          const deviceId = await getOrCreateJellyfinDeviceId();
+
           setQueueState(normalizeQueue(activeUserSession.queue));
-          setSessionState(createSession(store.serverUrl, activeUserSession));
+          setSessionState(
+            createSession(store.serverUrl, activeUserSession, deviceId),
+          );
           log.info("session.restore_active_user", {
             savedUserCount: Object.keys(store.users).length,
             userId: activeUserSession.user.Id,
@@ -357,6 +363,7 @@ export function SessionProvider({
   const saveAuthenticatedSession = useCallback(
     async ({ accessToken, serverUrl, user }: SaveAuthenticatedSessionInput) => {
       await requireSecureStore();
+      const deviceId = await getOrCreateJellyfinDeviceId();
 
       const existingStore = persistedStoreRef.current;
       const existingUsers =
@@ -377,7 +384,7 @@ export function SessionProvider({
 
       await writePersistedStore(nextStore);
       setQueueState(nextUserSession.queue);
-      setSessionState(createSession(serverUrl, nextUserSession));
+      setSessionState(createSession(serverUrl, nextUserSession, deviceId));
       log.info("session.saved_authenticated_user", {
         savedUserCount: Object.keys(nextStore.users).length,
         userId: user.Id,
@@ -389,6 +396,7 @@ export function SessionProvider({
   const activateSavedUser = useCallback(
     async (userId: string) => {
       await requireSecureStore();
+      const deviceId = await getOrCreateJellyfinDeviceId();
 
       const store = persistedStoreRef.current;
       const userSession = store?.users[userId];
@@ -404,7 +412,7 @@ export function SessionProvider({
 
       await writePersistedStore(nextStore);
       setQueueState(normalizeQueue(userSession.queue));
-      setSessionState(createSession(store.serverUrl, userSession));
+      setSessionState(createSession(store.serverUrl, userSession, deviceId));
       log.info("session.activated_saved_user", {
         savedUserCount: Object.keys(nextStore.users).length,
         userId,

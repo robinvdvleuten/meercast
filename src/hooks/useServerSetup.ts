@@ -15,6 +15,7 @@ import {
 } from "../jellyfin/client";
 import { useMedia } from "../context/media";
 import { useSession } from "../context/session";
+import { getOrCreateJellyfinDeviceId } from "../jellyfin/deviceId";
 import { errorMessage, log } from "../logger";
 
 const QUICK_CONNECT_POLL_INTERVAL_MS = 2_000;
@@ -270,7 +271,8 @@ export function useServerSetup({
       });
 
       try {
-        const api = createJellyfinApi(nextServerUrl);
+        const deviceId = await getOrCreateJellyfinDeviceId();
+        const api = createJellyfinApi(nextServerUrl, deviceId);
         const [serverInfo, users] = await Promise.all([
           getServerInfo(api),
           getPublicUsers(api),

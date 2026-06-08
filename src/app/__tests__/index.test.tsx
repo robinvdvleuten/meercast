@@ -6,6 +6,7 @@ import {
   authenticateQuickConnectMock,
   clearAccessTokenMock,
   createJellyfinApiMock,
+  getOrCreateJellyfinDeviceIdMock,
   getPlaybackSourceMock,
   getPublicUsersMock,
   getServerInfoMock,
@@ -95,13 +96,16 @@ it("shows validation when connecting with a blank server URL", async () => {
   await user.press(screen.getByRole("button", { name: "Connect" }));
 
   expect(await screen.findByText("Enter a Jellyfin server URL.")).toBeTruthy();
-  expect(createJellyfinApiMock).toHaveBeenCalledWith("");
+  expect(createJellyfinApiMock).toHaveBeenCalledWith("", "test-device-id");
 });
 
 it("loads public users for an edited server URL", async () => {
   await connectToServer();
 
-  expect(createJellyfinApiMock).toHaveBeenCalledWith("http://192.0.2.10:8096");
+  expect(createJellyfinApiMock).toHaveBeenCalledWith(
+    "http://192.0.2.10:8096",
+    "test-device-id",
+  );
   expect(getServerInfoMock).toHaveBeenCalledWith(api);
   expect(getPublicUsersMock).toHaveBeenCalledWith(api);
   expect(screen.getByText("Home Jellyfin · 10.11.10")).toBeTruthy();
@@ -139,6 +143,7 @@ it("keeps native TextInput changes in React state before connecting", async () =
   expect(await screen.findByText("Alex")).toBeTruthy();
   expect(createJellyfinApiMock).toHaveBeenCalledWith(
     "http://jellyfin.local:8096",
+    "test-device-id",
   );
 });
 
@@ -166,6 +171,25 @@ it("shows connection failure and lets the user change server", async () => {
   await user.press(screen.getByRole("button", { name: "Change server" }));
 
   expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
+});
+
+it("fails setup before public discovery when the stable device id cannot load", async () => {
+  const user = userEvent.setup();
+
+  getOrCreateJellyfinDeviceIdMock.mockRejectedValueOnce(
+    new Error("Unable to load the Jellyfin device identity."),
+  );
+
+  renderHomeScreen();
+
+  await user.press(screen.getByRole("button", { name: "Connect" }));
+
+  expect(
+    await screen.findByText("Unable to load the Jellyfin device identity."),
+  ).toBeTruthy();
+  expect(createJellyfinApiMock).not.toHaveBeenCalled();
+  expect(getServerInfoMock).not.toHaveBeenCalled();
+  expect(getPublicUsersMock).not.toHaveBeenCalled();
 });
 
 it("starts Quick Connect when selecting a user and completes after polling", async () => {
@@ -352,6 +376,7 @@ it("restores a saved session and redirects to preview", async () => {
   });
   expect(createJellyfinApiMock).toHaveBeenCalledWith(
     "http://jellyfin.local:8096",
+    "test-device-id",
   );
   expect(api.accessToken).toBe("stored-token");
   expect(mockConsoleLog).toHaveBeenCalledWith(
@@ -390,6 +415,7 @@ it("reconnects to a saved server and marks saved users", async () => {
   expect(screen.getByText("Requires Quick Connect once")).toBeTruthy();
   expect(createJellyfinApiMock).toHaveBeenCalledWith(
     "http://jellyfin.local:8096",
+    "test-device-id",
   );
 });
 
