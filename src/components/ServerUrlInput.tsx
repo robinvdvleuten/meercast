@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useState } from "react";
 import { TextInput } from "react-native";
 
 import { styles } from "../styles";
@@ -17,11 +17,12 @@ export const ServerUrlInput = memo(function ServerUrlInput({
   serverUrl,
 }: ServerUrlInputProps) {
   const [draftServerUrl, setDraftServerUrl] = useState(serverUrl);
+  const [committedUrl, setCommittedUrl] = useState(serverUrl);
 
-  useEffect(() => {
+  if (serverUrl !== committedUrl) {
     setDraftServerUrl(serverUrl);
-    onDraftChange(serverUrl);
-  }, [onDraftChange, serverUrl]);
+    setCommittedUrl(serverUrl);
+  }
 
   const commitDraft = useCallback(() => {
     onCommit(draftServerUrl);

@@ -57,6 +57,8 @@ All user interactions must work with a tvOS remote. Interactive controls need ex
 
 Native text entry on tvOS is sensitive to React rerenders. When using a controlled `TextInput`, keep `onChangeText` and `value` together, but avoid routing every keystroke through broad screen or flow state that rerenders unrelated UI while the native tvOS keyboard is active. Prefer isolating the editable draft in a small component, committing it to shared flow state on submit/end editing or on the action that consumes it. Do not replace native tvOS text entry with a custom keyboard unless explicitly requested.
 
+`ServerUrlInput` isolates the draft this way: it resyncs to the `serverUrl` prop with a during-render reset against a stored committed value (no commit-on-sync `useEffect`), and it does **not** echo the prop back through `onDraftChange`. The parent (`src/app/index.tsx`) owns `state.serverUrl` and keeps its `serverUrlDraftRef` in sync inside its own state-changing handlers (e.g. seeding it on saved-server reconnect), not via a render-time side effect.
+
 Jellyfin SDK notes:
 
 - Use `@jellyfin/sdk`.

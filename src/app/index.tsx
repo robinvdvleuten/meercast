@@ -60,6 +60,7 @@ export default function HomeScreen() {
     }
 
     hasReconnectedSavedServerRef.current = true;
+    serverUrlDraftRef.current = savedServerUrl;
     void actions.connectToServer(savedServerUrl, {
       preserveSavedSessions: true,
     });
