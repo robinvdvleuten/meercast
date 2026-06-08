@@ -185,27 +185,30 @@ it("starts Quick Connect when selecting a user and completes after polling", asy
 
   expect(screen.getByText("Session: Alex")).toBeTruthy();
   expect(screen.getByText("No media")).toBeTruthy();
-  expect(mockSecureStoreSetItemAsync).toHaveBeenCalledWith(
-    "meercast.jellyfin.session",
-    JSON.stringify({
-      activeUserId: "user-1",
-      serverUrl: "",
-      users: {
-        "user-1": {
-          accessToken: "access-token",
-          queue: {
-            lastActiveItemId: null,
-            lastActiveSeriesId: null,
-            lastActiveUpdatedAt: null,
-            lastCompletedItemId: null,
-            lastCompletedSeriesId: null,
-            updatedAt: null,
-          },
-          user: { Id: "user-1", Name: "Alex" },
+  const [storageKey, storedSession] =
+    mockSecureStoreSetItemAsync.mock.calls[
+      mockSecureStoreSetItemAsync.mock.calls.length - 1
+    ];
+
+  expect(storageKey).toBe("meercast.jellyfin.session");
+  expect(JSON.parse(storedSession)).toEqual({
+    activeUserId: "user-1",
+    serverUrl: "",
+    users: {
+      "user-1": {
+        accessToken: "access-token",
+        queue: {
+          lastActiveItemId: null,
+          lastActiveSeriesId: null,
+          lastActiveUpdatedAt: null,
+          lastCompletedItemId: null,
+          lastCompletedSeriesId: null,
+          updatedAt: null,
         },
+        user: { Id: "user-1", Name: "Alex" },
       },
-    }),
-  );
+    },
+  });
   expect(mockRouter.replace).toHaveBeenCalledWith("/preview");
   expect(getPlaybackSourceMock).not.toHaveBeenCalled();
   expect(pollQuickConnectMock).toHaveBeenCalledWith(api, "secret-1");
@@ -489,36 +492,39 @@ it("adds a Quick Connect user without deleting existing saved users", async () =
     jest.advanceTimersByTime(2_000);
   });
 
-  expect(mockSecureStoreSetItemAsync).toHaveBeenLastCalledWith(
-    "meercast.jellyfin.session",
-    JSON.stringify({
-      activeUserId: "user-1",
-      serverUrl: "http://jellyfin.local:8096",
-      users: {
-        "user-2": {
-          accessToken: "sam-token",
-          queue: {
-            lastCompletedItemId: "sam-item",
-            lastCompletedSeriesId: "sam-show",
-            updatedAt: "2026-06-05T12:00:00.000Z",
-          },
-          user: { Id: "user-2", Name: "Sam" },
+  const [storageKey, storedSession] =
+    mockSecureStoreSetItemAsync.mock.calls[
+      mockSecureStoreSetItemAsync.mock.calls.length - 1
+    ];
+
+  expect(storageKey).toBe("meercast.jellyfin.session");
+  expect(JSON.parse(storedSession)).toEqual({
+    activeUserId: "user-1",
+    serverUrl: "http://jellyfin.local:8096",
+    users: {
+      "user-2": {
+        accessToken: "sam-token",
+        queue: {
+          lastCompletedItemId: "sam-item",
+          lastCompletedSeriesId: "sam-show",
+          updatedAt: "2026-06-05T12:00:00.000Z",
         },
-        "user-1": {
-          accessToken: "access-token",
-          queue: {
-            lastActiveItemId: null,
-            lastActiveSeriesId: null,
-            lastActiveUpdatedAt: null,
-            lastCompletedItemId: null,
-            lastCompletedSeriesId: null,
-            updatedAt: null,
-          },
-          user: { Id: "user-1", Name: "Alex" },
-        },
+        user: { Id: "user-2", Name: "Sam" },
       },
-    }),
-  );
+      "user-1": {
+        accessToken: "access-token",
+        queue: {
+          lastActiveItemId: null,
+          lastActiveSeriesId: null,
+          lastActiveUpdatedAt: null,
+          lastCompletedItemId: null,
+          lastCompletedSeriesId: null,
+          updatedAt: null,
+        },
+        user: { Id: "user-1", Name: "Alex" },
+      },
+    },
+  });
 });
 
 it("shows an auth error when secure session storage is unavailable", async () => {

@@ -167,6 +167,7 @@ Follow Testing Library/Kent C. Dodds style:
 - Loading the real SDK in `client.test.ts` requires `@jellyfin/sdk` (ESM) to be transformed; it is whitelisted in the `transformIgnorePatterns` override in `package.json`. Keep that override in sync with the `jest-expo` preset defaults.
 - Keep component tests focused on visible states: server editing, loading, user list, Quick Connect code/polling, success, failure, retry/change server, cancel, timeout, and mismatch.
 - For tvOS interactions, assert remote-focus props on controls where behavior depends on focusability, and cover controlled native `TextInput` draft behavior when editing state is intentionally isolated to prevent rerender glitches.
+- For persisted SecureStore payloads, grab the `setItemAsync` call args, `JSON.parse` the stored string, and assert with `toEqual`/`expect.objectContaining`. Do not assert against an exact `JSON.stringify(...)` string (brittle to key ordering and additive fields).
 
 ## Commands
 
