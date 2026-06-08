@@ -19,11 +19,6 @@ import { errorMessage, log } from "../logger";
 const AUTH_ROUTE = "/" as Href;
 const PLAY_ROUTE = "/play" as Href;
 
-type PreviewState =
-  | { status: "loading" }
-  | { message: string; status: "failed" }
-  | { status: "ready" };
-
 export default function PreviewScreen() {
   const router = useRouter();
   const { clearCurrent, current, setCurrent } = useMedia();
@@ -37,10 +32,9 @@ export default function PreviewScreen() {
   const client = useJellyfinClient();
   const currentItemId = current?.itemId;
   const [focusedControl, setFocusedControl] = useState<string | null>(null);
-  const [previewState, setPreviewState] = useState<PreviewState>({
-    status: "loading",
-  });
+  const [loadError, setLoadError] = useState<string | null>(null);
   const isReady = Boolean(current);
+  const isLoading = !isReady && loadError === null;
 
   useEffect(() => {
     if (sessionStatus === "loading") {
@@ -63,7 +57,7 @@ export default function PreviewScreen() {
     const activeClient = client;
 
     async function loadMeercastVideo() {
-      setPreviewState({ status: "loading" });
+      setLoadError(null);
       log.info("preview.media_lookup_started", {
         excludedSeriesId: queue.lastCompletedSeriesId,
         lastActiveItemId: queue.lastActiveItemId,
@@ -78,7 +72,6 @@ export default function PreviewScreen() {
 
         if (isCurrent) {
           setCurrent(media);
-          setPreviewState({ status: "ready" });
           log.info("preview.media_lookup_succeeded", {
             itemId: media.itemId,
             seriesId: media.seriesId,
@@ -91,10 +84,9 @@ export default function PreviewScreen() {
             error: errorMessage(error),
             userId: activeSession.user.Id,
           });
-          setPreviewState({
-            message: errorMessage(error, "Unable to load the meercast video."),
-            status: "failed",
-          });
+          setLoadError(
+            errorMessage(error, "Unable to load the meercast video."),
+          );
         }
       }
     }
@@ -135,15 +127,15 @@ export default function PreviewScreen() {
       <Text style={styles.heroTitle}>Meercast</Text>
 
       <View style={styles.previewCard}>
-        {!isReady && previewState.status === "loading" ? (
+        {isLoading ? (
           <View style={styles.statusRow}>
             <ActivityIndicator color="#ffffff" />
             <Text style={styles.mutedText}>Loading meercast video...</Text>
           </View>
         ) : null}
 
-        {!isReady && previewState.status === "failed" ? (
-          <Text style={styles.errorText}>{previewState.message}</Text>
+        {!isReady && loadError !== null ? (
+          <Text style={styles.errorText}>{loadError}</Text>
         ) : null}
 
         {current ? (
