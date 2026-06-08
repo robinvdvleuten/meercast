@@ -92,10 +92,7 @@ export default function PreviewScreen() {
             userId: activeSession.user.Id,
           });
           setPreviewState({
-            message:
-              error instanceof Error
-                ? error.message
-                : "Unable to load the meercast video.",
+            message: errorMessage(error, "Unable to load the meercast video."),
             status: "failed",
           });
         }

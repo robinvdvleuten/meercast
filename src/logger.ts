@@ -33,8 +33,11 @@ export function redactId(id: string | null | undefined): string | null {
   return `${id.slice(0, 4)}...${id.slice(-2)}`;
 }
 
-export function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : "Unknown error";
+export function errorMessage(
+  error: unknown,
+  fallback = "Unknown error",
+): string {
+  return error instanceof Error ? error.message : fallback;
 }
 
 function sanitizeValue(key: string, value: unknown): unknown {

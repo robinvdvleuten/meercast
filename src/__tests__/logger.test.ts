@@ -70,3 +70,8 @@ it("normalizes errors and short ids safely", () => {
   expect(redactId("abc")).toBe("[redacted]");
   expect(redactId(null)).toBeNull();
 });
+
+it("uses the provided fallback for non-Error values", () => {
+  expect(errorMessage(new Error("Boom"), "Custom fallback")).toBe("Boom");
+  expect(errorMessage(undefined, "Custom fallback")).toBe("Custom fallback");
+});

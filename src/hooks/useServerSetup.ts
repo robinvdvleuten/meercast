@@ -209,9 +209,10 @@ export function useServerSetup({
               userId: authenticatedUserId,
             });
             fail(
-              error instanceof Error
-                ? error.message
-                : "Unable to securely store the Jellyfin session.",
+              errorMessage(
+                error,
+                "Unable to securely store the Jellyfin session.",
+              ),
             );
             return;
           }
@@ -224,9 +225,7 @@ export function useServerSetup({
             error: errorMessage(error),
             userId: expectedUser.Id,
           });
-          fail(
-            error instanceof Error ? error.message : "Quick Connect failed.",
-          );
+          fail(errorMessage(error, "Quick Connect failed."));
         }
       }, QUICK_CONNECT_POLL_INTERVAL_MS);
     },
@@ -291,11 +290,7 @@ export function useServerSetup({
         log.error("setup.connect_failed", {
           error: errorMessage(error),
         });
-        fail(
-          error instanceof Error
-            ? error.message
-            : "Unable to reach the Jellyfin server.",
-        );
+        fail(errorMessage(error, "Unable to reach the Jellyfin server."));
       }
     },
     [
@@ -344,11 +339,7 @@ export function useServerSetup({
           error: errorMessage(error),
           userId: user.Id,
         });
-        fail(
-          error instanceof Error
-            ? error.message
-            : "Unable to start Quick Connect.",
-        );
+        fail(errorMessage(error, "Unable to start Quick Connect."));
       }
     },
     [connectedServer, fail, scheduleQuickConnectPoll, stopPolling],
@@ -376,9 +367,10 @@ export function useServerSetup({
                 userId: user.Id,
               });
               fail(
-                error instanceof Error
-                  ? error.message
-                  : "Unable to activate the saved Jellyfin session.",
+                errorMessage(
+                  error,
+                  "Unable to activate the saved Jellyfin session.",
+                ),
               );
             });
           return;

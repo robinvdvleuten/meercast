@@ -150,10 +150,7 @@ function PlaybackPlayer({
             itemId: media.itemId,
           });
           setPlaybackState({
-            message:
-              error instanceof Error
-                ? error.message
-                : "Unable to start playback.",
+            message: errorMessage(error, "Unable to start playback."),
             status: "failed",
           });
         }
