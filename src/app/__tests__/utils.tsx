@@ -16,20 +16,14 @@ import {
 } from "../../context/session";
 import {
   type JellyfinApi,
+  type JellyfinClient,
   authenticateQuickConnect,
   clearAccessToken,
+  createClient,
   createJellyfinApi,
-  findFirstTaggedVideo,
-  getMeercastStartupMedia,
-  getRankedCurrentMedia,
-  getPlaybackSource,
   getPublicUsers,
-  getRankedNextMedia,
   getServerInfo,
   pollQuickConnect,
-  reportPlaybackProgress,
-  reportPlaybackStarted,
-  reportPlaybackStopped,
   startQuickConnect,
 } from "../../jellyfin/client";
 
@@ -136,35 +130,52 @@ jest.mock("expo-video", () => ({
 jest.mock("../../jellyfin/client", () => ({
   authenticateQuickConnect: jest.fn(),
   clearAccessToken: jest.fn(),
+  createClient: jest.fn(),
   createJellyfinApi: jest.fn(),
-  findFirstTaggedVideo: jest.fn(),
-  getMeercastStartupMedia: jest.fn(),
-  getRankedCurrentMedia: jest.fn(),
-  getPlaybackSource: jest.fn(),
   getPublicUsers: jest.fn(),
-  getRankedNextMedia: jest.fn(),
   getServerInfo: jest.fn(),
   pollQuickConnect: jest.fn(),
-  reportPlaybackProgress: jest.fn(),
-  reportPlaybackStarted: jest.fn(),
-  reportPlaybackStopped: jest.fn(),
   startQuickConnect: jest.fn(),
 }));
 
 export const api = { accessToken: "" } as unknown as JellyfinApi;
+
+export const getMeercastStartupMediaMock =
+  jest.fn<JellyfinClient["getStartupMedia"]>();
+export const getRankedCurrentMediaMock =
+  jest.fn<JellyfinClient["getRankedCurrentMedia"]>();
+export const getPlaybackSourceMock =
+  jest.fn<JellyfinClient["getPlaybackSource"]>();
+export const getRankedNextMediaMock =
+  jest.fn<JellyfinClient["getRankedNextMedia"]>();
+export const reportPlaybackProgressMock =
+  jest.fn<JellyfinClient["reportPlaybackProgress"]>();
+export const reportPlaybackStartedMock =
+  jest.fn<JellyfinClient["reportPlaybackStarted"]>();
+export const reportPlaybackStoppedMock =
+  jest.fn<JellyfinClient["reportPlaybackStopped"]>();
+
+export const clientMock = {
+  getStartupMedia: getMeercastStartupMediaMock,
+  getRankedQueue: jest.fn<JellyfinClient["getRankedQueue"]>(),
+  getRankedCurrentMedia: getRankedCurrentMediaMock,
+  getRankedCurrentPlaybackSource:
+    jest.fn<JellyfinClient["getRankedCurrentPlaybackSource"]>(),
+  getRankedNextMedia: getRankedNextMediaMock,
+  getRankedNextPlaybackSource:
+    jest.fn<JellyfinClient["getRankedNextPlaybackSource"]>(),
+  getPlaybackSource: getPlaybackSourceMock,
+  reportPlaybackStarted: reportPlaybackStartedMock,
+  reportPlaybackProgress: reportPlaybackProgressMock,
+  reportPlaybackStopped: reportPlaybackStoppedMock,
+} satisfies JellyfinClient;
+
 export const createJellyfinApiMock = jest.mocked(createJellyfinApi);
-export const findFirstTaggedVideoMock = jest.mocked(findFirstTaggedVideo);
-export const getMeercastStartupMediaMock = jest.mocked(getMeercastStartupMedia);
-export const getRankedCurrentMediaMock = jest.mocked(getRankedCurrentMedia);
-export const getPlaybackSourceMock = jest.mocked(getPlaybackSource);
-export const getRankedNextMediaMock = jest.mocked(getRankedNextMedia);
+export const createClientMock = jest.mocked(createClient);
 export const getServerInfoMock = jest.mocked(getServerInfo);
 export const getPublicUsersMock = jest.mocked(getPublicUsers);
 export const startQuickConnectMock = jest.mocked(startQuickConnect);
 export const pollQuickConnectMock = jest.mocked(pollQuickConnect);
-export const reportPlaybackProgressMock = jest.mocked(reportPlaybackProgress);
-export const reportPlaybackStartedMock = jest.mocked(reportPlaybackStarted);
-export const reportPlaybackStoppedMock = jest.mocked(reportPlaybackStopped);
 export const authenticateQuickConnectMock = jest.mocked(
   authenticateQuickConnect,
 );
@@ -232,14 +243,11 @@ export function resetAppRouteMocks() {
   mockVideoEventListeners.timeUpdate = [];
 
   createJellyfinApiMock.mockReturnValue(api);
-  findFirstTaggedVideoMock.mockResolvedValue({
-    Id: "item-1",
-    Name: "Tagged Feature",
-  });
+  createClientMock.mockReturnValue(clientMock);
   getMeercastStartupMediaMock.mockResolvedValue(defaultMedia);
   getRankedCurrentMediaMock.mockResolvedValue(defaultMedia);
   getRankedNextMediaMock.mockResolvedValue(nextMedia);
-  getPlaybackSourceMock.mockImplementation(async (_api, media) =>
+  getPlaybackSourceMock.mockImplementation(async (media) =>
     media.itemId === "item-2" ? nextPlaybackSource : defaultPlaybackSource,
   );
   getServerInfoMock.mockResolvedValue({

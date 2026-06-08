@@ -31,11 +31,7 @@ it("starts the current media", async () => {
   renderWithSession(<PlayScreen />, defaultMedia);
 
   expect(await screen.findByText("Starting playback...")).toBeTruthy();
-  expect(getPlaybackSourceMock).toHaveBeenCalledWith(
-    expect.anything(),
-    defaultMedia,
-    "user-1",
-  );
+  expect(getPlaybackSourceMock).toHaveBeenCalledWith(defaultMedia);
   expect(await screen.findByLabelText("Playing Tagged Feature")).toBeTruthy();
   expect(screen.getByText("Video player fullscreen")).toBeTruthy();
   expect(screen.getByLabelText("AirPlay")).toBeTruthy();
@@ -80,11 +76,7 @@ it("loads ranked next media from the authenticated session", async () => {
   await screen.findByLabelText("Playing Tagged Feature");
 
   await waitFor(() => {
-    expect(getRankedNextMediaMock).toHaveBeenCalledWith(
-      expect.anything(),
-      "user-1",
-      defaultMedia,
-    );
+    expect(getRankedNextMediaMock).toHaveBeenCalledWith(defaultMedia);
   });
 });
 
@@ -92,11 +84,7 @@ it("does not show up next before the final 30 seconds", async () => {
   renderWithSession(<PlayScreen />, defaultMedia);
   await screen.findByLabelText("Playing Tagged Feature");
   await waitFor(() => {
-    expect(getRankedNextMediaMock).toHaveBeenCalledWith(
-      expect.anything(),
-      "user-1",
-      defaultMedia,
-    );
+    expect(getRankedNextMediaMock).toHaveBeenCalledWith(defaultMedia);
   });
 
   emitVideoEvent("timeUpdate", { currentTime: 60 });
@@ -108,11 +96,7 @@ it("shows the up next tile near the end with tvOS focus props", async () => {
   renderWithSession(<PlayScreen />, defaultMedia);
   await screen.findByLabelText("Playing Tagged Feature");
   await waitFor(() => {
-    expect(getRankedNextMediaMock).toHaveBeenCalledWith(
-      expect.anything(),
-      "user-1",
-      defaultMedia,
-    );
+    expect(getRankedNextMediaMock).toHaveBeenCalledWith(defaultMedia);
   });
 
   emitVideoEvent("timeUpdate", { currentTime: 72 });
@@ -137,11 +121,7 @@ it("plays the next media when pressing the up next tile", async () => {
   renderWithSession(<PlayScreen />, defaultMedia);
   await screen.findByLabelText("Playing Tagged Feature");
   await waitFor(() => {
-    expect(getRankedNextMediaMock).toHaveBeenCalledWith(
-      expect.anything(),
-      "user-1",
-      defaultMedia,
-    );
+    expect(getRankedNextMediaMock).toHaveBeenCalledWith(defaultMedia);
   });
 
   emitVideoEvent("timeUpdate", { currentTime: 72 });
@@ -157,11 +137,7 @@ it("autoplays ranked next media when the current video ends naturally", async ()
   renderWithSession(<PlayScreen />, defaultMedia);
   await screen.findByLabelText("Playing Tagged Feature");
   await waitFor(() => {
-    expect(getRankedNextMediaMock).toHaveBeenCalledWith(
-      expect.anything(),
-      "user-1",
-      defaultMedia,
-    );
+    expect(getRankedNextMediaMock).toHaveBeenCalledWith(defaultMedia);
   });
 
   emitVideoEvent("timeUpdate", { currentTime: 100 });
@@ -336,7 +312,6 @@ it("reports playback start once on first playing event", async () => {
 
   expect(reportPlaybackStartedMock).toHaveBeenCalledTimes(1);
   expect(reportPlaybackStartedMock).toHaveBeenCalledWith(
-    expect.anything(),
     defaultPlaybackSource,
     0,
   );
@@ -350,7 +325,6 @@ it("reports playback progress from time updates", async () => {
   emitVideoEvent("timeUpdate", { currentTime: 42 });
 
   expect(reportPlaybackProgressMock).toHaveBeenCalledWith(
-    expect.anything(),
     defaultPlaybackSource,
     42,
     false,
@@ -367,13 +341,11 @@ it("reports paused and resumed progress", async () => {
   emitVideoEvent("playingChange", { isPlaying: true });
 
   expect(reportPlaybackProgressMock).toHaveBeenCalledWith(
-    expect.anything(),
     defaultPlaybackSource,
     12,
     true,
   );
   expect(reportPlaybackProgressMock).toHaveBeenCalledWith(
-    expect.anything(),
     defaultPlaybackSource,
     12,
     false,
@@ -391,7 +363,6 @@ it("reports playback stopped once when the video ends", async () => {
 
   expect(reportPlaybackStoppedMock).toHaveBeenCalledTimes(1);
   expect(reportPlaybackStoppedMock).toHaveBeenCalledWith(
-    expect.anything(),
     defaultPlaybackSource,
     84,
     false,
@@ -406,7 +377,6 @@ it("reports playback stopped on unmount with the last known position", async () 
   unmount();
 
   expect(reportPlaybackStoppedMock).toHaveBeenCalledWith(
-    expect.anything(),
     defaultPlaybackSource,
     21,
     false,

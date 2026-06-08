@@ -63,6 +63,10 @@ Jellyfin SDK notes:
 - Keep Jellyfin SDK details behind `src/jellyfin/client.ts`.
 - Quick Connect is a device-login flow, not a public-user API parameter; selected-user matching is app-level validation.
 - Keep server setup UI state and polling orchestration in `src/hooks/useServerSetup.ts`; route components should primarily render state and dispatch actions.
+- The authenticated media/playback surface is exposed only through the `createClient(api, userId)` factory in `src/jellyfin/client.ts`. It binds `api`/`userId` and returns the bound methods (`getStartupMedia`, `getRankedQueue`, `getRanked*Media`, `getRanked*PlaybackSource`, `getPlaybackSource`, `reportPlayback*`). The underlying media/playback functions are module-internal; do not re-export them or thread `api`/`userId` through call sites.
+- React components consume the client via `useJellyfinClient()` (`src/hooks/useJellyfinClient.ts`), which memoizes `createClient` from the active session and returns `null` when there is no session.
+- Auth/setup helpers stay standalone exports (no `userId`): `normalizeServerUrl`, `createJellyfinApi`, `getServerInfo`, `getPublicUsers`, `startQuickConnect`, `pollQuickConnect`, `authenticateQuickConnect`, `clearAccessToken`.
+- Share the meercast item-list request shape via the `MEERCAST_ITEM_REQUEST` base constant rather than duplicating `fields`/`enable*`/`includeItemTypes` per helper.
 
 ## Jellyfin API/SDK Verification
 

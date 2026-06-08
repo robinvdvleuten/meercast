@@ -12,8 +12,8 @@ import {
 
 import { useMedia } from "../context/media";
 import { useSession } from "../context/session";
+import { useJellyfinClient } from "../hooks/useJellyfinClient";
 import { styles } from "../styles";
-import { getMeercastStartupMedia } from "../jellyfin/client";
 import { errorMessage, log } from "../logger";
 
 const AUTH_ROUTE = "/" as Href;
@@ -34,6 +34,7 @@ export default function PreviewScreen() {
     session,
     status: sessionStatus,
   } = useSession();
+  const client = useJellyfinClient();
   const currentItemId = current?.itemId;
   const [focusedControl, setFocusedControl] = useState<string | null>(null);
   const [previewState, setPreviewState] = useState<PreviewState>({
@@ -46,7 +47,7 @@ export default function PreviewScreen() {
       return;
     }
 
-    if (!session) {
+    if (!session || !client) {
       clearCurrent();
       log.warn("preview.redirect_missing_session");
       router.replace(AUTH_ROUTE);
@@ -59,6 +60,7 @@ export default function PreviewScreen() {
 
     let isCurrent = true;
     const activeSession = session;
+    const activeClient = client;
 
     async function loadMeercastVideo() {
       setPreviewState({ status: "loading" });
@@ -69,14 +71,10 @@ export default function PreviewScreen() {
       });
 
       try {
-        const media = await getMeercastStartupMedia(
-          activeSession.api,
-          activeSession.user.Id,
-          {
-            excludedSeriesId: queue.lastCompletedSeriesId,
-            lastActiveItemId: queue.lastActiveItemId,
-          },
-        );
+        const media = await activeClient.getStartupMedia({
+          excludedSeriesId: queue.lastCompletedSeriesId,
+          lastActiveItemId: queue.lastActiveItemId,
+        });
 
         if (isCurrent) {
           setCurrent(media);
@@ -111,6 +109,7 @@ export default function PreviewScreen() {
     };
   }, [
     clearCurrent,
+    client,
     currentItemId,
     queue.lastActiveItemId,
     queue.lastCompletedSeriesId,

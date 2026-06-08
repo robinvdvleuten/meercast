@@ -5,12 +5,11 @@ import { ActivityIndicator, Image, Pressable, Text, View } from "react-native";
 
 import { useMedia } from "../context/media";
 import { useSession } from "../context/session";
+import { useJellyfinClient } from "../hooks/useJellyfinClient";
 import { styles } from "../styles";
 import {
-  getPlaybackSource,
-  getRankedNextMedia,
   type CurrentMedia,
-  type JellyfinApi,
+  type JellyfinClient,
   type PlaybackSource,
 } from "../jellyfin/client";
 import { useVideoPlayer } from "../hooks/useVideoPlayer";
@@ -32,6 +31,7 @@ export default function PlayScreen() {
   const router = useRouter();
   const { current, setCurrent } = useMedia();
   const { queue, session, status: sessionStatus, updateQueue } = useSession();
+  const client = useJellyfinClient();
 
   useEffect(() => {
     if (sessionStatus === "loading") {
@@ -66,13 +66,13 @@ export default function PlayScreen() {
     [queue, updateQueue],
   );
 
-  if (sessionStatus === "loading" || !session || !current) {
+  if (sessionStatus === "loading" || !session || !current || !client) {
     return <View style={styles.container} />;
   }
 
   return (
     <PlaybackPlayer
-      api={session.api}
+      client={client}
       key={current.itemId}
       media={current}
       onNaturalEnd={(completedMedia) => {
@@ -92,25 +92,22 @@ export default function PlayScreen() {
       }}
       onPlaybackProgress={updateLastActive}
       onPlayNext={setCurrent}
-      userId={session.user.Id}
     />
   );
 }
 
 function PlaybackPlayer({
-  api,
+  client,
   media,
   onNaturalEnd,
   onPlaybackProgress,
   onPlayNext,
-  userId,
 }: {
-  api: JellyfinApi;
+  client: JellyfinClient;
   media: CurrentMedia;
   onNaturalEnd: (media: CurrentMedia) => void;
   onPlaybackProgress: (media: CurrentMedia, positionSeconds: number) => void;
   onPlayNext: (media: CurrentMedia) => void;
-  userId: string;
 }) {
   const [playbackState, setPlaybackState] = useState<PlaybackState>({
     status: "loading",
@@ -125,11 +122,6 @@ function PlaybackPlayer({
     nextMediaState.status === "ready"
       ? nextMediaState.media
       : null;
-  const nextMediaRef = useRef<CurrentMedia | null>(nextMedia);
-
-  useEffect(() => {
-    nextMediaRef.current = nextMedia;
-  }, [nextMedia]);
 
   useEffect(() => {
     let isCurrent = true;
@@ -138,11 +130,10 @@ function PlaybackPlayer({
       setPlaybackState({ status: "loading" });
       log.info("play.playback_source_lookup_started", {
         itemId: media.itemId,
-        userId,
       });
 
       try {
-        const source = await getPlaybackSource(api, media, userId);
+        const source = await client.getPlaybackSource(media);
 
         if (isCurrent) {
           setPlaybackState({ source, status: "ready" });
@@ -174,14 +165,14 @@ function PlaybackPlayer({
     return () => {
       isCurrent = false;
     };
-  }, [api, media, userId]);
+  }, [client, media]);
 
   useEffect(() => {
     let isCurrent = true;
 
     async function loadNextMedia() {
       try {
-        const source = await getRankedNextMedia(api, userId, media);
+        const source = await client.getRankedNextMedia(media);
 
         if (!source) {
           if (isCurrent) {
@@ -228,7 +219,7 @@ function PlaybackPlayer({
     return () => {
       isCurrent = false;
     };
-  }, [api, media, userId]);
+  }, [client, media]);
 
   if (playbackState.status === "loading") {
     return (
@@ -251,7 +242,7 @@ function PlaybackPlayer({
 
   return (
     <ResolvedPlaybackPlayer
-      api={api}
+      client={client}
       focusedControl={focusedControl}
       media={media}
       nextMedia={nextMedia}
@@ -265,7 +256,7 @@ function PlaybackPlayer({
 }
 
 function ResolvedPlaybackPlayer({
-  api,
+  client,
   focusedControl,
   media,
   nextMedia,
@@ -275,7 +266,7 @@ function ResolvedPlaybackPlayer({
   onPlayNext,
   playbackSource,
 }: {
-  api: JellyfinApi;
+  client: JellyfinClient;
   focusedControl: string | null;
   media: CurrentMedia;
   nextMedia: CurrentMedia | null;
@@ -292,7 +283,7 @@ function ResolvedPlaybackPlayer({
   }, [nextMedia]);
 
   const { isNearEnd, player } = useVideoPlayer({
-    api,
+    client,
     media: playbackSource,
     onNaturalEnd: () => {
       onNaturalEnd(media);

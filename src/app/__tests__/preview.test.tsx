@@ -2,7 +2,6 @@ import { beforeEach, expect, it } from "@jest/globals";
 import { screen, userEvent, waitFor } from "@testing-library/react-native";
 
 import {
-  api,
   defaultMedia,
   getMeercastStartupMediaMock,
   getPlaybackSourceMock,
@@ -33,7 +32,7 @@ it("loads meercast media after authentication", async () => {
   expect(screen.getByText("23 min")).toBeTruthy();
   expect(screen.getByLabelText("Show backdrop")).toBeTruthy();
   expect(screen.getByLabelText("Tagged Feature thumbnail")).toBeTruthy();
-  expect(getMeercastStartupMediaMock).toHaveBeenCalledWith(api, "user-1", {
+  expect(getMeercastStartupMediaMock).toHaveBeenCalledWith({
     excludedSeriesId: null,
     lastActiveItemId: null,
   });
@@ -67,7 +66,7 @@ it("passes startup queue context to startup selection", async () => {
 
   await screen.findByText("Tagged Feature");
 
-  expect(getMeercastStartupMediaMock).toHaveBeenCalledWith(api, "user-1", {
+  expect(getMeercastStartupMediaMock).toHaveBeenCalledWith({
     excludedSeriesId: "show-previous",
     lastActiveItemId: "item-active",
   });

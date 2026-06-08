@@ -4,7 +4,7 @@ import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models/base
 import type { BaseItemKind } from "@jellyfin/sdk/lib/generated-client/models/base-item-kind";
 import type { DeviceProfile } from "@jellyfin/sdk/lib/generated-client/models/device-profile";
 import type { ImageType } from "@jellyfin/sdk/lib/generated-client/models/image-type";
-import { ItemFields } from "@jellyfin/sdk/lib/generated-client/models/item-fields";
+import type { ItemFields } from "@jellyfin/sdk/lib/generated-client/models/item-fields";
 import type { MediaType } from "@jellyfin/sdk/lib/generated-client/models/media-type";
 import type { PlayMethod } from "@jellyfin/sdk/lib/generated-client/models/play-method";
 import type { PlaybackProgressInfo } from "@jellyfin/sdk/lib/generated-client/models/playback-progress-info";
@@ -86,6 +86,12 @@ export type RankedMeercastCandidate = {
   id: string;
   item: TaggedVideoItem;
 };
+export type RankedMediaOptions = {
+  excludedSeriesId?: string | null;
+  tag?: string;
+};
+export type CurrentRef = Pick<CurrentMedia, "itemId" | "seriesId">;
+export type JellyfinClient = ReturnType<typeof createClient>;
 
 const MEERCAST_VIDEO_ITEM_TYPES: BaseItemKind[] = [
   "Movie",
@@ -119,6 +125,15 @@ const TRANSCODE_PLAY_METHOD: PlayMethod = "Transcode";
 const TICKS_PER_SECOND = 10_000_000;
 const NEXT_TAGGED_VIDEO_LOOKUP_LIMIT = 25;
 const RESUME_ITEMS_LOOKUP_LIMIT = 25;
+const MEERCAST_ITEM_REQUEST = {
+  enableImages: true,
+  enableImageTypes: PREVIEW_IMAGE_TYPES,
+  enableUserData: true,
+  fields: ["Tags" as ItemFields],
+  imageTypeLimit: 1,
+  includeItemTypes: MEERCAST_VIDEO_ITEM_TYPES,
+  mediaTypes: VIDEO_MEDIA_TYPES,
+};
 
 export function normalizeServerUrl(serverUrl: string): string {
   const normalizedUrl = serverUrl.trim().replace(/\/+$/, "");
@@ -215,29 +230,35 @@ export function clearAccessToken(api: JellyfinApi): void {
   api.accessToken = "";
 }
 
-export async function findFirstTaggedVideo(
-  api: JellyfinApi,
-  userId: string,
-  tag = "meercast",
-): Promise<TaggedVideoItem> {
-  const { data } = await getItemsApi(api).getItems({
-    includeItemTypes: MEERCAST_VIDEO_ITEM_TYPES,
-    enableImages: true,
-    enableImageTypes: PREVIEW_IMAGE_TYPES,
-    imageTypeLimit: 1,
-    limit: 1,
-    mediaTypes: VIDEO_MEDIA_TYPES,
-    recursive: true,
-    tags: [tag],
-    userId,
-  });
-  const item = data.Items?.[0];
-
-  if (!item?.Id) {
-    throw new Error("No meercast video found.");
-  }
-
-  return toTaggedVideoItem(item);
+export function createClient(api: JellyfinApi, userId: string) {
+  return {
+    getStartupMedia: (options: MeercastStartupMediaOptions = {}) =>
+      getMeercastStartupMedia(api, userId, options),
+    getRankedQueue: (options: Omit<RankedMeercastQueueOptions, "userId">) =>
+      getRankedMeercastQueue(api, { ...options, userId }),
+    getRankedCurrentMedia: (options: RankedMediaOptions = {}) =>
+      getRankedCurrentMedia(api, userId, options),
+    getRankedCurrentPlaybackSource: (options: RankedMediaOptions = {}) =>
+      getRankedCurrentPlaybackSource(api, userId, options),
+    getRankedNextMedia: (current: CurrentRef, tag?: string) =>
+      getRankedNextMedia(api, userId, current, tag),
+    getRankedNextPlaybackSource: (current: CurrentRef, tag?: string) =>
+      getRankedNextPlaybackSource(api, userId, current, tag),
+    getPlaybackSource: (media: CurrentMedia) =>
+      getPlaybackSource(api, media, userId),
+    reportPlaybackStarted: (media: PlaybackSource, positionSeconds?: number) =>
+      reportPlaybackStarted(api, media, positionSeconds),
+    reportPlaybackProgress: (
+      media: PlaybackSource,
+      positionSeconds: number,
+      isPaused: boolean,
+    ) => reportPlaybackProgress(api, media, positionSeconds, isPaused),
+    reportPlaybackStopped: (
+      media: PlaybackSource,
+      positionSeconds: number,
+      failed?: boolean,
+    ) => reportPlaybackStopped(api, media, positionSeconds, failed),
+  };
 }
 
 function toTaggedVideoItem(item: BaseItemDto): TaggedVideoItem {
@@ -292,8 +313,10 @@ function isPartiallyWatched(item: TaggedVideoItem): boolean {
 }
 
 function hasTag(item: TaggedVideoItem, tag: string): boolean {
+  const normalizedTag = tag.toLowerCase();
+
   return (item.Tags ?? []).some(
-    (candidateTag) => candidateTag.toLowerCase() === tag.toLowerCase(),
+    (candidateTag) => candidateTag.toLowerCase() === normalizedTag,
   );
 }
 
@@ -303,14 +326,8 @@ async function getTaggedVideoQueuePage(
   tag = "meercast",
 ): Promise<TaggedVideoItem[]> {
   const { data } = await getItemsApi(api).getItems({
-    includeItemTypes: MEERCAST_VIDEO_ITEM_TYPES,
-    enableUserData: true,
-    enableImages: true,
-    enableImageTypes: PREVIEW_IMAGE_TYPES,
-    fields: [ItemFields.Tags],
-    imageTypeLimit: 1,
+    ...MEERCAST_ITEM_REQUEST,
     limit: NEXT_TAGGED_VIDEO_LOOKUP_LIMIT,
-    mediaTypes: VIDEO_MEDIA_TYPES,
     recursive: true,
     tags: [tag],
     userId,
@@ -324,14 +341,8 @@ async function getResumeVideoPage(
   userId: string,
 ): Promise<TaggedVideoItem[]> {
   const { data } = await getItemsApi(api).getResumeItems({
-    enableImages: true,
-    enableImageTypes: PREVIEW_IMAGE_TYPES,
-    enableUserData: true,
-    fields: [ItemFields.Tags],
-    imageTypeLimit: 1,
-    includeItemTypes: MEERCAST_VIDEO_ITEM_TYPES,
+    ...MEERCAST_ITEM_REQUEST,
     limit: RESUME_ITEMS_LOOKUP_LIMIT,
-    mediaTypes: VIDEO_MEDIA_TYPES,
     userId,
   });
 
@@ -345,14 +356,9 @@ async function getTaggedItemById(
   tag = "meercast",
 ): Promise<TaggedVideoItem | null> {
   const { data } = await getItemsApi(api).getItems({
-    includeItemTypes: MEERCAST_VIDEO_ITEM_TYPES,
-    enableUserData: true,
-    enableImages: true,
-    enableImageTypes: PREVIEW_IMAGE_TYPES,
+    ...MEERCAST_ITEM_REQUEST,
     ids: [itemId],
-    imageTypeLimit: 1,
     limit: 1,
-    mediaTypes: VIDEO_MEDIA_TYPES,
     recursive: true,
     tags: [tag],
     userId,
@@ -362,7 +368,7 @@ async function getTaggedItemById(
   return item?.Id ? toTaggedVideoItem(item) : null;
 }
 
-export async function findFirstResumableTaggedVideo(
+async function findFirstResumableTaggedVideo(
   api: JellyfinApi,
   userId: string,
   tag = "meercast",
@@ -390,7 +396,7 @@ export async function findFirstResumableTaggedVideo(
   return null;
 }
 
-export async function getRankedMeercastQueue(
+async function getRankedMeercastQueue(
   api: JellyfinApi,
   {
     excludeItemId,
@@ -410,7 +416,7 @@ export async function getRankedMeercastQueue(
   );
 }
 
-export async function getMeercastStartupMedia(
+async function getMeercastStartupMedia(
   api: JellyfinApi,
   userId: string,
   {
@@ -449,20 +455,20 @@ export async function getMeercastStartupMedia(
   return getRankedCurrentMedia(api, userId, { excludedSeriesId, tag });
 }
 
-export async function getRankedCurrentPlaybackSource(
+async function getRankedCurrentPlaybackSource(
   api: JellyfinApi,
   userId: string,
-  options: { excludedSeriesId?: string | null; tag?: string } = {},
+  options: RankedMediaOptions = {},
 ): Promise<PlaybackSource> {
   const media = await getRankedCurrentMedia(api, userId, options);
 
   return getPlaybackSource(api, media, userId);
 }
 
-export async function getRankedCurrentMedia(
+async function getRankedCurrentMedia(
   api: JellyfinApi,
   userId: string,
-  options: { excludedSeriesId?: string | null; tag?: string } = {},
+  options: RankedMediaOptions = {},
 ): Promise<CurrentMedia> {
   const rankedCandidates = await getRankedMeercastQueue(api, {
     excludedSeriesId: options.excludedSeriesId,
@@ -478,10 +484,10 @@ export async function getRankedCurrentMedia(
   return toCurrentMedia(api, rankedCandidate.item);
 }
 
-export async function getRankedNextPlaybackSource(
+async function getRankedNextPlaybackSource(
   api: JellyfinApi,
   userId: string,
-  current: Pick<PlaybackSource, "itemId" | "seriesId">,
+  current: CurrentRef,
   tag = "meercast",
 ): Promise<PlaybackSource | null> {
   const media = await getRankedNextMedia(api, userId, current, tag);
@@ -489,10 +495,10 @@ export async function getRankedNextPlaybackSource(
   return media ? getPlaybackSource(api, media, userId) : null;
 }
 
-export async function getRankedNextMedia(
+async function getRankedNextMedia(
   api: JellyfinApi,
   userId: string,
-  current: Pick<CurrentMedia, "itemId" | "seriesId">,
+  current: CurrentRef,
   tag = "meercast",
 ): Promise<CurrentMedia | null> {
   const rankedCandidates = await getRankedMeercastQueue(api, {
@@ -564,7 +570,7 @@ function toCurrentMedia(api: JellyfinApi, item: TaggedVideoItem): CurrentMedia {
   };
 }
 
-export async function getPlaybackSource(
+async function getPlaybackSource(
   api: JellyfinApi,
   media: CurrentMedia,
   userId: string,
@@ -625,7 +631,7 @@ function buildPlaybackInfo(
   };
 }
 
-export async function reportPlaybackStarted(
+async function reportPlaybackStarted(
   api: JellyfinApi,
   media: PlaybackSource,
   positionSeconds = 0,
@@ -639,7 +645,7 @@ export async function reportPlaybackStarted(
   });
 }
 
-export async function reportPlaybackProgress(
+async function reportPlaybackProgress(
   api: JellyfinApi,
   media: PlaybackSource,
   positionSeconds: number,
@@ -655,7 +661,7 @@ export async function reportPlaybackProgress(
   });
 }
 
-export async function reportPlaybackStopped(
+async function reportPlaybackStopped(
   api: JellyfinApi,
   media: PlaybackSource,
   positionSeconds: number,

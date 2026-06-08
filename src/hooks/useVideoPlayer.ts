@@ -5,19 +5,14 @@ import {
 } from "expo-video";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { JellyfinApi, PlaybackSource } from "../jellyfin/client";
-import {
-  reportPlaybackProgress,
-  reportPlaybackStarted,
-  reportPlaybackStopped,
-} from "../jellyfin/client";
+import type { JellyfinClient, PlaybackSource } from "../jellyfin/client";
 import { errorMessage, log } from "../logger";
 
 const PLAYBACK_REPORTING_INTERVAL_SECONDS = 10;
 const UP_NEXT_REMAINING_SECONDS = 30;
 
 type VideoPlayerOptions = {
-  api: JellyfinApi;
+  client: JellyfinClient;
   media: PlaybackSource;
   onNaturalEnd?: () => void;
   onPlaybackProgress?: (positionSeconds: number) => void;
@@ -38,7 +33,7 @@ function ignoreReportingFailure(event: string, promise: Promise<void>) {
 }
 
 export function useVideoPlayer({
-  api,
+  client,
   media,
   onNaturalEnd,
   onPlaybackProgress,
@@ -72,13 +67,13 @@ export function useVideoPlayer({
     hasReportedStartRef.current = true;
     ignoreReportingFailure(
       "video.reporting_start_failed",
-      reportPlaybackStarted(api, media, lastPositionSecondsRef.current),
+      client.reportPlaybackStarted(media, lastPositionSecondsRef.current),
     );
     log.info("video.reporting_start_sent", {
       itemId: media.itemId,
       positionSeconds: lastPositionSecondsRef.current,
     });
-  }, [api, media]);
+  }, [client, media]);
 
   const reportProgress = useCallback(
     (isPaused: boolean) => {
@@ -90,8 +85,7 @@ export function useVideoPlayer({
         isPaused
           ? "video.reporting_pause_failed"
           : "video.reporting_progress_failed",
-        reportPlaybackProgress(
-          api,
+        client.reportPlaybackProgress(
           media,
           lastPositionSecondsRef.current,
           isPaused,
@@ -108,7 +102,7 @@ export function useVideoPlayer({
         },
       );
     },
-    [api, media],
+    [client, media],
   );
 
   const reportStoppedOnce = useCallback(
@@ -120,8 +114,7 @@ export function useVideoPlayer({
       hasReportedStoppedRef.current = true;
       ignoreReportingFailure(
         "video.reporting_stop_failed",
-        reportPlaybackStopped(
-          api,
+        client.reportPlaybackStopped(
           media,
           lastPositionSecondsRef.current,
           failed,
@@ -133,7 +126,7 @@ export function useVideoPlayer({
         positionSeconds: lastPositionSecondsRef.current,
       });
     },
-    [api, media],
+    [client, media],
   );
 
   useEventListener(player, "playingChange", ({ isPlaying }) => {

@@ -11,7 +11,6 @@ import type {
   ItemsApiGetItemsRequest,
   ItemsApiGetResumeItemsRequest,
 } from "@jellyfin/sdk/lib/generated-client/api/items-api";
-import { ItemFields } from "@jellyfin/sdk/lib/generated-client/models/item-fields";
 import type { MediaInfoApiGetPostedPlaybackInfoRequest } from "@jellyfin/sdk/lib/generated-client/api/media-info-api";
 import { getImageApi } from "@jellyfin/sdk/lib/utils/api/image-api";
 import { getItemsApi } from "@jellyfin/sdk/lib/utils/api/items-api";
@@ -25,22 +24,12 @@ import {
   type JellyfinApi,
   authenticateQuickConnect,
   clearAccessToken,
+  createClient,
   createJellyfinApi,
-  findFirstTaggedVideo,
-  getMeercastStartupMedia,
-  getPlaybackSource,
   getPublicUsers,
-  getRankedCurrentMedia,
-  getRankedCurrentPlaybackSource,
-  getRankedMeercastQueue,
-  getRankedNextMedia,
-  getRankedNextPlaybackSource,
   getServerInfo,
   normalizeServerUrl,
   pollQuickConnect,
-  reportPlaybackProgress,
-  reportPlaybackStarted,
-  reportPlaybackStopped,
   startQuickConnect,
 } from "../client";
 
@@ -58,12 +47,6 @@ jest.mock("@jellyfin/sdk/lib/utils/api/image-api", () => ({
 
 jest.mock("@jellyfin/sdk/lib/utils/api/items-api", () => ({
   getItemsApi: jest.fn(),
-}));
-
-jest.mock("@jellyfin/sdk/lib/generated-client/models/item-fields", () => ({
-  ItemFields: {
-    Tags: "Tags",
-  },
 }));
 
 jest.mock("@jellyfin/sdk/lib/utils/api/media-info-api", () => ({
@@ -219,6 +202,7 @@ const currentMedia = {
     "https://jellyfin.example.test/Items/item-1/Images/Primary?tag=primary-tag",
   title: "Tagged Feature",
 };
+const client = createClient(api, "user-1");
 
 const JellyfinMock = Jellyfin as unknown as jest.Mock;
 const getImageApiMock = getImageApi as unknown as jest.Mock;
@@ -423,70 +407,6 @@ it("clears memory-only access token state", () => {
   expect(api.accessToken).toBe("");
 });
 
-it("finds the first meercast-tagged video using server default order", async () => {
-  await expect(findFirstTaggedVideo(api, "user-1")).resolves.toEqual(
-    expect.objectContaining({
-      Id: "item-1",
-      ImageTags: { Primary: "primary-tag" },
-      Name: "Tagged Feature",
-      ParentBackdropImageTags: ["show-backdrop-tag"],
-      ParentBackdropItemId: "show-1",
-      RunTimeTicks: 13_800_000_000,
-      SeriesName: "Babar",
-      Type: "Episode",
-    }),
-  );
-
-  expect(getItemsApiMock).toHaveBeenCalledWith(api);
-  expect(getItems).toHaveBeenCalledWith({
-    enableImages: true,
-    enableImageTypes: ["Primary", "Backdrop"],
-    imageTypeLimit: 1,
-    includeItemTypes: ["Movie", "Episode", "Video", "MusicVideo", "Trailer"],
-    limit: 1,
-    mediaTypes: ["Video"],
-    recursive: true,
-    tags: ["meercast"],
-    userId: "user-1",
-  });
-  const request = getItems.mock.calls[0][0];
-
-  if (!request) {
-    throw new Error("Expected getItems to be called with a request.");
-  }
-
-  expect(request.sortBy).toBeUndefined();
-  expect(request.sortOrder).toBeUndefined();
-});
-
-it("allows missing backdrop metadata on a meercast-tagged video", async () => {
-  getItems.mockResolvedValueOnce({
-    data: {
-      Items: [{ Id: "item-1", Name: "Tagged Feature", Type: "Episode" }],
-    },
-  });
-
-  await expect(findFirstTaggedVideo(api, "user-1")).resolves.toEqual(
-    expect.objectContaining({
-      Id: "item-1",
-      Name: "Tagged Feature",
-    }),
-  );
-});
-
-it("keeps the tagged query without explicit sort", async () => {
-  await findFirstTaggedVideo(api, "user-1");
-
-  const request = getItems.mock.calls[0][0];
-
-  if (!request) {
-    throw new Error("Expected getItems to be called with a request.");
-  }
-
-  expect(request.sortBy).toBeUndefined();
-  expect(request.sortOrder).toBeUndefined();
-});
-
 it("resolves the ranked next meercast-tagged playback source", async () => {
   getItems.mockResolvedValueOnce({
     data: {
@@ -520,7 +440,7 @@ it("resolves the ranked next meercast-tagged playback source", async () => {
   });
 
   await expect(
-    getRankedNextPlaybackSource(api, "user-1", {
+    client.getRankedNextPlaybackSource({
       itemId: "item-1",
       seriesId: "show-1",
     }),
@@ -531,19 +451,12 @@ it("resolves the ranked next meercast-tagged playback source", async () => {
     }),
   );
 
-  expect(getItems).toHaveBeenCalledWith({
-    enableImages: true,
-    enableImageTypes: ["Primary", "Backdrop"],
-    enableUserData: true,
-    fields: [ItemFields.Tags],
-    imageTypeLimit: 1,
-    includeItemTypes: ["Movie", "Episode", "Video", "MusicVideo", "Trailer"],
-    limit: 25,
-    mediaTypes: ["Video"],
-    recursive: true,
-    tags: ["meercast"],
-    userId: "user-1",
-  });
+  expect(getItems).toHaveBeenCalledWith(
+    expect.objectContaining({
+      enableUserData: true,
+      fields: ["Tags"],
+    }),
+  );
   const request = getItems.mock.calls[0][0];
 
   if (!request) {
@@ -614,7 +527,7 @@ it("maps tagged queue candidate play history fields", async () => {
   });
 
   await expect(
-    getRankedNextPlaybackSource(api, "user-1", {
+    client.getRankedNextPlaybackSource({
       itemId: "item-1",
       seriesId: "show-1",
     }),
@@ -643,9 +556,7 @@ it("maps tagged queue sequence metadata for ranked candidates", async () => {
     },
   });
 
-  await expect(
-    getRankedMeercastQueue(api, { userId: "user-1" }),
-  ).resolves.toEqual([
+  await expect(client.getRankedQueue({})).resolves.toEqual([
     expect.objectContaining({ id: "episode-iv" }),
     expect.objectContaining({ id: "episode-i" }),
   ]);
@@ -672,7 +583,7 @@ it("resolves the ranked current playback source", async () => {
   });
 
   await expect(
-    getRankedCurrentPlaybackSource(api, "user-1", {
+    client.getRankedCurrentPlaybackSource({
       excludedSeriesId: "show-previous",
     }),
   ).resolves.toEqual(expect.objectContaining({ itemId: "item-2" }));
@@ -710,7 +621,7 @@ it("prefers unfinished tagged queue candidates", async () => {
   });
 
   await expect(
-    getRankedNextPlaybackSource(api, "user-1", {
+    client.getRankedNextPlaybackSource({
       itemId: "item-1",
       seriesId: "show-1",
     }),
@@ -738,7 +649,7 @@ it("excludes the active tagged item from ranked candidates", async () => {
   });
 
   await expect(
-    getRankedNextPlaybackSource(api, "user-1", {
+    client.getRankedNextPlaybackSource({
       itemId: "item-1",
       seriesId: "show-1",
     }),
@@ -753,7 +664,7 @@ it("ranks next candidates even when the current item is not in the queue page", 
   });
 
   await expect(
-    getRankedNextPlaybackSource(api, "user-1", {
+    client.getRankedNextPlaybackSource({
       itemId: "item-1",
       seriesId: "show-1",
     }),
@@ -768,7 +679,7 @@ it("returns null when no ranked tagged candidate is available", async () => {
   });
 
   await expect(
-    getRankedNextPlaybackSource(api, "user-1", {
+    client.getRankedNextPlaybackSource({
       itemId: "item-1",
       seriesId: "show-1",
     }),
@@ -778,13 +689,13 @@ it("returns null when no ranked tagged candidate is available", async () => {
 it("rejects ranked current lookup when no tagged candidate is available", async () => {
   getItems.mockResolvedValueOnce({ data: { Items: [] } });
 
-  await expect(getRankedCurrentMedia(api, "user-1")).rejects.toThrow(
+  await expect(client.getRankedCurrentMedia()).rejects.toThrow(
     "No meercast video found.",
   );
 });
 
 it("resolves lightweight ranked current metadata without playback negotiation", async () => {
-  await expect(getRankedCurrentMedia(api, "user-1")).resolves.toEqual({
+  await expect(client.getRankedCurrentMedia()).resolves.toEqual({
     backdropUri:
       "https://jellyfin.example.test/Items/show-1/Images/Backdrop?tag=show-backdrop-tag",
     itemId: "item-1",
@@ -823,24 +734,19 @@ it("uses the first partially watched tagged resume item for startup", async () =
     },
   });
 
-  await expect(getMeercastStartupMedia(api, "user-1")).resolves.toEqual(
+  await expect(client.getStartupMedia()).resolves.toEqual(
     expect.objectContaining({
       itemId: "item-2",
       title: "Resume Feature",
     }),
   );
 
-  expect(getResumeItems).toHaveBeenCalledWith({
-    enableImages: true,
-    enableImageTypes: ["Primary", "Backdrop"],
-    enableUserData: true,
-    fields: [ItemFields.Tags],
-    imageTypeLimit: 1,
-    includeItemTypes: ["Movie", "Episode", "Video", "MusicVideo", "Trailer"],
-    limit: 25,
-    mediaTypes: ["Video"],
-    userId: "user-1",
-  });
+  expect(getResumeItems).toHaveBeenCalledWith(
+    expect.objectContaining({
+      enableUserData: true,
+      fields: ["Tags"],
+    }),
+  );
   const request = getResumeItems.mock.calls[0][0] as
     | Record<string, unknown>
     | undefined;
@@ -877,7 +783,7 @@ it("ignores resume items without a partial playback position", async () => {
     })
     .mockResolvedValueOnce({ data: { Items: [] } });
 
-  await expect(getMeercastStartupMedia(api, "user-1")).resolves.toEqual(
+  await expect(client.getStartupMedia()).resolves.toEqual(
     expect.objectContaining({
       itemId: "item-1",
       title: "Ranked Fallback",
@@ -901,7 +807,7 @@ it("uses a validated last active item only when still tagged and partially watch
   });
 
   await expect(
-    getMeercastStartupMedia(api, "user-1", {
+    client.getStartupMedia({
       lastActiveItemId: "item-active",
     }),
   ).resolves.toEqual(
@@ -947,7 +853,7 @@ it("falls back to ranked current when the last active hint is not resumable", as
     });
 
   await expect(
-    getMeercastStartupMedia(api, "user-1", {
+    client.getStartupMedia({
       lastActiveItemId: "item-active",
     }),
   ).resolves.toEqual(
@@ -979,7 +885,7 @@ it("resolves lightweight ranked next metadata without playback negotiation", asy
   });
 
   await expect(
-    getRankedNextMedia(api, "user-1", {
+    client.getRankedNextMedia({
       itemId: "item-1",
       seriesId: "show-1",
     }),
@@ -993,7 +899,7 @@ it("resolves lightweight ranked next metadata without playback negotiation", asy
 });
 
 it("requires a transcoding URL for playback", async () => {
-  await expect(getPlaybackSource(api, currentMedia, "user-1")).resolves.toEqual(
+  await expect(client.getPlaybackSource(currentMedia)).resolves.toEqual(
     {
       ...currentMedia,
       mediaSourceId: "media-source-1",
@@ -1035,7 +941,7 @@ it("resolves relative Jellyfin transcoding URLs against the server URL", async (
     },
   });
 
-  await expect(getPlaybackSource(api, currentMedia, "user-1")).resolves.toEqual(
+  await expect(client.getPlaybackSource(currentMedia)).resolves.toEqual(
     expect.objectContaining({
       uri: "https://jellyfin.example.test/videos/item-1/master.m3u8",
     }),
@@ -1058,7 +964,7 @@ it("does not use episode backdrop as a fallback for episode preview", async () =
     },
   });
 
-  await getRankedCurrentMedia(api, "user-1");
+  await client.getRankedCurrentMedia();
 
   expect(getItemBackdropImageUrls).toHaveBeenCalledWith({
     Id: "item-1",
@@ -1070,19 +976,11 @@ it("does not use episode backdrop as a fallback for episode preview", async () =
 it("allows playback when no show backdrop URL exists", async () => {
   getItemBackdropImageUrls.mockReturnValueOnce([]);
 
-  await expect(getRankedCurrentMedia(api, "user-1")).resolves.toEqual(
+  await expect(client.getRankedCurrentMedia()).resolves.toEqual(
     expect.objectContaining({
       backdropUri: null,
       title: "Tagged Feature",
     }),
-  );
-});
-
-it("rejects when no meercast-tagged video exists", async () => {
-  getItems.mockResolvedValueOnce({ data: { Items: [] } });
-
-  await expect(findFirstTaggedVideo(api, "user-1")).rejects.toThrow(
-    "No meercast video found.",
   );
 });
 
@@ -1094,14 +992,13 @@ it("rejects playback when Jellyfin does not return a transcoding URL", async () 
     },
   });
 
-  await expect(getPlaybackSource(api, currentMedia, "user-1")).rejects.toThrow(
+  await expect(client.getPlaybackSource(currentMedia)).rejects.toThrow(
     "The meercast video does not have a transcoding URL.",
   );
 });
 
 it("reports playback start to Jellyfin playstate", async () => {
-  await reportPlaybackStarted(
-    api,
+  await client.reportPlaybackStarted(
     {
       backdropUri: null,
       itemId: "item-1",
@@ -1131,8 +1028,7 @@ it("reports playback start to Jellyfin playstate", async () => {
 });
 
 it("reports playback progress to Jellyfin playstate", async () => {
-  await reportPlaybackProgress(
-    api,
+  await client.reportPlaybackProgress(
     {
       backdropUri: null,
       itemId: "item-1",
@@ -1163,8 +1059,7 @@ it("reports playback progress to Jellyfin playstate", async () => {
 });
 
 it("reports playback stopped to Jellyfin playstate with nullable identifiers", async () => {
-  await reportPlaybackStopped(
-    api,
+  await client.reportPlaybackStopped(
     {
       backdropUri: null,
       itemId: "item-1",

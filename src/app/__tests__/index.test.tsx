@@ -6,7 +6,6 @@ import {
   authenticateQuickConnectMock,
   clearAccessTokenMock,
   createJellyfinApiMock,
-  findFirstTaggedVideoMock,
   getPlaybackSourceMock,
   getPublicUsersMock,
   getServerInfoMock,
@@ -208,7 +207,6 @@ it("starts Quick Connect when selecting a user and completes after polling", asy
     }),
   );
   expect(mockRouter.replace).toHaveBeenCalledWith("/preview");
-  expect(findFirstTaggedVideoMock).not.toHaveBeenCalled();
   expect(getPlaybackSourceMock).not.toHaveBeenCalled();
   expect(pollQuickConnectMock).toHaveBeenCalledWith(api, "secret-1");
   expect(authenticateQuickConnectMock).toHaveBeenCalledWith(api, "secret-1");
