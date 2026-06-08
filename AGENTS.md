@@ -49,6 +49,8 @@ Authentication is persisted with Expo SecureStore as a server-scoped multi-user 
 
 The session-clear helpers (`clearActiveSession`, `clearAllSessions`) swallow-and-log SecureStore unavailability rather than throwing, so callers can fire them without a floating rejection. They always perform the in-memory clear unconditionally.
 
+Route auth/media guards are declarative: screens return `<Redirect href="…">` during render (after all hooks) when there is no session/media, instead of calling `router.replace` from a `useEffect`. Data-loading effects must not navigate. Tests provide a `Redirect` mock in `src/app/__tests__/utils.tsx` that records `mockRouter.replace(href)`.
+
 Do not add media browsing, library fetching, native prebuild changes, or new persistence surfaces unless explicitly requested.
 
 ## tvOS Interaction Requirements

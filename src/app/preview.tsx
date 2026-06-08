@@ -1,4 +1,4 @@
-import { type Href, useRouter } from "expo-router";
+import { type Href, Redirect, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
 import {
@@ -42,9 +42,7 @@ export default function PreviewScreen() {
     }
 
     if (!session || !client) {
-      clearCurrent();
       log.warn("preview.redirect_missing_session");
-      router.replace(AUTH_ROUTE);
       return;
     }
 
@@ -102,7 +100,6 @@ export default function PreviewScreen() {
     currentItemId,
     queue.lastActiveItemId,
     queue.lastCompletedSeriesId,
-    router,
     session,
     sessionStatus,
     setCurrent,
@@ -121,6 +118,10 @@ export default function PreviewScreen() {
     await clearActiveSession();
     router.replace(AUTH_ROUTE);
   };
+
+  if (sessionStatus !== "loading" && (!session || !client)) {
+    return <Redirect href={AUTH_ROUTE} />;
+  }
 
   const content = (
     <View style={styles.heroOverlay}>

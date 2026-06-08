@@ -1,5 +1,5 @@
 import { StatusBar } from "expo-status-bar";
-import { type Href, useRouter } from "expo-router";
+import { type Href, Redirect, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -44,12 +44,6 @@ export default function HomeScreen() {
   }, [actions]);
 
   useEffect(() => {
-    if (sessionStatus === "ready" && session) {
-      router.replace(PREVIEW_ROUTE);
-    }
-  }, [router, session, sessionStatus]);
-
-  useEffect(() => {
     if (
       sessionStatus !== "ready" ||
       session ||
@@ -66,7 +60,7 @@ export default function HomeScreen() {
     });
   }, [actions, savedServerUrl, session, sessionStatus]);
 
-  if (sessionStatus === "loading" || session) {
+  if (sessionStatus === "loading") {
     return (
       <View style={styles.container}>
         <View style={styles.content}>
@@ -78,6 +72,10 @@ export default function HomeScreen() {
         <StatusBar style="light" />
       </View>
     );
+  }
+
+  if (session) {
+    return <Redirect href={PREVIEW_ROUTE} />;
   }
 
   return (

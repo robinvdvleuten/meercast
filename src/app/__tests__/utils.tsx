@@ -84,6 +84,11 @@ const mockVideoAirPlayButton = ({
 
 jest.mock("expo-router", () => ({
   useRouter: () => mockRouter,
+  Redirect: ({ href }: { href: string }) => {
+    mockRouter.replace(href);
+
+    return null;
+  },
 }));
 
 jest.mock("expo-secure-store", () => ({

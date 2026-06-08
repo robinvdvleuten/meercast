@@ -1,4 +1,4 @@
-import { type Href, useRouter } from "expo-router";
+import { type Href, Redirect } from "expo-router";
 import { VideoAirPlayButton, VideoView } from "expo-video";
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Image, Pressable, Text, View } from "react-native";
@@ -28,27 +28,9 @@ type PlaybackState =
   | { source: PlaybackSource; status: "ready" };
 
 export default function PlayScreen() {
-  const router = useRouter();
   const { current, setCurrent } = useMedia();
   const { queue, session, status: sessionStatus, updateQueue } = useSession();
   const client = useJellyfinClient();
-
-  useEffect(() => {
-    if (sessionStatus === "loading") {
-      return;
-    }
-
-    if (!session) {
-      log.warn("play.redirect_missing_session");
-      router.replace(AUTH_ROUTE);
-      return;
-    }
-
-    if (!current) {
-      log.warn("play.redirect_missing_media");
-      router.replace(PREVIEW_ROUTE);
-    }
-  }, [current, router, session, sessionStatus]);
 
   const updateLastActive = useCallback(
     (media: CurrentMedia, positionSeconds: number) => {
@@ -66,7 +48,19 @@ export default function PlayScreen() {
     [queue, updateQueue],
   );
 
-  if (sessionStatus === "loading" || !session || !current || !client) {
+  if (sessionStatus === "loading") {
+    return <View style={styles.container} />;
+  }
+
+  if (!session) {
+    return <Redirect href={AUTH_ROUTE} />;
+  }
+
+  if (!current) {
+    return <Redirect href={PREVIEW_ROUTE} />;
+  }
+
+  if (!client) {
     return <View style={styles.container} />;
   }
 
