@@ -237,7 +237,13 @@ it("persists last active queue context while playback is partially watched", asy
   await screen.findByLabelText("Playing Tagged Feature");
 
   emitVideoEvent("playingChange", { isPlaying: true });
+  emitVideoEvent("timeUpdate", { currentTime: 20 });
+  emitVideoEvent("timeUpdate", { currentTime: 30 });
   emitVideoEvent("timeUpdate", { currentTime: 42 });
+
+  expect(mockSecureStoreSetItemAsync).not.toHaveBeenCalled();
+
+  emitVideoEvent("playingChange", { isPlaying: false });
 
   await waitFor(() => {
     expect(mockSecureStoreSetItemAsync).toHaveBeenCalledWith(

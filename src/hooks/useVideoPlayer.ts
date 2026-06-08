@@ -42,7 +42,20 @@ export function useVideoPlayer({
   const hasReportedStartRef = useRef(false);
   const hasReportedStoppedRef = useRef(false);
   const hasHandledNaturalEndRef = useRef(false);
+  const onPlaybackProgressRef = useRef(onPlaybackProgress);
   const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null);
+
+  useEffect(() => {
+    onPlaybackProgressRef.current = onPlaybackProgress;
+  });
+
+  const persistProgress = useCallback(() => {
+    if (!hasReportedStartRef.current) {
+      return;
+    }
+
+    onPlaybackProgressRef.current?.(lastPositionSecondsRef.current);
+  }, []);
 
   const player = useExpoVideoPlayer(
     {
@@ -139,14 +152,11 @@ export function useVideoPlayer({
 
     log.info("video.paused");
     reportProgress(true);
+    persistProgress();
   });
 
   useEventListener(player, "timeUpdate", ({ currentTime }) => {
     lastPositionSecondsRef.current = currentTime;
-
-    if (hasReportedStartRef.current) {
-      onPlaybackProgress?.(currentTime);
-    }
 
     if (Number.isFinite(player.duration) && player.duration > 0) {
       setRemainingSeconds(Math.max(0, player.duration - currentTime));
@@ -174,9 +184,13 @@ export function useVideoPlayer({
 
   useEffect(
     () => () => {
+      if (!hasHandledNaturalEndRef.current) {
+        persistProgress();
+      }
+
       reportStoppedOnce(false);
     },
-    [reportStoppedOnce],
+    [persistProgress, reportStoppedOnce],
   );
 
   return {

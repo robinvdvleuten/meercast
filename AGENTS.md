@@ -128,6 +128,8 @@ Expected queue behavior:
 
 Persisted `lastActive` is not current media. It stores only lightweight per-user ids and timestamps, never playback URLs, full media metadata, positions, or artwork. Only partially watched playback may set `lastActive`; natural end clears it for that item.
 
+`lastActive` is persisted on pause and on unmount (when playback started and did not end naturally), not on every progress tick. Jellyfin playstate reporting keeps its own 10s `timeUpdate` cadence and must not change. `useVideoPlayer` reads the latest persist callback through a ref so the pause/unmount write captures the current position without re-subscribing each tick.
+
 When startup falls back to ranking, the current queue policy is stable and deterministic. Rank candidates in this order:
 
 1. Prefer unfinished/resumable items first. A candidate is unfinished when `PlaybackPositionTicks > 0`.
