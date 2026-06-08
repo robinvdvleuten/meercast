@@ -1,12 +1,34 @@
 # Agent Notes
 
-## Expo SDK 56 Requirement
+## Non-negotiables
 
 Expo has changed. Before writing Expo or React Native code in this repository, read the exact versioned docs for SDK 56:
 
 https://docs.expo.dev/versions/v56.0.0/
 
 Do not rely on older Expo Router, config, testing, or React Native assumptions.
+
+Before changing Jellyfin integration behavior, verify the installed generated SDK contract instead of relying on memory, endpoint comments, or observed UI behavior:
+
+1. Inspect the generated request type for the endpoint being called.
+2. Inspect the generated model type for every response field being read.
+3. Inspect generated enums such as `ItemFields` instead of trusting endpoint comment option lists.
+4. Check generated request serialization when field/query behavior is unclear.
+5. Treat generated endpoint comments as incomplete unless confirmed by the types, enums, or serialized request shape.
+
+## Enforced by tooling
+
+These rules are enforced mechanically; do not restate them as prose elsewhere. CI runs them (`.github/workflows/lint.yml`, `.github/workflows/test.yml`).
+
+- Lint (`npm run lint`):
+  - Jellyfin SDK imports are confined to `src/jellyfin/**` (`no-restricted-imports`). App code consumes the client via the factory/hook described under Domain contracts.
+  - No direct `console` use outside `src/logger.ts` (`no-console`). Log through `src/logger.ts`.
+  - React hook rules (`react-hooks`, including `exhaustive-deps`).
+  - Prettier formatting and import wrapping.
+- Type check (`npx tsc --noEmit`): types and Expo typed routes. Regenerate `.expo/types` first (see Commands).
+- Tests (`npm test -- --runInBand`): behavior via Jest and React Native Testing Library.
+
+Update this file in the same change whenever a session, queue, playback, routing, persistence, or other architectural/behavioral contract changes.
 
 ## Repository Shape
 
@@ -25,7 +47,11 @@ This is a small Expo Router React Native app using Expo SDK 56, React 19.2, and 
 - `app.json` contains Expo config, including Expo Router and TV config plugins.
 - `src/app/_layout.tsx` is the root route layout (`SessionProvider > MediaProvider > Slot`) and also exports a route `ErrorBoundary` that renders a minimal fallback and logs `app.error_boundary` via `src/logger.ts` (console-only, redacted). It must not change routing/persistence behavior.
 
-## Current Jellyfin Scope
+## Domain contracts
+
+These contracts encode domain and architectural intent that tooling cannot enforce. Keep them in sync with the code.
+
+### Jellyfin scope and sessions
 
 The current app supports Jellyfin setup, persisted multi-user sessions, preview, and local playback:
 
@@ -56,20 +82,18 @@ Route auth/media guards are declarative: screens return `<Redirect href="…">` 
 
 Do not add media browsing, library fetching, native prebuild changes, or new persistence surfaces unless explicitly requested.
 
-## tvOS Interaction Requirements
+### tvOS interaction
 
 All user interactions must work with a tvOS remote. Interactive controls need explicit focusability where React Native TV does not infer it reliably, visible focus styling, and sensible preferred focus for the next logical action.
 
-Native text entry on tvOS is sensitive to React rerenders. When using a controlled `TextInput`, keep `onChangeText` and `value` together, but avoid routing every keystroke through broad screen or flow state that rerenders unrelated UI while the native tvOS keyboard is active. Prefer isolating the editable draft in a small component, committing it to shared flow state on submit/end editing or on the action that consumes it. Do not replace native tvOS text entry with a custom keyboard unless explicitly requested.
+Native text entry on tvOS is sensitive to React rerenders. When using a controlled `TextInput`, keep `onChangeText` and `value` together, but avoid routing every keystroke through broad screen or flow state that rerenders unrelated UI while the native tvOS keyboard is active. Prefer isolating the editable draft in a small component, committing it to shared flow state on submit/end editing or on the action that consumes it. Do not replace native tvOS text entry with a custom keyboard unless explicitly requested. (See Code-pointer notes for the `ServerUrlInput` implementation.)
 
-`ServerUrlInput` isolates the draft this way: it resyncs to the `serverUrl` prop with a during-render reset against a stored committed value (no commit-on-sync `useEffect`), and it does **not** echo the prop back through `onDraftChange`. The parent (`src/app/index.tsx`) owns `state.serverUrl` and keeps its `serverUrlDraftRef` in sync inside its own state-changing handlers (e.g. seeding it on saved-server reconnect), not via a render-time side effect.
-
-Jellyfin SDK notes:
+### Jellyfin client architecture
 
 - Use `@jellyfin/sdk`.
 - `axios` is required by the SDK.
 - React Native needs URL/URLSearchParams polyfills; this is centralized in `src/index.ts`.
-- Keep Jellyfin SDK details behind `src/jellyfin/client.ts`.
+- Jellyfin SDK details stay behind `src/jellyfin/client.ts` (import boundary is lint-enforced; see Enforced by tooling).
 - Quick Connect is a device-login flow, not a public-user API parameter; selected-user matching is app-level validation.
 - Keep server setup UI state and polling orchestration in `src/hooks/useServerSetup.ts`; route components should primarily render state and dispatch actions.
 - The authenticated media/playback surface is exposed only through the `createClient(api, userId)` factory in `src/jellyfin/client.ts`. It binds `api`/`userId` and returns the bound methods (`getStartupMedia`, `getRankedQueue`, `getRanked*Media`, `getRanked*PlaybackSource`, `getPlaybackSource`, `reportPlayback*`). The underlying media/playback functions are module-internal; do not re-export them or thread `api`/`userId` through call sites.
@@ -77,15 +101,7 @@ Jellyfin SDK notes:
 - Auth/setup helpers stay standalone exports (no `userId`): `normalizeServerUrl`, `createJellyfinApi`, `getServerInfo`, `getPublicUsers`, `startQuickConnect`, `pollQuickConnect`, `authenticateQuickConnect`, `clearAccessToken`.
 - Share the meercast item-list request shape via the `MEERCAST_ITEM_REQUEST` base constant rather than duplicating `fields`/`enable*`/`includeItemTypes` per helper.
 
-## Jellyfin API/SDK Verification
-
-Before changing Jellyfin integration behavior, verify the installed generated SDK contract instead of relying on memory, endpoint comments, or observed UI behavior:
-
-1. Inspect the generated request type for the endpoint being called.
-2. Inspect the generated model type for every response field being read.
-3. Inspect generated enums such as `ItemFields` instead of trusting endpoint comment option lists.
-4. Check generated request serialization when field/query behavior is unclear.
-5. Treat generated endpoint comments as incomplete unless confirmed by the types, enums, or serialized request shape.
+### Jellyfin field requests
 
 If app code reads optional Jellyfin metadata, the request must explicitly ask for it:
 
@@ -105,7 +121,7 @@ Startup resume selection has an extra contract:
 - Do not invent parent, series, or inherited tag fallback behavior unless explicitly requested and documented.
 - If a live mismatch happens, first compare the selected item id, source endpoint, requested fields, and returned metadata before changing ranking logic.
 
-## Playback Architecture And Queue
+### Playback and queue
 
 Playback is local video playback through `expo-video`. Keep preview screens lightweight: preview metadata should not create a player, preflight HLS, or report Jellyfin playstate.
 
@@ -126,12 +142,10 @@ Expected queue behavior:
 - If neither Continue Watching nor `lastActive` yields a valid item, use the ranked startup policy.
 - After naturally finishing an episode, startup preview should prefer a different series.
 - The same series remains a fallback when no better candidate exists.
-- Up Next and natural-end autoplay use the same ranked next candidate. Natural-end autoplay reads the latest `nextMedia` directly through expo's `useEventListener` (which always invokes the current listener closure); do not reintroduce a manual `nextMediaRef` sync.
+- Up Next and natural-end autoplay use the same ranked next candidate. (See Code-pointer notes for how natural-end reads the latest next candidate.)
 - Do not use Jellyfin Next Up endpoints, random shuffle, remote-control playback, or full queue persistence unless explicitly requested.
 
-Persisted `lastActive` is not current media. It stores only lightweight per-user ids and timestamps, never playback URLs, full media metadata, positions, or artwork. Only partially watched playback may set `lastActive`; natural end clears it for that item.
-
-`lastActive` is persisted on pause and on unmount (when playback started and did not end naturally), not on every progress tick. Jellyfin playstate reporting keeps its own 10s `timeUpdate` cadence and must not change. `useVideoPlayer` reads the latest persist callback through a ref so the pause/unmount write captures the current position without re-subscribing each tick.
+Persisted `lastActive` is not current media. It stores only lightweight per-user ids and timestamps, never playback URLs, full media metadata, positions, or artwork. Only partially watched playback may set `lastActive`; natural end clears it for that item. (See Code-pointer notes for the persistence cadence.)
 
 When startup falls back to ranking, the current queue policy is stable and deterministic. Rank candidates in this order:
 
@@ -145,9 +159,9 @@ When startup falls back to ranking, the current queue policy is stable and deter
 
 Items from the same show remain valid fallbacks when no better candidate exists. Do not add random shuffle or remote-control playback paths unless explicitly requested.
 
-## Logging
+### Logging
 
-Logging is console-only and flows through `src/logger.ts`. Do not call console methods directly from app code unless you are changing the logger itself.
+Logging is console-only and flows through `src/logger.ts` (the `no-console` lint rule keeps app code off `console` directly).
 
 - Log structured flow events from effects, callbacks, async handlers, hooks, and Jellyfin/session helper boundaries. Do not log during render.
 - Use stable event names such as `quick_connect.started` or `play.next_media_ready`.
@@ -155,7 +169,7 @@ Logging is console-only and flows through `src/logger.ts`. Do not call console m
 - Never log access tokens, Quick Connect secrets, SecureStore payloads, playback URLs, full server URLs, or full Jellyfin ids.
 - Keep logs diagnostic only; logging must not affect UI behavior, playback, routing, persistence, or queue ranking.
 
-## Testing Conventions
+## Testing
 
 Use Jest with `jest-expo` and React Native Testing Library.
 
@@ -179,11 +193,20 @@ Follow Testing Library/Kent C. Dodds style:
 - For persisted SecureStore payloads, grab the `setItemAsync` call args, `JSON.parse` the stored string, and assert with `toEqual`/`expect.objectContaining`. Do not assert against an exact `JSON.stringify(...)` string (brittle to key ordering and additive fields).
 - When a request must include a required field (e.g. `fields=Tags`), assert membership (`params.get("fields")?.split(",")).toContain("Tags")`), not exact-string equality, so adding other requested fields later does not break the contract test. Assert visible outcomes over call counts; avoid implementation-detail assertions like `mock.calls.length >= n` when a rendered state already proves the behavior.
 
+## Code-pointer notes
+
+Behavioral details live in code and tests; these pointers exist so they are not reinvented.
+
+- Controlled tvOS draft isolation lives in `src/components/ServerUrlInput.tsx` (and its `__tests__`). It resyncs to the `serverUrl` prop via a during-render reset against a stored committed value (no commit-on-sync `useEffect`) and does not echo the prop back through `onDraftChange`. The parent (`src/app/index.tsx`) owns `state.serverUrl` and keeps its `serverUrlDraftRef` in sync inside its own state-changing handlers (e.g. seeding it on saved-server reconnect), not via a render-time side effect.
+- Natural-end autoplay reads the latest `nextMedia` directly through expo's `useEventListener` (which always invokes the current listener closure) in `src/app/play.tsx`; do not reintroduce a manual `nextMediaRef` sync.
+- `lastActive` is persisted on pause and on unmount (when playback started and did not end naturally), not on every progress tick, in `src/hooks/useVideoPlayer.ts` (covered by `play.test.tsx`). Jellyfin playstate reporting keeps its own 10s `timeUpdate` cadence and must not change; `useVideoPlayer` reads the latest persist callback through a ref so the pause/unmount write captures the current position without re-subscribing each tick.
+
 ## Commands
 
 - Generate typed routes: `npx expo customize tsconfig.json` (produces `.expo/types/router.d.ts`, which `tsconfig.json` includes). `.expo/` is gitignored, so contributors and CI must run this before type checking.
 - Type check: `npx tsc --noEmit` (run the typed-routes generation step first)
 - Run tests: `npm test -- --runInBand`
+- Lint: `npm run lint`
 - Start Expo: `npm start`
 - Prebuild native projects: `npm run prebuild`
 - Prebuild for TV: `npm run prebuild:tv`
@@ -207,5 +230,3 @@ Do not upgrade Jest to 30 without checking `jest-expo` and React Native preset c
 - Route constants use bare typed string literals (e.g. `const PREVIEW_ROUTE = "/preview";`), not `as Href` casts. Their literal type satisfies the generated `Href` union; regenerate `.expo/types` (see Commands) if `tsc` cannot resolve a route literal.
 - Do not move the URL polyfill out of `src/index.ts` unless there is a clear app-wide reason.
 - If you add a new source file, add its tests in a neighboring `__tests__` directory.
-- Update `AGENTS.md` in the same change whenever session, queue, playback, routing, persistence, or other architectural/behavioral contracts change.
-- Run both TypeScript and Jest before handing off changes.
