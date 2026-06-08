@@ -179,7 +179,8 @@ Follow Testing Library/Kent C. Dodds style:
 
 ## Commands
 
-- Type check: `npx tsc --noEmit`
+- Generate typed routes: `npx expo customize tsconfig.json` (produces `.expo/types/router.d.ts`, which `tsconfig.json` includes). `.expo/` is gitignored, so contributors and CI must run this before type checking.
+- Type check: `npx tsc --noEmit` (run the typed-routes generation step first)
 - Run tests: `npm test -- --runInBand`
 - Start Expo: `npm start`
 - Prebuild native projects: `npm run prebuild`
@@ -201,6 +202,7 @@ Do not upgrade Jest to 30 without checking `jest-expo` and React Native preset c
 
 - Keep changes scoped. This repo is intentionally compact.
 - Preserve Expo Router file conventions under `src/app`.
+- Route constants use bare typed string literals (e.g. `const PREVIEW_ROUTE = "/preview";`), not `as Href` casts. Their literal type satisfies the generated `Href` union; regenerate `.expo/types` (see Commands) if `tsc` cannot resolve a route literal.
 - Do not move the URL polyfill out of `src/index.ts` unless there is a clear app-wide reason.
 - If you add a new source file, add its tests in a neighboring `__tests__` directory.
 - Update `AGENTS.md` in the same change whenever session, queue, playback, routing, persistence, or other architectural/behavioral contracts change.

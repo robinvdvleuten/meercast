@@ -1,5 +1,5 @@
 import { StatusBar } from "expo-status-bar";
-import { type Href, Redirect, useRouter } from "expo-router";
+import { Redirect, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -14,7 +14,7 @@ import { useSession } from "../context/session";
 import { styles } from "../styles";
 import { useServerSetup } from "../hooks/useServerSetup";
 
-const PREVIEW_ROUTE = "/preview" as Href;
+const PREVIEW_ROUTE = "/preview";
 
 export default function HomeScreen() {
   const router = useRouter();

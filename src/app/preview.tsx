@@ -1,4 +1,4 @@
-import { type Href, Redirect, useRouter } from "expo-router";
+import { Redirect, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
 import {
@@ -16,8 +16,8 @@ import { useJellyfinClient } from "../hooks/useJellyfinClient";
 import { styles } from "../styles";
 import { errorMessage, log } from "../logger";
 
-const AUTH_ROUTE = "/" as Href;
-const PLAY_ROUTE = "/play" as Href;
+const AUTH_ROUTE = "/";
+const PLAY_ROUTE = "/play";
 
 export default function PreviewScreen() {
   const router = useRouter();

@@ -1,4 +1,4 @@
-import { type Href, Redirect } from "expo-router";
+import { Redirect } from "expo-router";
 import { VideoAirPlayButton, VideoView } from "expo-video";
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Image, Pressable, Text, View } from "react-native";
@@ -15,8 +15,8 @@ import {
 import { useVideoPlayer } from "../hooks/useVideoPlayer";
 import { errorMessage, log } from "../logger";
 
-const AUTH_ROUTE = "/" as Href;
-const PREVIEW_ROUTE = "/preview" as Href;
+const AUTH_ROUTE = "/";
+const PREVIEW_ROUTE = "/preview";
 
 type NextMediaState =
   | { media: CurrentMedia; status: "ready"; sourceItemId: string }
