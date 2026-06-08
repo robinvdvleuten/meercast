@@ -77,10 +77,13 @@ Before changing Jellyfin integration behavior, verify the installed generated SD
 If app code reads optional Jellyfin metadata, the request must explicitly ask for it:
 
 - Reading `Tags` requires `fields: [ItemFields.Tags]`.
+- A server-side `tags` filter selects matching items but does not return `Tags`; request `ItemFields.Tags` on the item-list request that produces the items being inspected when that endpoint supports it.
 - Reading `UserData` requires `enableUserData: true`.
 - Reading preview image metadata requires the relevant image options.
 
-Add request-shape tests whenever a Jellyfin helper depends on optional fields or flags. Ranking tests must not be changed to compensate for missing API metadata.
+When the same endpoint can return optional metadata via `fields` or `enable*` flags, request it there instead of adding a follow-up call just to hydrate that metadata. Follow-up calls remain appropriate for different resources or fields unavailable on the originating endpoint.
+
+Add focused request-shape tests whenever a Jellyfin helper depends on optional fields or flags, and assert the relevant `fields` array when optional fields are required. Ranking tests must not be changed to compensate for missing API metadata.
 
 Startup resume selection has an extra contract:
 

@@ -11,6 +11,7 @@ import type {
   ItemsApiGetItemsRequest,
   ItemsApiGetResumeItemsRequest,
 } from "@jellyfin/sdk/lib/generated-client/api/items-api";
+import { ItemFields } from "@jellyfin/sdk/lib/generated-client/models/item-fields";
 import type { MediaInfoApiGetPostedPlaybackInfoRequest } from "@jellyfin/sdk/lib/generated-client/api/media-info-api";
 import { getImageApi } from "@jellyfin/sdk/lib/utils/api/image-api";
 import { getItemsApi } from "@jellyfin/sdk/lib/utils/api/items-api";
@@ -57,6 +58,12 @@ jest.mock("@jellyfin/sdk/lib/utils/api/image-api", () => ({
 
 jest.mock("@jellyfin/sdk/lib/utils/api/items-api", () => ({
   getItemsApi: jest.fn(),
+}));
+
+jest.mock("@jellyfin/sdk/lib/generated-client/models/item-fields", () => ({
+  ItemFields: {
+    Tags: "Tags",
+  },
 }));
 
 jest.mock("@jellyfin/sdk/lib/utils/api/media-info-api", () => ({
@@ -528,6 +535,7 @@ it("resolves the ranked next meercast-tagged playback source", async () => {
     enableImages: true,
     enableImageTypes: ["Primary", "Backdrop"],
     enableUserData: true,
+    fields: [ItemFields.Tags],
     imageTypeLimit: 1,
     includeItemTypes: ["Movie", "Episode", "Video", "MusicVideo", "Trailer"],
     limit: 25,
@@ -798,26 +806,6 @@ it("uses the first partially watched tagged resume item for startup", async () =
         {
           Id: "not-tagged",
           Name: "Not Tagged",
-          Type: "Episode",
-          UserData: { PlaybackPositionTicks: 120_000_000 },
-        },
-        {
-          Id: "item-2",
-          Name: "Resume Feature",
-          SeriesId: "show-2",
-          SeriesName: "Resume Show",
-          Type: "Episode",
-          UserData: { PlaybackPositionTicks: 180_000_000 },
-        },
-      ],
-    },
-  });
-  getItems.mockResolvedValueOnce({
-    data: {
-      Items: [
-        {
-          Id: "not-tagged",
-          Name: "Not Tagged",
           Tags: ["other"],
           Type: "Episode",
           UserData: { PlaybackPositionTicks: 120_000_000 },
@@ -846,6 +834,7 @@ it("uses the first partially watched tagged resume item for startup", async () =
     enableImages: true,
     enableImageTypes: ["Primary", "Backdrop"],
     enableUserData: true,
+    fields: [ItemFields.Tags],
     imageTypeLimit: 1,
     includeItemTypes: ["Movie", "Episode", "Video", "MusicVideo", "Trailer"],
     limit: 25,
@@ -858,14 +847,6 @@ it("uses the first partially watched tagged resume item for startup", async () =
 
   expect(request?.sortBy).toBeUndefined();
   expect(request?.sortOrder).toBeUndefined();
-  expect(getItems).toHaveBeenNthCalledWith(
-    1,
-    expect.objectContaining({
-      ids: ["not-tagged", "item-2"],
-      includeItemTypes: ["Movie", "Episode", "Video", "MusicVideo", "Trailer"],
-      userId: "user-1",
-    }),
-  );
 });
 
 it("ignores resume items without a partial playback position", async () => {

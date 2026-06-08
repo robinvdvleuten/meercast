@@ -4,6 +4,7 @@ import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models/base
 import type { BaseItemKind } from "@jellyfin/sdk/lib/generated-client/models/base-item-kind";
 import type { DeviceProfile } from "@jellyfin/sdk/lib/generated-client/models/device-profile";
 import type { ImageType } from "@jellyfin/sdk/lib/generated-client/models/image-type";
+import { ItemFields } from "@jellyfin/sdk/lib/generated-client/models/item-fields";
 import type { MediaType } from "@jellyfin/sdk/lib/generated-client/models/media-type";
 import type { PlayMethod } from "@jellyfin/sdk/lib/generated-client/models/play-method";
 import type { PlaybackProgressInfo } from "@jellyfin/sdk/lib/generated-client/models/playback-progress-info";
@@ -306,6 +307,7 @@ async function getTaggedVideoQueuePage(
     enableUserData: true,
     enableImages: true,
     enableImageTypes: PREVIEW_IMAGE_TYPES,
+    fields: [ItemFields.Tags],
     imageTypeLimit: 1,
     limit: NEXT_TAGGED_VIDEO_LOOKUP_LIMIT,
     mediaTypes: VIDEO_MEDIA_TYPES,
@@ -325,33 +327,10 @@ async function getResumeVideoPage(
     enableImages: true,
     enableImageTypes: PREVIEW_IMAGE_TYPES,
     enableUserData: true,
+    fields: [ItemFields.Tags],
     imageTypeLimit: 1,
     includeItemTypes: MEERCAST_VIDEO_ITEM_TYPES,
     limit: RESUME_ITEMS_LOOKUP_LIMIT,
-    mediaTypes: VIDEO_MEDIA_TYPES,
-    userId,
-  });
-
-  return (data.Items ?? []).map(toTaggedVideoItem);
-}
-
-async function getItemsById(
-  api: JellyfinApi,
-  userId: string,
-  itemIds: string[],
-): Promise<TaggedVideoItem[]> {
-  if (!itemIds.length) {
-    return [];
-  }
-
-  const { data } = await getItemsApi(api).getItems({
-    enableUserData: true,
-    enableImages: true,
-    enableImageTypes: PREVIEW_IMAGE_TYPES,
-    ids: itemIds,
-    imageTypeLimit: 1,
-    includeItemTypes: MEERCAST_VIDEO_ITEM_TYPES,
-    limit: itemIds.length,
     mediaTypes: VIDEO_MEDIA_TYPES,
     userId,
   });
@@ -389,31 +368,18 @@ export async function findFirstResumableTaggedVideo(
   tag = "meercast",
 ): Promise<TaggedVideoItem | null> {
   const resumeItems = await getResumeVideoPage(api, userId);
-  const partialResumeItemIds = resumeItems.flatMap((item) =>
-    item.Id && isPartiallyWatched(item) ? [item.Id] : [],
-  );
-  const resumeItemsWithTags = await getItemsById(
-    api,
-    userId,
-    partialResumeItemIds,
-  );
-  const resumeItemsWithTagsById = new Map(
-    resumeItemsWithTags.flatMap((item) => (item.Id ? [[item.Id, item]] : [])),
-  );
 
   for (const item of resumeItems) {
     if (!item.Id || !isPartiallyWatched(item)) {
       continue;
     }
 
-    const taggedItem = resumeItemsWithTagsById.get(item.Id) ?? item;
-
-    if (hasTag(taggedItem, tag)) {
+    if (hasTag(item, tag)) {
       log.info("jellyfin.resume_tagged_item_selected", {
-        itemId: taggedItem.Id,
+        itemId: item.Id,
         userId,
       });
-      return taggedItem;
+      return item;
     }
   }
 
