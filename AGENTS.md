@@ -64,6 +64,31 @@ Jellyfin SDK notes:
 - Quick Connect is a device-login flow, not a public-user API parameter; selected-user matching is app-level validation.
 - Keep server setup UI state and polling orchestration in `src/hooks/useServerSetup.ts`; route components should primarily render state and dispatch actions.
 
+## Jellyfin API/SDK Verification
+
+Before changing Jellyfin integration behavior, verify the installed generated SDK contract instead of relying on memory, endpoint comments, or observed UI behavior:
+
+1. Inspect the generated request type for the endpoint being called.
+2. Inspect the generated model type for every response field being read.
+3. Inspect generated enums such as `ItemFields` instead of trusting endpoint comment option lists.
+4. Check generated request serialization when field/query behavior is unclear.
+5. Treat generated endpoint comments as incomplete unless confirmed by the types, enums, or serialized request shape.
+
+If app code reads optional Jellyfin metadata, the request must explicitly ask for it:
+
+- Reading `Tags` requires `fields: [ItemFields.Tags]`.
+- Reading `UserData` requires `enableUserData: true`.
+- Reading preview image metadata requires the relevant image options.
+
+Add request-shape tests whenever a Jellyfin helper depends on optional fields or flags. Ranking tests must not be changed to compensate for missing API metadata.
+
+Startup resume selection has an extra contract:
+
+- Jellyfin Continue Watching is the first startup source for partially watched `meercast` items.
+- Resume item tag validation must explicitly request `ItemFields.Tags`.
+- Do not invent parent, series, or inherited tag fallback behavior unless explicitly requested and documented.
+- If a live mismatch happens, first compare the selected item id, source endpoint, requested fields, and returned metadata before changing ranking logic.
+
 ## Playback Architecture And Queue
 
 Playback is local video playback through `expo-video`. Keep preview screens lightweight: preview metadata should not create a player, preflight HLS, or report Jellyfin playstate.
