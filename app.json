@@ -1,6 +1,7 @@
 {
   "expo": {
     "name": "Meercast",
+    "owner": "webstronauts",
     "version": "0.0.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
@@ -8,7 +9,10 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.meercast"
+      "bundleIdentifier": "com.meercast",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -29,6 +33,12 @@
     "experiments": {
       "reactCompiler": true,
       "typedRoutes": true
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "86096fc4-8580-49bc-abee-4f445b68f6bb"
+      }
     }
   }
 }
