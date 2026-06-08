@@ -694,6 +694,45 @@ it("surfaces a saved-user activation failure", async () => {
   );
 });
 
+it("clears a stored session whose user map key does not match the user id", async () => {
+  mockSecureStoreGetItemAsync.mockResolvedValueOnce(
+    JSON.stringify({
+      activeUserId: "user-1",
+      serverUrl: "http://jellyfin.local:8096",
+      users: {
+        "user-1": {
+          accessToken: "stored-token",
+          queue: {
+            lastCompletedItemId: null,
+            lastCompletedSeriesId: null,
+            updatedAt: null,
+          },
+          user: { Id: "user-2", Name: "Mismatch" },
+        },
+      },
+    }),
+  );
+
+  renderWithSessionRestore(
+    <>
+      <HomeScreen />
+      <SessionProbe />
+    </>,
+  );
+
+  await waitFor(() => {
+    expect(mockSecureStoreDeleteItemAsync).toHaveBeenCalledWith(
+      "meercast.jellyfin.session",
+    );
+  });
+  expect(screen.getByText("No session")).toBeTruthy();
+  expect(mockRouter.replace).not.toHaveBeenCalledWith("/preview");
+  expect(mockConsoleWarn).toHaveBeenCalledWith(
+    "[meercast]",
+    "session.restore_invalid_store_deleted",
+  );
+});
+
 it("clears a corrupted stored session payload on restore", async () => {
   mockSecureStoreGetItemAsync.mockResolvedValueOnce("{not json");
 

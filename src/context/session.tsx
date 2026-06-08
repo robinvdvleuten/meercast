@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import * as SecureStore from "expo-secure-store";
+import * as v from "valibot";
 
 import { createJellyfinApi, type JellyfinApi } from "../jellyfin/client";
 import { errorMessage, log } from "../logger";
@@ -107,98 +108,43 @@ function normalizeQueue(queue: JellyfinQueue): JellyfinQueue {
   };
 }
 
-function isJellyfinQueue(value: unknown): value is JellyfinQueue {
-  if (!value || typeof value !== "object") {
-    return false;
-  }
+const NonEmptyStringSchema = v.pipe(v.string(), v.minLength(1));
+const NullableStringSchema = v.optional(v.nullable(v.string()));
 
-  const candidate = value as Partial<JellyfinQueue>;
+const JellyfinSessionUserSchema = v.object({
+  Id: NonEmptyStringSchema,
+  Name: NullableStringSchema,
+});
 
-  return (
-    (candidate.lastActiveItemId === undefined ||
-      candidate.lastActiveItemId === null ||
-      typeof candidate.lastActiveItemId === "string") &&
-    (candidate.lastActiveSeriesId === undefined ||
-      candidate.lastActiveSeriesId === null ||
-      typeof candidate.lastActiveSeriesId === "string") &&
-    (candidate.lastActiveUpdatedAt === undefined ||
-      candidate.lastActiveUpdatedAt === null ||
-      typeof candidate.lastActiveUpdatedAt === "string") &&
-    (candidate.lastCompletedItemId === undefined ||
-      candidate.lastCompletedItemId === null ||
-      typeof candidate.lastCompletedItemId === "string") &&
-    (candidate.lastCompletedSeriesId === undefined ||
-      candidate.lastCompletedSeriesId === null ||
-      typeof candidate.lastCompletedSeriesId === "string") &&
-    (candidate.updatedAt === undefined ||
-      candidate.updatedAt === null ||
-      typeof candidate.updatedAt === "string")
-  );
-}
+const JellyfinQueueSchema = v.object({
+  lastActiveItemId: NullableStringSchema,
+  lastActiveSeriesId: NullableStringSchema,
+  lastActiveUpdatedAt: NullableStringSchema,
+  lastCompletedItemId: NullableStringSchema,
+  lastCompletedSeriesId: NullableStringSchema,
+  updatedAt: NullableStringSchema,
+});
 
-function isJellyfinSessionUser(value: unknown): value is JellyfinSessionUser {
-  if (!value || typeof value !== "object") {
-    return false;
-  }
+const PersistedJellyfinUserSessionSchema = v.object({
+  accessToken: NonEmptyStringSchema,
+  queue: JellyfinQueueSchema,
+  user: JellyfinSessionUserSchema,
+});
 
-  const candidate = value as Partial<JellyfinSessionUser>;
-
-  return (
-    typeof candidate.Id === "string" &&
-    candidate.Id.length > 0 &&
-    (candidate.Name === undefined ||
-      candidate.Name === null ||
-      typeof candidate.Name === "string")
-  );
-}
-
-function isPersistedUserSession(
-  value: unknown,
-): value is PersistedJellyfinUserSession {
-  if (!value || typeof value !== "object") {
-    return false;
-  }
-
-  const candidate = value as Partial<PersistedJellyfinUserSession>;
-
-  return (
-    typeof candidate.accessToken === "string" &&
-    candidate.accessToken.length > 0 &&
-    isJellyfinQueue(candidate.queue) &&
-    isJellyfinSessionUser(candidate.user)
-  );
-}
-
-function isPersistedJellyfinSessionStore(
-  value: unknown,
-): value is PersistedJellyfinSessionStore {
-  if (!value || typeof value !== "object") {
-    return false;
-  }
-
-  const candidate = value as Partial<PersistedJellyfinSessionStore>;
-
-  if (
-    typeof candidate.serverUrl !== "string" ||
-    candidate.serverUrl.length === 0 ||
-    (candidate.activeUserId !== null &&
-      candidate.activeUserId !== undefined &&
-      typeof candidate.activeUserId !== "string") ||
-    !candidate.users ||
-    typeof candidate.users !== "object" ||
-    Array.isArray(candidate.users)
-  ) {
-    return false;
-  }
-
-  return Object.entries(candidate.users).every(
-    ([userId, userSession]) =>
-      typeof userId === "string" &&
-      userId.length > 0 &&
-      isPersistedUserSession(userSession) &&
-      userSession.user.Id === userId,
-  );
-}
+const PersistedJellyfinSessionStoreSchema = v.pipe(
+  v.object({
+    activeUserId: v.nullable(v.string()),
+    serverUrl: NonEmptyStringSchema,
+    users: v.record(NonEmptyStringSchema, PersistedJellyfinUserSessionSchema),
+  }),
+  v.check(
+    (store) =>
+      Object.entries(store.users).every(
+        ([userId, userSession]) => userSession.user.Id === userId,
+      ),
+    "Persisted user map key must match the user id.",
+  ),
+);
 
 function createSession(
   serverUrl: string,
@@ -345,7 +291,12 @@ export function SessionProvider({
           return;
         }
 
-        if (!isPersistedJellyfinSessionStore(parsedSession)) {
+        const validation = v.safeParse(
+          PersistedJellyfinSessionStoreSchema,
+          parsedSession,
+        );
+
+        if (!validation.success) {
           await SecureStore.deleteItemAsync(SESSION_STORAGE_KEY);
           log.warn("session.restore_invalid_store_deleted");
 
@@ -355,22 +306,22 @@ export function SessionProvider({
           return;
         }
 
-        publishPersistedStore(parsedSession);
+        const store = parsedSession as PersistedJellyfinSessionStore;
 
-        const activeUserSession = getActiveUserSession(parsedSession);
+        publishPersistedStore(store);
+
+        const activeUserSession = getActiveUserSession(store);
 
         if (activeUserSession) {
           setQueueState(normalizeQueue(activeUserSession.queue));
-          setSessionState(
-            createSession(parsedSession.serverUrl, activeUserSession),
-          );
+          setSessionState(createSession(store.serverUrl, activeUserSession));
           log.info("session.restore_active_user", {
-            savedUserCount: Object.keys(parsedSession.users).length,
+            savedUserCount: Object.keys(store.users).length,
             userId: activeUserSession.user.Id,
           });
         } else {
           log.info("session.restore_saved_users", {
-            savedUserCount: Object.keys(parsedSession.users).length,
+            savedUserCount: Object.keys(store.users).length,
           });
         }
 

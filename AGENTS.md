@@ -45,6 +45,8 @@ Authentication is persisted with Expo SecureStore as a server-scoped multi-user 
 6. Do not persist current media, full queues, playback URLs, or playback state.
 7. Do not add backwards compatibility or migrations for old persisted session shapes unless explicitly requested.
 
+The restored payload is validated with a `valibot` schema (`PersistedJellyfinSessionStoreSchema`) rather than hand-rolled type guards. The schema enforces a non-empty `serverUrl` and `accessToken`, nullable `activeUserId`, lightweight nullable queue fields, and the cross-field invariant that each `users` map key equals its `userSession.user.Id`. On any parse failure (corrupt JSON or invalid shape) the stored key is deleted and the app lands on "No session" with no migration. Validation does not transform the payload: the original parsed object is hydrated after a successful `safeParse`.
+
 `Switch user` clears active runtime session/media and returns to auth while preserving saved users. Selecting a saved user activates immediately without Quick Connect. Selecting an unsaved public user still requires Quick Connect once. `Change server` is destructive for the device: it clears all saved users, active session, queue context, media, and setup state.
 
 The session-clear helpers (`clearActiveSession`, `clearAllSessions`) swallow-and-log SecureStore unavailability rather than throwing, so callers can fire them without a floating rejection. They always perform the in-memory clear unconditionally.
@@ -192,6 +194,8 @@ For Jest on Expo SDK 56, keep versions aligned with the current setup:
 - `@react-native/jest-preset@0.85`
 
 Do not upgrade Jest to 30 without checking `jest-expo` and React Native preset compatibility first.
+
+`valibot` is the only added runtime dependency. It validates the persisted session store on restore (`src/context/session.tsx`). It is small and tree-shakeable; keep persisted-data validation behind its schema rather than reintroducing hand-rolled type guards.
 
 ## Editing Guidance
 

@@ -27,7 +27,8 @@
     "react-native": "npm:react-native-tvos@0.85-stable",
     "react-native-safe-area-context": "~5.7.0",
     "react-native-screens": "~4.25.2",
-    "react-native-url-polyfill": "~3.0.0"
+    "react-native-url-polyfill": "~3.0.0",
+    "valibot": "^1.4.1"
   },
   "devDependencies": {
     "@react-native/jest-preset": "^0.85.3",
