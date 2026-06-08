@@ -158,7 +158,11 @@ Follow Testing Library/Kent C. Dodds style:
 - Test observable behavior, not implementation details.
 - Prefer `screen.getByText`, `screen.findByText`, and role/name queries where available.
 - Use `userEvent` for user interactions.
-- Mock network/SDK boundaries; do not hit the real Jellyfin demo server from unit tests.
+- Never hit the real Jellyfin demo server from unit tests.
+- Mock at the right altitude per layer:
+  - `src/jellyfin/__tests__/client.test.ts` mocks the HTTP boundary with `axios-mock-adapter` bound to the real SDK `Api` (`api.axiosInstance`, built via `createJellyfinApi`). Exercise the real `@jellyfin/sdk` and `createClient`; do not stub `@jellyfin/sdk` helper functions (`getItemsApi`, `getMediaInfoApi`, etc.). Assert the wire contract from `mock.history` (e.g. request query params such as `fields=Tags` and `enableUserData=true`, and posted playstate/PlaybackInfo bodies). Type response fixtures against the generated SDK models (`Partial<BaseItemDto>[]`, `PlaybackInfoResponse`) so response-shape regressions fail at compile time. Use `onNoMatch: "throwException"` so unhandled requests fail loudly.
+  - App/route tests (`src/app/__tests__/*`) mock the `createClient` module seam via `src/app/__tests__/utils.tsx`, not the HTTP layer. That is the correct altitude for UI behavior.
+- Loading the real SDK in `client.test.ts` requires `@jellyfin/sdk` (ESM) to be transformed; it is whitelisted in the `transformIgnorePatterns` override in `package.json`. Keep that override in sync with the `jest-expo` preset defaults.
 - Keep component tests focused on visible states: server editing, loading, user list, Quick Connect code/polling, success, failure, retry/change server, cancel, timeout, and mismatch.
 - For tvOS interactions, assert remote-focus props on controls where behavior depends on focusability, and cover controlled native `TextInput` draft behavior when editing state is intentionally isolated to prevent rerender glitches.
 
