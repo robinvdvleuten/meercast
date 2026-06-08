@@ -47,6 +47,8 @@ Authentication is persisted with Expo SecureStore as a server-scoped multi-user 
 
 `Switch user` clears active runtime session/media and returns to auth while preserving saved users. Selecting a saved user activates immediately without Quick Connect. Selecting an unsaved public user still requires Quick Connect once. `Change server` is destructive for the device: it clears all saved users, active session, queue context, media, and setup state.
 
+The session-clear helpers (`clearActiveSession`, `clearAllSessions`) swallow-and-log SecureStore unavailability rather than throwing, so callers can fire them without a floating rejection. They always perform the in-memory clear unconditionally.
+
 Do not add media browsing, library fetching, native prebuild changes, or new persistence surfaces unless explicitly requested.
 
 ## tvOS Interaction Requirements

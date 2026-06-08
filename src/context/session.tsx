@@ -473,7 +473,18 @@ export function SessionProvider({
       return;
     }
 
-    await requireSecureStore();
+    if (!isSecureStoreAvailableRef.current) {
+      const isAvailable = await isSecureStoreAvailable();
+
+      isSecureStoreAvailableRef.current = isAvailable;
+
+      if (!isAvailable) {
+        setRestoreError(SECURE_STORE_UNAVAILABLE_MESSAGE);
+        log.warn("session.clear_active_secure_store_unavailable");
+        return;
+      }
+    }
+
     await writePersistedStore({
       ...store,
       activeUserId: null,
@@ -481,7 +492,7 @@ export function SessionProvider({
     log.info("session.cleared_active", {
       savedUserCount: Object.keys(store.users).length,
     });
-  }, [requireSecureStore, writePersistedStore]);
+  }, [writePersistedStore]);
 
   const clearAllSessions = useCallback(async () => {
     setSessionState(null);
