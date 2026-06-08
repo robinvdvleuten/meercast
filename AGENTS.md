@@ -23,6 +23,7 @@ This is a small Expo Router React Native app using Expo SDK 56, React 19.2, and 
 - `src/jellyfin/__tests__/` contains Jellyfin helper tests.
 - `assets/` contains Expo icons and splash assets.
 - `app.json` contains Expo config, including Expo Router and TV config plugins.
+- `src/app/_layout.tsx` is the root route layout (`SessionProvider > MediaProvider > Slot`) and also exports a route `ErrorBoundary` that renders a minimal fallback and logs `app.error_boundary` via `src/logger.ts` (console-only, redacted). It must not change routing/persistence behavior.
 
 ## Current Jellyfin Scope
 
