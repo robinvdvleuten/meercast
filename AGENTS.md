@@ -24,6 +24,8 @@ These rules are enforced mechanically; do not restate them as prose elsewhere. C
   - Jellyfin SDK imports are confined to `src/jellyfin/**` (`no-restricted-imports`). App code consumes the client via the factory/hook described under Domain contracts.
   - No direct `console` use outside `src/logger.ts` (`no-console`). Log through `src/logger.ts`.
   - React hook rules (`react-hooks`, including `exhaustive-deps`).
+  - Type-aware rules run through the `@typescript-eslint` project service (`projectService: true`, bound to `tsconfig.json`). No unnecessary type assertions (`@typescript-eslint/no-unnecessary-type-assertion`), which covers redundant `as` / `as Href` casts. Any new `.ts`/`.tsx` file must be reachable from `tsconfig.json` includes or lint fails with a project-service parse error.
+  - Testing Library hygiene in `**/__tests__/**` (`eslint-plugin-testing-library`): `screen` queries, awaited async queries/utils, `findBy` over `waitFor`+`getBy`, no debugging utilities, and single-assertion `waitFor`.
   - Prettier formatting and import wrapping.
 - Type check (`npx tsc --noEmit`): types and Expo typed routes. Regenerate `.expo/types` first (see Commands).
 - Tests (`npm test -- --runInBand`): behavior via Jest and React Native Testing Library.
@@ -227,6 +229,6 @@ Do not upgrade Jest to 30 without checking `jest-expo` and React Native preset c
 
 - Keep changes scoped. This repo is intentionally compact.
 - Preserve Expo Router file conventions under `src/app`.
-- Route constants use bare typed string literals (e.g. `const PREVIEW_ROUTE = "/preview";`), not `as Href` casts. Their literal type satisfies the generated `Href` union; regenerate `.expo/types` (see Commands) if `tsc` cannot resolve a route literal.
+- Route constants use bare typed string literals (e.g. `const PREVIEW_ROUTE = "/preview";`), not `as Href` casts (unnecessary casts are lint-enforced; see Enforced by tooling). Their literal type satisfies the generated `Href` union; regenerate `.expo/types` (see Commands) if `tsc` cannot resolve a route literal.
 - Do not move the URL polyfill out of `src/index.ts` unless there is a clear app-wide reason.
 - If you add a new source file, add its tests in a neighboring `__tests__` directory.

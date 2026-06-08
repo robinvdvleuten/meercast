@@ -18,12 +18,13 @@ updates:
           - "eslint"
           - "eslint-*"
           - "prettier"
+          - "typescript-eslint"
       test:
         patterns:
-          - "jest"
           - "@react-native/jest-preset"
           - "@testing-library/*"
           - "@types/jest"
+          - "jest"
     ignore:
       # Ignore major updates of linting and testing libraries, 
       # as they probably require some additional code changes.

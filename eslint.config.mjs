@@ -2,6 +2,8 @@
 import { defineConfig } from "eslint/config";
 import expoConfig from "eslint-config-expo/flat.js";
 import eslintPluginPrettierRecommended from "eslint-plugin-prettier/recommended";
+import testingLibrary from "eslint-plugin-testing-library";
+import tseslint from "typescript-eslint";
 
 export default defineConfig([
   {
@@ -9,6 +11,36 @@ export default defineConfig([
   },
   expoConfig,
   eslintPluginPrettierRecommended,
+  {
+    // Type-aware linting via typescript-eslint; the project service resolves
+    // files through tsconfig.json (which includes all .ts/.tsx).
+    files: ["**/*.ts", "**/*.tsx"],
+    languageOptions: {
+      parser: tseslint.parser,
+      parserOptions: {
+        projectService: true,
+        tsconfigRootDir: import.meta.dirname,
+      },
+    },
+    rules: {
+      "@typescript-eslint/no-unnecessary-type-assertion": "error",
+    },
+  },
+  {
+    files: ["**/__tests__/**"],
+    plugins: { "testing-library": testingLibrary },
+    rules: {
+      "testing-library/await-async-queries": "error",
+      "testing-library/await-async-utils": "error",
+      "testing-library/no-await-sync-queries": "error",
+      "testing-library/no-debugging-utils": "error",
+      "testing-library/no-manual-cleanup": "error",
+      "testing-library/prefer-find-by": "error",
+      "testing-library/prefer-screen-queries": "error",
+      "testing-library/no-wait-for-multiple-assertions": "error",
+      "testing-library/no-wait-for-side-effects": "error",
+    },
+  },
   {
     rules: {
       "no-console": "error",
