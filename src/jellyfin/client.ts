@@ -4,7 +4,7 @@ import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models/base
 import type { BaseItemKind } from "@jellyfin/sdk/lib/generated-client/models/base-item-kind";
 import type { DeviceProfile } from "@jellyfin/sdk/lib/generated-client/models/device-profile";
 import type { ImageType } from "@jellyfin/sdk/lib/generated-client/models/image-type";
-import type { ItemFields } from "@jellyfin/sdk/lib/generated-client/models/item-fields";
+import { ItemFields } from "@jellyfin/sdk/lib/generated-client/models/item-fields";
 import type { MediaType } from "@jellyfin/sdk/lib/generated-client/models/media-type";
 import type { PlayMethod } from "@jellyfin/sdk/lib/generated-client/models/play-method";
 import type { PlaybackProgressInfo } from "@jellyfin/sdk/lib/generated-client/models/playback-progress-info";
@@ -23,7 +23,10 @@ import { getSystemApi } from "@jellyfin/sdk/lib/utils/api/system-api";
 import { getUserApi } from "@jellyfin/sdk/lib/utils/api/user-api";
 import Constants from "expo-constants";
 
-import { rankPlaybackCandidates } from "../playback/PlaybackCandidateRanker";
+import {
+  rankPlaybackCandidates,
+  type PlaybackCandidate,
+} from "../playback/PlaybackCandidateRanker";
 import { log } from "../logger";
 
 const DEVELOPMENT_DEVICE_ID = "meercast-demo-device";
@@ -129,7 +132,7 @@ const MEERCAST_ITEM_REQUEST = {
   enableImages: true,
   enableImageTypes: PREVIEW_IMAGE_TYPES,
   enableUserData: true,
-  fields: ["Tags" as ItemFields],
+  fields: [ItemFields.Tags],
   imageTypeLimit: 1,
   includeItemTypes: MEERCAST_VIDEO_ITEM_TYPES,
   mediaTypes: VIDEO_MEDIA_TYPES,
@@ -281,16 +284,9 @@ function toTaggedVideoItem(item: BaseItemDto): TaggedVideoItem {
   };
 }
 
-function toPlaybackCandidate(item: TaggedVideoItem):
-  | (RankedMeercastCandidate & {
-      airDate?: string | null;
-      id: string;
-      lastPlayedDate?: string | null;
-      playbackPositionTicks?: number | null;
-      seriesId?: string | null;
-      sequenceTags?: string[] | null;
-    })
-  | null {
+function toPlaybackCandidate(
+  item: TaggedVideoItem,
+): (RankedMeercastCandidate & PlaybackCandidate) | null {
   if (!item.Id) {
     return null;
   }
