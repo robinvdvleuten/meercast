@@ -10,6 +10,7 @@ import {
   getPublicUsersMock,
   getServerInfoMock,
   MediaProbe,
+  mockConsoleError,
   mockConsoleLog,
   mockConsoleWarn,
   mockRouter,
@@ -617,4 +618,101 @@ it("shows Quick Connect start errors", async () => {
   expect(
     await screen.findByText("Quick Connect is not enabled on this server."),
   ).toBeTruthy();
+});
+
+it("fails Quick Connect when Jellyfin returns no access token", async () => {
+  jest.useFakeTimers();
+  const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+
+  authenticateQuickConnectMock.mockResolvedValueOnce({
+    AccessToken: undefined,
+    User: { Id: "user-1", Name: "Alex" },
+  });
+
+  renderHomeScreen();
+  await user.press(screen.getByRole("button", { name: "Connect" }));
+  await user.press(await screen.findByText("Alex"));
+
+  await act(async () => {
+    jest.advanceTimersByTime(2_000);
+  });
+
+  expect(
+    await screen.findByText("Jellyfin did not return an access token."),
+  ).toBeTruthy();
+  expect(clearAccessTokenMock).toHaveBeenCalledWith(api);
+  expect(mockRouter.replace).not.toHaveBeenCalledWith("/preview");
+  expect(mockConsoleError).toHaveBeenCalledWith(
+    "[meercast]",
+    "quick_connect.missing_access_token",
+    expect.objectContaining({ userId: "[redacted]" }),
+  );
+});
+
+it("surfaces a saved-user activation failure", async () => {
+  const user = userEvent.setup();
+
+  mockSecureStoreGetItemAsync.mockResolvedValueOnce(
+    JSON.stringify({
+      activeUserId: null,
+      serverUrl: "http://jellyfin.local:8096",
+      users: {
+        "user-1": {
+          accessToken: "stored-token",
+          queue: {
+            lastCompletedItemId: null,
+            lastCompletedSeriesId: null,
+            updatedAt: null,
+          },
+          user: { Id: "user-1", Name: "Alex" },
+        },
+      },
+    }),
+  );
+  mockSecureStoreSetItemAsync
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(new Error("Keychain write failed"));
+
+  renderWithSessionRestore(
+    <>
+      <HomeScreen />
+      <SessionProbe />
+    </>,
+  );
+
+  await user.press(await screen.findByText("Alex"));
+
+  expect(
+    await screen.findByText("Unable to securely store the Jellyfin session."),
+  ).toBeTruthy();
+  expect(screen.getByText("No session")).toBeTruthy();
+  expect(mockRouter.replace).not.toHaveBeenCalledWith("/preview");
+  expect(mockConsoleError).toHaveBeenCalledWith(
+    "[meercast]",
+    "setup.saved_user_activation_failed",
+    expect.objectContaining({ userId: "[redacted]" }),
+  );
+});
+
+it("clears a corrupted stored session payload on restore", async () => {
+  mockSecureStoreGetItemAsync.mockResolvedValueOnce("{not json");
+
+  renderWithSessionRestore(
+    <>
+      <HomeScreen />
+      <SessionProbe />
+    </>,
+  );
+
+  await waitFor(() => {
+    expect(mockSecureStoreDeleteItemAsync).toHaveBeenCalledWith(
+      "meercast.jellyfin.session",
+    );
+  });
+  expect(screen.getByText("No session")).toBeTruthy();
+  expect(mockRouter.replace).not.toHaveBeenCalledWith("/preview");
+  expect(mockConsoleWarn).toHaveBeenCalledWith(
+    "[meercast]",
+    "session.restore_invalid_json_deleted",
+  );
 });
