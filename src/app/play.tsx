@@ -1,6 +1,6 @@
 import { type Href, useRouter } from "expo-router";
 import { VideoAirPlayButton, VideoView } from "expo-video";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Image, Pressable, Text, View } from "react-native";
 
 import { useMedia } from "../context/media";
@@ -273,25 +273,19 @@ function ResolvedPlaybackPlayer({
   onPlayNext: (media: CurrentMedia) => void;
   playbackSource: PlaybackSource;
 }) {
-  const nextMediaRef = useRef<CurrentMedia | null>(nextMedia);
-
-  useEffect(() => {
-    nextMediaRef.current = nextMedia;
-  }, [nextMedia]);
-
   const { isNearEnd, player } = useVideoPlayer({
     client,
     media: playbackSource,
     onNaturalEnd: () => {
       onNaturalEnd(media);
 
-      if (nextMediaRef.current) {
+      if (nextMedia) {
         log.info("play.natural_end_autoplay_next", {
-          itemId: nextMediaRef.current.itemId,
-          seriesId: nextMediaRef.current.seriesId,
+          itemId: nextMedia.itemId,
+          seriesId: nextMedia.seriesId,
           sourceItemId: media.itemId,
         });
-        onPlayNext(nextMediaRef.current);
+        onPlayNext(nextMedia);
       }
     },
     onPlaybackProgress: (positionSeconds) => {

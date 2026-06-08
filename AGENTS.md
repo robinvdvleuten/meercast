@@ -119,7 +119,7 @@ Expected queue behavior:
 - If neither Continue Watching nor `lastActive` yields a valid item, use the ranked startup policy.
 - After naturally finishing an episode, startup preview should prefer a different series.
 - The same series remains a fallback when no better candidate exists.
-- Up Next and natural-end autoplay use the same ranked next candidate.
+- Up Next and natural-end autoplay use the same ranked next candidate. Natural-end autoplay reads the latest `nextMedia` directly through expo's `useEventListener` (which always invokes the current listener closure); do not reintroduce a manual `nextMediaRef` sync.
 - Do not use Jellyfin Next Up endpoints, random shuffle, remote-control playback, or full queue persistence unless explicitly requested.
 
 Persisted `lastActive` is not current media. It stores only lightweight per-user ids and timestamps, never playback URLs, full media metadata, positions, or artwork. Only partially watched playback may set `lastActive`; natural end clears it for that item.
