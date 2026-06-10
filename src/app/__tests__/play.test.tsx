@@ -18,6 +18,7 @@ import {
   mockVideoSetCurrentTime,
   nextMedia,
   nextPlaybackSource,
+  persistedUserSession,
   reportPlaybackProgressMock,
   reportPlaybackStartedMock,
   reportPlaybackStoppedMock,
@@ -25,6 +26,8 @@ import {
   renderWithSession,
   renderWithSessionRestore,
   resetAppRouteMocks,
+  storedPersistedSession,
+  TEST_QUEUE_TIMESTAMP,
 } from "./utils";
 import PlayScreen from "../play";
 
@@ -247,31 +250,24 @@ it("autoplays next media when the current video ends before the next lookup reso
 
 it("persists last completed queue context when the video ends naturally", async () => {
   mockSecureStoreGetItemAsync.mockResolvedValueOnce(
-    JSON.stringify({
-      activeUserId: "user-1",
-      serverUrl: "http://jellyfin.local:8096",
+    storedPersistedSession({
       users: {
-        "user-1": {
-          accessToken: "stored-token",
+        "user-1": persistedUserSession({
           queue: {
             lastActiveItemId: "item-1",
             lastActiveSeriesId: "show-1",
-            lastActiveUpdatedAt: "2026-06-05T12:00:00.000Z",
-            lastCompletedItemId: null,
-            lastCompletedSeriesId: null,
-            updatedAt: null,
+            lastActiveUpdatedAt: TEST_QUEUE_TIMESTAMP,
           },
-          user: { Id: "user-1", Name: "Alex" },
-        },
-        "user-2": {
+        }),
+        "user-2": persistedUserSession({
           accessToken: "sam-token",
           queue: {
             lastCompletedItemId: "sam-item",
             lastCompletedSeriesId: "sam-show",
-            updatedAt: "2026-06-05T12:00:00.000Z",
+            updatedAt: TEST_QUEUE_TIMESTAMP,
           },
           user: { Id: "user-2", Name: "Sam" },
-        },
+        }),
       },
     }),
   );
@@ -303,31 +299,30 @@ it("persists last completed queue context when the video ends naturally", async 
       lastCompletedSeriesId: "show-1",
     }),
   );
-  expect(parsedSession.users["user-2"].queue).toEqual({
-    lastCompletedItemId: "sam-item",
-    lastCompletedSeriesId: "sam-show",
-    updatedAt: "2026-06-05T12:00:00.000Z",
-  });
+  expect(parsedSession.users["user-2"].queue).toEqual(
+    persistedUserSession({
+      accessToken: "sam-token",
+      queue: {
+        lastCompletedItemId: "sam-item",
+        lastCompletedSeriesId: "sam-show",
+        updatedAt: TEST_QUEUE_TIMESTAMP,
+      },
+      user: { Id: "user-2", Name: "Sam" },
+    }).queue,
+  );
 });
 
 it("persists last active queue context while playback is partially watched", async () => {
   mockSecureStoreGetItemAsync.mockResolvedValueOnce(
-    JSON.stringify({
-      activeUserId: "user-1",
-      serverUrl: "http://jellyfin.local:8096",
+    storedPersistedSession({
       users: {
-        "user-1": {
-          accessToken: "stored-token",
+        "user-1": persistedUserSession({
           queue: {
-            lastActiveItemId: null,
-            lastActiveSeriesId: null,
-            lastActiveUpdatedAt: null,
             lastCompletedItemId: "completed-item",
             lastCompletedSeriesId: "completed-show",
-            updatedAt: "2026-06-05T12:00:00.000Z",
+            updatedAt: TEST_QUEUE_TIMESTAMP,
           },
-          user: { Id: "user-1", Name: "Alex" },
-        },
+        }),
       },
     }),
   );

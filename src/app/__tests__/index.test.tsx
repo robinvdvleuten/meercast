@@ -19,6 +19,8 @@ import {
   mockSecureStoreGetItemAsync,
   mockSecureStoreIsAvailableAsync,
   mockSecureStoreSetItemAsync,
+  persistedSessionStore,
+  persistedUserSession,
   pollQuickConnectMock,
   QueueProbe,
   renderWithProviders,
@@ -26,6 +28,9 @@ import {
   resetAppRouteMocks,
   SessionProbe,
   startQuickConnectMock,
+  storedPersistedSession,
+  TEST_QUEUE_TIMESTAMP,
+  TEST_SERVER_URL,
 } from "./utils";
 import HomeScreen from "../index";
 
@@ -343,19 +348,15 @@ it("rejects Quick Connect when the authorized user does not match the selected u
 
 it("restores a saved session and redirects to preview", async () => {
   mockSecureStoreGetItemAsync.mockResolvedValueOnce(
-    JSON.stringify({
-      activeUserId: "user-1",
-      serverUrl: "http://jellyfin.local:8096",
+    storedPersistedSession({
       users: {
-        "user-1": {
-          accessToken: "stored-token",
+        "user-1": persistedUserSession({
           queue: {
             lastCompletedItemId: "item-previous",
             lastCompletedSeriesId: "show-previous",
-            updatedAt: "2026-06-05T12:00:00.000Z",
+            updatedAt: TEST_QUEUE_TIMESTAMP,
           },
-          user: { Id: "user-1", Name: "Alex" },
-        },
+        }),
       },
     }),
   );
@@ -375,7 +376,7 @@ it("restores a saved session and redirects to preview", async () => {
     expect(mockRouter.replace).toHaveBeenCalledWith("/preview");
   });
   expect(createJellyfinApiMock).toHaveBeenCalledWith(
-    "http://jellyfin.local:8096",
+    TEST_SERVER_URL,
     "test-device-id",
   );
   expect(api.accessToken).toBe("stored-token");
@@ -391,20 +392,8 @@ it("restores a saved session and redirects to preview", async () => {
 
 it("reconnects to a saved server and marks saved users", async () => {
   mockSecureStoreGetItemAsync.mockResolvedValueOnce(
-    JSON.stringify({
+    storedPersistedSession({
       activeUserId: null,
-      serverUrl: "http://jellyfin.local:8096",
-      users: {
-        "user-1": {
-          accessToken: "stored-token",
-          queue: {
-            lastCompletedItemId: null,
-            lastCompletedSeriesId: null,
-            updatedAt: null,
-          },
-          user: { Id: "user-1", Name: "Alex" },
-        },
-      },
     }),
   );
 
@@ -414,7 +403,7 @@ it("reconnects to a saved server and marks saved users", async () => {
   expect(screen.getByText("Saved session")).toBeTruthy();
   expect(screen.getByText("Requires Quick Connect once")).toBeTruthy();
   expect(createJellyfinApiMock).toHaveBeenCalledWith(
-    "http://jellyfin.local:8096",
+    TEST_SERVER_URL,
     "test-device-id",
   );
 });
@@ -423,19 +412,16 @@ it("activates a saved user without Quick Connect", async () => {
   const user = userEvent.setup();
 
   mockSecureStoreGetItemAsync.mockResolvedValueOnce(
-    JSON.stringify({
+    storedPersistedSession({
       activeUserId: null,
-      serverUrl: "http://jellyfin.local:8096",
       users: {
-        "user-1": {
-          accessToken: "stored-token",
+        "user-1": persistedUserSession({
           queue: {
             lastCompletedItemId: "item-previous",
             lastCompletedSeriesId: "show-previous",
-            updatedAt: "2026-06-05T12:00:00.000Z",
+            updatedAt: TEST_QUEUE_TIMESTAMP,
           },
-          user: { Id: "user-1", Name: "Alex" },
-        },
+        }),
       },
     }),
   );
@@ -464,20 +450,8 @@ it("starts Quick Connect for unsaved users on a saved server", async () => {
   const user = userEvent.setup();
 
   mockSecureStoreGetItemAsync.mockResolvedValueOnce(
-    JSON.stringify({
+    storedPersistedSession({
       activeUserId: null,
-      serverUrl: "http://jellyfin.local:8096",
-      users: {
-        "user-1": {
-          accessToken: "stored-token",
-          queue: {
-            lastCompletedItemId: null,
-            lastCompletedSeriesId: null,
-            updatedAt: null,
-          },
-          user: { Id: "user-1", Name: "Alex" },
-        },
-      },
     }),
   );
 
@@ -494,19 +468,18 @@ it("adds a Quick Connect user without deleting existing saved users", async () =
   const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
 
   mockSecureStoreGetItemAsync.mockResolvedValueOnce(
-    JSON.stringify({
+    storedPersistedSession({
       activeUserId: null,
-      serverUrl: "http://jellyfin.local:8096",
       users: {
-        "user-2": {
+        "user-2": persistedUserSession({
           accessToken: "sam-token",
           queue: {
             lastCompletedItemId: "sam-item",
             lastCompletedSeriesId: "sam-show",
-            updatedAt: "2026-06-05T12:00:00.000Z",
+            updatedAt: TEST_QUEUE_TIMESTAMP,
           },
           user: { Id: "user-2", Name: "Sam" },
-        },
+        }),
       },
     }),
   );
@@ -525,33 +498,25 @@ it("adds a Quick Connect user without deleting existing saved users", async () =
     ];
 
   expect(storageKey).toBe("meercast.jellyfin.session");
-  expect(JSON.parse(storedSession)).toEqual({
-    activeUserId: "user-1",
-    serverUrl: "http://jellyfin.local:8096",
-    users: {
-      "user-2": {
-        accessToken: "sam-token",
-        queue: {
-          lastCompletedItemId: "sam-item",
-          lastCompletedSeriesId: "sam-show",
-          updatedAt: "2026-06-05T12:00:00.000Z",
-        },
-        user: { Id: "user-2", Name: "Sam" },
+  expect(JSON.parse(storedSession)).toEqual(
+    persistedSessionStore({
+      activeUserId: "user-1",
+      users: {
+        "user-2": persistedUserSession({
+          accessToken: "sam-token",
+          queue: {
+            lastCompletedItemId: "sam-item",
+            lastCompletedSeriesId: "sam-show",
+            updatedAt: TEST_QUEUE_TIMESTAMP,
+          },
+          user: { Id: "user-2", Name: "Sam" },
+        }),
+        "user-1": persistedUserSession({
+          accessToken: "access-token",
+        }),
       },
-      "user-1": {
-        accessToken: "access-token",
-        queue: {
-          lastActiveItemId: null,
-          lastActiveSeriesId: null,
-          lastActiveUpdatedAt: null,
-          lastCompletedItemId: null,
-          lastCompletedSeriesId: null,
-          updatedAt: null,
-        },
-        user: { Id: "user-1", Name: "Alex" },
-      },
-    },
-  });
+    }),
+  );
 });
 
 it("shows an auth error when secure session storage is unavailable", async () => {
@@ -679,20 +644,8 @@ it("surfaces a saved-user activation failure", async () => {
   const user = userEvent.setup();
 
   mockSecureStoreGetItemAsync.mockResolvedValueOnce(
-    JSON.stringify({
+    storedPersistedSession({
       activeUserId: null,
-      serverUrl: "http://jellyfin.local:8096",
-      users: {
-        "user-1": {
-          accessToken: "stored-token",
-          queue: {
-            lastCompletedItemId: null,
-            lastCompletedSeriesId: null,
-            updatedAt: null,
-          },
-          user: { Id: "user-1", Name: "Alex" },
-        },
-      },
     }),
   );
   mockSecureStoreSetItemAsync

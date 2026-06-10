@@ -12,11 +12,13 @@ import {
   mockSecureStoreDeleteItemAsync,
   mockSecureStoreGetItemAsync,
   mockSecureStoreSetItemAsync,
+  persistedUserSession,
   renderWithProviders,
   renderWithSession,
   renderWithSessionRestore,
   resetAppRouteMocks,
   SessionProbe,
+  storedPersistedSession,
 } from "./utils";
 import PreviewScreen from "../preview";
 
@@ -149,19 +151,9 @@ it("clears active session and media when switching user", async () => {
   const user = userEvent.setup();
 
   mockSecureStoreGetItemAsync.mockResolvedValueOnce(
-    JSON.stringify({
-      activeUserId: "user-1",
-      serverUrl: "http://jellyfin.local:8096",
+    storedPersistedSession({
       users: {
-        "user-1": {
-          accessToken: "stored-token",
-          queue: {
-            lastCompletedItemId: null,
-            lastCompletedSeriesId: null,
-            updatedAt: null,
-          },
-          user: { Id: "user-1", Name: "Alex" },
-        },
+        "user-1": persistedUserSession(),
       },
     }),
   );

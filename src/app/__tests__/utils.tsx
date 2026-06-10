@@ -11,6 +11,9 @@ import {
 } from "../../context/media";
 import {
   type JellyfinQueue,
+  type JellyfinSessionUser,
+  type PersistedJellyfinSessionStore,
+  type PersistedJellyfinUserSession,
   SessionProvider,
   useSession,
 } from "../../context/session";
@@ -265,6 +268,71 @@ export const defaultPlaybackSource = {
   playSessionId: "play-session-1",
   uri: "https://jellyfin.example.test/videos/item-1/master.m3u8",
 };
+
+export const TEST_SERVER_URL = "http://jellyfin.local:8096";
+export const TEST_QUEUE_TIMESTAMP = "2026-06-05T12:00:00.000Z";
+
+type PersistedUserSessionOverrides = {
+  accessToken?: string;
+  queue?: JellyfinQueue;
+  user?: JellyfinSessionUser;
+};
+
+type PersistedSessionStoreOverrides = {
+  activeUserId?: string | null;
+  serverUrl?: string;
+  users?: Record<string, PersistedJellyfinUserSession>;
+};
+
+const NULL_QUEUE: Required<JellyfinQueue> = {
+  lastActiveItemId: null,
+  lastActiveSeriesId: null,
+  lastActiveUpdatedAt: null,
+  lastCompletedItemId: null,
+  lastCompletedSeriesId: null,
+  updatedAt: null,
+};
+
+export function persistedQueue(overrides: JellyfinQueue = {}): JellyfinQueue {
+  return {
+    ...NULL_QUEUE,
+    ...overrides,
+  };
+}
+
+export function persistedUserSession({
+  accessToken = "stored-token",
+  queue,
+  user = { Id: "user-1", Name: "Alex" },
+}: PersistedUserSessionOverrides = {}): PersistedJellyfinUserSession {
+  return {
+    accessToken,
+    queue: persistedQueue(queue),
+    user,
+  };
+}
+
+export function persistedSessionStore({
+  activeUserId = "user-1",
+  serverUrl = TEST_SERVER_URL,
+  users,
+}: PersistedSessionStoreOverrides = {}): PersistedJellyfinSessionStore {
+  const defaultUserSession = persistedUserSession();
+
+  return {
+    activeUserId,
+    serverUrl,
+    users: users ?? {
+      [defaultUserSession.user.Id]: defaultUserSession,
+    },
+  };
+}
+
+export function storedPersistedSession(
+  overrides: PersistedSessionStoreOverrides = {},
+): string {
+  return JSON.stringify(persistedSessionStore(overrides));
+}
 
 export const nextPlaybackSource = {
   ...nextMedia,
