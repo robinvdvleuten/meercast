@@ -6,6 +6,7 @@ import type { DeviceProfile } from "@jellyfin/sdk/lib/generated-client/models/de
 import type { ImageType } from "@jellyfin/sdk/lib/generated-client/models/image-type";
 import { ItemFields } from "@jellyfin/sdk/lib/generated-client/models/item-fields";
 import type { MediaSourceInfo } from "@jellyfin/sdk/lib/generated-client/models/media-source-info";
+import type { MediaStream } from "@jellyfin/sdk/lib/generated-client/models/media-stream";
 import type { MediaType } from "@jellyfin/sdk/lib/generated-client/models/media-type";
 import type { PlayMethod } from "@jellyfin/sdk/lib/generated-client/models/play-method";
 import type { PlaybackProgressInfo } from "@jellyfin/sdk/lib/generated-client/models/playback-progress-info";
@@ -13,6 +14,7 @@ import type { PlaybackStartInfo } from "@jellyfin/sdk/lib/generated-client/model
 import type { PlaybackStopInfo } from "@jellyfin/sdk/lib/generated-client/models/playback-stop-info";
 import type { PublicSystemInfo } from "@jellyfin/sdk/lib/generated-client/models/public-system-info";
 import type { QuickConnectResult } from "@jellyfin/sdk/lib/generated-client/models/quick-connect-result";
+import type { SubtitleDeliveryMethod } from "@jellyfin/sdk/lib/generated-client/models/subtitle-delivery-method";
 import type { UserItemDataDto } from "@jellyfin/sdk/lib/generated-client/models/user-item-data-dto";
 import type { UserDto } from "@jellyfin/sdk/lib/generated-client/models/user-dto";
 import { getImageApi } from "@jellyfin/sdk/lib/utils/api/image-api";
@@ -70,14 +72,27 @@ export type CurrentMedia = {
   title: string;
 };
 export type PlaybackSource = CurrentMedia & {
+  audioTracks: PlaybackAudioTrack[];
   contentType: PlaybackSourceContentType;
   headers?: Record<string, string>;
   mediaSourceId: string | null;
   playMethod: PlayMethod;
   playSessionId: string | null;
+  subtitleTracks: PlaybackSubtitleTrack[];
   uri: string;
 };
 export type PlaybackSourceContentType = "hls" | "progressive";
+export type PlaybackAudioTrack = {
+  displayTitle: string | null;
+  index: number;
+  isDefault: boolean;
+  language: string | null;
+};
+export type PlaybackSubtitleTrack = PlaybackAudioTrack & {
+  deliveryMethod: SubtitleDeliveryMethod | null;
+  isExternal: boolean;
+  isForced: boolean;
+};
 export type RankedMeercastQueueOptions = {
   excludeItemId?: string;
   excludedSeriesId?: string | null;
@@ -127,11 +142,22 @@ const AVPLAYER_DEVICE_PROFILE: DeviceProfile = {
   MaxStaticBitrate: 120_000_000,
   MaxStreamingBitrate: 120_000_000,
   Name: "Meercast AVPlayer",
+  SubtitleProfiles: [
+    {
+      Format: "vtt",
+      Method: "External",
+    },
+    {
+      Format: "vtt",
+      Method: "Hls",
+    },
+  ],
   TranscodingProfiles: [
     {
       AudioCodec: "aac,mp3,ac3,eac3",
       Container: "ts",
       Context: "Streaming",
+      EnableSubtitlesInManifest: true,
       Protocol: "hls",
       Type: "Video",
       VideoCodec: "h264",
@@ -609,6 +635,45 @@ function buildPlaybackHeaders(
   };
 }
 
+function hasStreamIndex(stream: MediaStream): stream is MediaStream & {
+  Index: number;
+} {
+  return typeof stream.Index === "number";
+}
+
+function toPlaybackAudioTrack(stream: MediaStream & { Index: number }) {
+  return {
+    displayTitle: stream.DisplayTitle ?? null,
+    index: stream.Index,
+    isDefault: stream.IsDefault ?? false,
+    language: stream.Language ?? null,
+  };
+}
+
+function toPlaybackSubtitleTrack(stream: MediaStream & { Index: number }) {
+  return {
+    ...toPlaybackAudioTrack(stream),
+    deliveryMethod: stream.DeliveryMethod ?? null,
+    isExternal: stream.IsExternal ?? false,
+    isForced: stream.IsForced ?? false,
+  };
+}
+
+function toPlaybackTrackMetadata(
+  mediaSource: MediaSourceInfo,
+): Pick<PlaybackSource, "audioTracks" | "subtitleTracks"> {
+  const mediaStreams = mediaSource.MediaStreams ?? [];
+
+  return {
+    audioTracks: mediaStreams
+      .filter((stream) => stream.Type === "Audio" && hasStreamIndex(stream))
+      .map(toPlaybackAudioTrack),
+    subtitleTracks: mediaStreams
+      .filter((stream) => stream.Type === "Subtitle" && hasStreamIndex(stream))
+      .map(toPlaybackSubtitleTrack),
+  };
+}
+
 function buildVideoStreamUrl(
   api: JellyfinApi,
   itemId: string,
@@ -642,6 +707,7 @@ function buildDirectPlaySource(
 
   return {
     ...media,
+    ...toPlaybackTrackMetadata(mediaSource),
     contentType: "progressive",
     headers: buildPlaybackHeaders(api, mediaSource),
     mediaSourceId: mediaSource.Id,
@@ -668,6 +734,7 @@ function buildDirectStreamSource(
 
   return {
     ...media,
+    ...toPlaybackTrackMetadata(mediaSource),
     contentType: "progressive",
     headers: buildPlaybackHeaders(api, mediaSource),
     mediaSourceId: mediaSource.Id,
@@ -696,6 +763,7 @@ function buildTranscodeSource(
 
   return {
     ...media,
+    ...toPlaybackTrackMetadata(mediaSource),
     contentType: "hls",
     mediaSourceId: mediaSource.Id ?? null,
     playMethod: "Transcode",

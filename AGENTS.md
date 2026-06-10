@@ -132,6 +132,8 @@ Play owns one persistent native `expo-video` player and swaps item sources with 
 
 Playable source selection prefers Jellyfin direct play, then direct stream, then HLS transcode fallback in `src/jellyfin/client.ts`. Direct/direct-stream sources use Expo Video request headers for Jellyfin authorization and never put access tokens in playback URLs. `PlaybackSource.contentType` is the Expo Video source hint, while `PlaybackSource.playMethod` is the Jellyfin playstate method; do not infer one from the other.
 
+`PlaybackSource.audioTracks` and `PlaybackSource.subtitleTracks` are descriptive metadata from Jellyfin `MediaStreams` only. The app does not yet expose a track picker, persist track preferences, pass `audioStreamIndex`/`subtitleStreamIndex`, or assign `player.audioTrack`/`player.subtitleTrack`; Expo Video and Jellyfin defaults choose tracks for now. Subtitle support is advertised conservatively through the Jellyfin AVPlayer device profile so native playback can surface compatible tracks when available.
+
 Jellyfin playstate reporting is a separate `playSessionId`-keyed synchronization concern: report start from the session effect body using the source `resumePositionSeconds` and selected `playMethod`, and report stop from its cleanup or natural-end handler. Progress/pause reporting listens to player events and keeps the 10s `timeUpdate` cadence. Keep reporting and native-player source swapping as explicit hook composition in `src/app/play.tsx`; do not hide cross-concern state behind shared boolean refs.
 
 Queue behavior is intentionally split:

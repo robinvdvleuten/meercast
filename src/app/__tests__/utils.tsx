@@ -264,10 +264,12 @@ export const nextMedia: CurrentMedia = {
 
 export const defaultPlaybackSource = {
   ...defaultMedia,
+  audioTracks: [],
   contentType: "hls" as const,
   mediaSourceId: "media-source-1",
   playMethod: "Transcode" as const,
   playSessionId: "play-session-1",
+  subtitleTracks: [],
   uri: "https://jellyfin.example.test/videos/item-1/master.m3u8",
 };
 
@@ -338,10 +340,12 @@ export function storedPersistedSession(
 
 export const nextPlaybackSource = {
   ...nextMedia,
+  audioTracks: [],
   contentType: "hls" as const,
   mediaSourceId: "media-source-2",
   playMethod: "Transcode" as const,
   playSessionId: "play-session-2",
+  subtitleTracks: [],
   uri: "https://jellyfin.example.test/videos/item-2/master.m3u8",
 };
 

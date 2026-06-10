@@ -373,10 +373,21 @@ it("resolves the ranked next meercast-tagged playback source", async () => {
             VideoCodec: "h264,hevc",
           }),
         ],
+        SubtitleProfiles: [
+          expect.objectContaining({
+            Format: "vtt",
+            Method: "External",
+          }),
+          expect.objectContaining({
+            Format: "vtt",
+            Method: "Hls",
+          }),
+        ],
         TranscodingProfiles: [
           expect.objectContaining({
             AudioCodec: "aac,mp3,ac3,eac3",
             Container: "ts",
+            EnableSubtitlesInManifest: true,
             Protocol: "hls",
             Type: "Video",
             VideoCodec: "h264",
@@ -770,6 +781,7 @@ it("prefers direct play for compatible static video sources", async () => {
 
   expect(source).toEqual({
     ...currentMedia,
+    audioTracks: [],
     contentType: "progressive",
     headers: expect.objectContaining({
       Authorization: expect.stringContaining('Token="token"'),
@@ -778,6 +790,7 @@ it("prefers direct play for compatible static video sources", async () => {
     mediaSourceId: "media-source-1",
     playMethod: "DirectPlay",
     playSessionId: "play-session-1",
+    subtitleTracks: [],
     uri: source.uri,
   });
   expect(uri.pathname).toBe("/Videos/item-1/stream.mp4");
@@ -829,13 +842,105 @@ it("uses direct stream when direct play is not available", async () => {
   expect(uri.searchParams.has("token")).toBe(false);
 });
 
+it("maps playback media stream audio and subtitle metadata", async () => {
+  queuePlaybackInfo({
+    MediaSources: [
+      {
+        Id: "media-source-1",
+        MediaStreams: [
+          {
+            DisplayTitle: "English - Dolby Digital",
+            Index: 1,
+            IsDefault: true,
+            Language: "eng",
+            Type: "Audio",
+          },
+          {
+            DisplayTitle: "Nederlands",
+            Index: 2,
+            IsDefault: false,
+            Language: "nld",
+            Type: "Audio",
+          },
+          {
+            DeliveryMethod: "External",
+            DisplayTitle: "English SDH",
+            Index: 3,
+            IsDefault: true,
+            IsExternal: true,
+            IsForced: false,
+            Language: "eng",
+            Type: "Subtitle",
+          },
+          {
+            DeliveryMethod: "Hls",
+            DisplayTitle: "Signs and Songs",
+            Index: 4,
+            IsForced: true,
+            Language: "eng",
+            Type: "Subtitle",
+          },
+          {
+            DisplayTitle: "Video",
+            Index: 0,
+            Type: "Video",
+          },
+        ],
+        TranscodingUrl: "/videos/item-1/master.m3u8",
+      },
+    ],
+    PlaySessionId: "play-session-1",
+  });
+
+  await expect(client.getPlaybackSource(currentMedia)).resolves.toEqual(
+    expect.objectContaining({
+      audioTracks: [
+        {
+          displayTitle: "English - Dolby Digital",
+          index: 1,
+          isDefault: true,
+          language: "eng",
+        },
+        {
+          displayTitle: "Nederlands",
+          index: 2,
+          isDefault: false,
+          language: "nld",
+        },
+      ],
+      subtitleTracks: [
+        {
+          deliveryMethod: "External",
+          displayTitle: "English SDH",
+          index: 3,
+          isDefault: true,
+          isExternal: true,
+          isForced: false,
+          language: "eng",
+        },
+        {
+          deliveryMethod: "Hls",
+          displayTitle: "Signs and Songs",
+          index: 4,
+          isDefault: false,
+          isExternal: false,
+          isForced: true,
+          language: "eng",
+        },
+      ],
+    }),
+  );
+});
+
 it("falls back to transcoding for playback", async () => {
   await expect(client.getPlaybackSource(currentMedia)).resolves.toEqual({
     ...currentMedia,
+    audioTracks: [],
     contentType: "hls",
     mediaSourceId: "media-source-1",
     playMethod: "Transcode",
     playSessionId: "play-session-1",
+    subtitleTracks: [],
     uri: "https://jellyfin.example.test/videos/item-1/master.m3u8",
   });
 
@@ -855,9 +960,20 @@ it("falls back to transcoding for playback", async () => {
             Container: "mp4,m4v,mov",
           }),
         ],
+        SubtitleProfiles: [
+          expect.objectContaining({
+            Format: "vtt",
+            Method: "External",
+          }),
+          expect.objectContaining({
+            Format: "vtt",
+            Method: "Hls",
+          }),
+        ],
         TranscodingProfiles: [
           expect.objectContaining({
             Container: "ts",
+            EnableSubtitlesInManifest: true,
             Protocol: "hls",
           }),
         ],
@@ -943,6 +1059,7 @@ it("reports playback start to Jellyfin playstate", async () => {
   await client.reportPlaybackStarted(
     {
       backdropUri: null,
+      audioTracks: [],
       contentType: "progressive",
       itemId: "item-1",
       mediaSourceId: "media-source-1",
@@ -952,6 +1069,7 @@ it("reports playback start to Jellyfin playstate", async () => {
       runtimeLabel: null,
       seriesId: null,
       seriesName: null,
+      subtitleTracks: [],
       thumbnailUri: null,
       title: "Tagged Feature",
       uri: "https://jellyfin.example.test/videos/item-1/master.m3u8",
@@ -973,6 +1091,7 @@ it("reports playback progress to Jellyfin playstate", async () => {
   await client.reportPlaybackProgress(
     {
       backdropUri: null,
+      audioTracks: [],
       contentType: "progressive",
       itemId: "item-1",
       mediaSourceId: "media-source-1",
@@ -982,6 +1101,7 @@ it("reports playback progress to Jellyfin playstate", async () => {
       runtimeLabel: null,
       seriesId: null,
       seriesName: null,
+      subtitleTracks: [],
       thumbnailUri: null,
       title: "Tagged Feature",
       uri: "https://jellyfin.example.test/videos/item-1/master.m3u8",
@@ -1005,6 +1125,7 @@ it("reports playback stopped to Jellyfin playstate with nullable identifiers", a
   await client.reportPlaybackStopped(
     {
       backdropUri: null,
+      audioTracks: [],
       contentType: "hls",
       itemId: "item-1",
       mediaSourceId: null,
@@ -1014,6 +1135,7 @@ it("reports playback stopped to Jellyfin playstate with nullable identifiers", a
       runtimeLabel: null,
       seriesId: null,
       seriesName: null,
+      subtitleTracks: [],
       thumbnailUri: null,
       title: "Tagged Feature",
       uri: "https://jellyfin.example.test/videos/item-1/master.m3u8",
