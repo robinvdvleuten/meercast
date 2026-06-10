@@ -356,25 +356,35 @@ it("resolves the ranked next meercast-tagged playback source", async () => {
   expect(playbackInfo.pathname).toBe("/Items/item-3/PlaybackInfo");
   expect(playbackInfo.params.get("userId")).toBe("user-1");
   expect(playbackInfo.params.get("enableTranscoding")).toBe("true");
-  expect(playbackInfo.params.get("allowAudioStreamCopy")).toBe("false");
-  expect(playbackInfo.params.get("allowVideoStreamCopy")).toBe("false");
-  expect(playbackInfo.params.get("enableDirectPlay")).toBe("false");
-  expect(playbackInfo.params.get("enableDirectStream")).toBe("false");
+  expect(playbackInfo.params.get("allowAudioStreamCopy")).toBe("true");
+  expect(playbackInfo.params.get("allowVideoStreamCopy")).toBe("true");
+  expect(playbackInfo.params.get("enableDirectPlay")).toBe("true");
+  expect(playbackInfo.params.get("enableDirectStream")).toBe("true");
   expect(playbackInfo.body).toEqual(
     expect.objectContaining({
-      AllowAudioStreamCopy: false,
-      AllowVideoStreamCopy: false,
+      AllowAudioStreamCopy: true,
+      AllowVideoStreamCopy: true,
       DeviceProfile: expect.objectContaining({
+        DirectPlayProfiles: [
+          expect.objectContaining({
+            AudioCodec: "aac,mp3,ac3,eac3",
+            Container: "mp4,m4v,mov",
+            Type: "Video",
+            VideoCodec: "h264,hevc",
+          }),
+        ],
         TranscodingProfiles: [
           expect.objectContaining({
+            AudioCodec: "aac,mp3,ac3,eac3",
             Container: "ts",
             Protocol: "hls",
             Type: "Video",
+            VideoCodec: "h264",
           }),
         ],
       }),
-      EnableDirectPlay: false,
-      EnableDirectStream: false,
+      EnableDirectPlay: true,
+      EnableDirectStream: true,
       EnableTranscoding: true,
       UserId: "user-1",
     }),
@@ -738,10 +748,93 @@ it("resolves lightweight ranked next metadata without playback negotiation", asy
   expect(playbackInfoCalled()).toBe(false);
 });
 
-it("requires a transcoding URL for playback", async () => {
+it("prefers direct play for compatible static video sources", async () => {
+  queuePlaybackInfo({
+    MediaSources: [
+      {
+        Container: "mp4",
+        Id: "media-source-1",
+        RequiredHttpHeaders: {
+          "X-Media-Source": "direct",
+        },
+        SupportsDirectPlay: true,
+        SupportsDirectStream: true,
+        TranscodingUrl: "/videos/item-1/master.m3u8",
+      },
+    ],
+    PlaySessionId: "play-session-1",
+  });
+
+  const source = await client.getPlaybackSource(currentMedia);
+  const uri = new URL(source.uri);
+
+  expect(source).toEqual({
+    ...currentMedia,
+    contentType: "progressive",
+    headers: expect.objectContaining({
+      Authorization: expect.stringContaining('Token="token"'),
+      "X-Media-Source": "direct",
+    }),
+    mediaSourceId: "media-source-1",
+    playMethod: "DirectPlay",
+    playSessionId: "play-session-1",
+    uri: source.uri,
+  });
+  expect(uri.pathname).toBe("/Videos/item-1/stream.mp4");
+  expect(uri.searchParams.get("static")).toBe("true");
+  expect(uri.searchParams.get("mediaSourceId")).toBe("media-source-1");
+  expect(uri.searchParams.get("playSessionId")).toBe("play-session-1");
+  expect(uri.searchParams.get("deviceId")).toBe("test-device-id");
+  expect(uri.searchParams.has("api_key")).toBe(false);
+  expect(uri.searchParams.has("token")).toBe(false);
+});
+
+it("uses direct stream when direct play is not available", async () => {
+  queuePlaybackInfo({
+    MediaSources: [
+      {
+        Container: "mkv",
+        Id: "media-source-1",
+        SupportsDirectPlay: false,
+        SupportsDirectStream: true,
+      },
+    ],
+    PlaySessionId: "play-session-1",
+  });
+
+  const source = await client.getPlaybackSource(currentMedia);
+  const uri = new URL(source.uri);
+
+  expect(source).toEqual(
+    expect.objectContaining({
+      contentType: "progressive",
+      mediaSourceId: "media-source-1",
+      playMethod: "DirectStream",
+      playSessionId: "play-session-1",
+    }),
+  );
+  expect(source.headers).toEqual(
+    expect.objectContaining({
+      Authorization: expect.stringContaining('Token="token"'),
+    }),
+  );
+  expect(uri.pathname).toBe("/Videos/item-1/stream.mp4");
+  expect(uri.searchParams.get("enableAutoStreamCopy")).toBe("true");
+  expect(uri.searchParams.get("allowAudioStreamCopy")).toBe("true");
+  expect(uri.searchParams.get("allowVideoStreamCopy")).toBe("true");
+  expect(uri.searchParams.get("mediaSourceId")).toBe("media-source-1");
+  expect(uri.searchParams.get("playSessionId")).toBe("play-session-1");
+  expect(uri.searchParams.get("deviceId")).toBe("test-device-id");
+  expect(uri.searchParams.has("api_key")).toBe(false);
+  expect(uri.searchParams.has("token")).toBe(false);
+});
+
+it("falls back to transcoding for playback", async () => {
   await expect(client.getPlaybackSource(currentMedia)).resolves.toEqual({
     ...currentMedia,
+    contentType: "hls",
     mediaSourceId: "media-source-1",
+    playMethod: "Transcode",
     playSessionId: "play-session-1",
     uri: "https://jellyfin.example.test/videos/item-1/master.m3u8",
   });
@@ -750,11 +843,24 @@ it("requires a transcoding URL for playback", async () => {
 
   expect(playbackInfo.pathname).toBe("/Items/item-1/PlaybackInfo");
   expect(playbackInfo.params.get("userId")).toBe("user-1");
+  expect(playbackInfo.params.get("enableDirectPlay")).toBe("true");
+  expect(playbackInfo.params.get("enableDirectStream")).toBe("true");
   expect(playbackInfo.params.get("enableTranscoding")).toBe("true");
   expect(playbackInfo.body).toEqual(
     expect.objectContaining({
       DeviceProfile: expect.objectContaining({
         Name: "Meercast AVPlayer",
+        DirectPlayProfiles: [
+          expect.objectContaining({
+            Container: "mp4,m4v,mov",
+          }),
+        ],
+        TranscodingProfiles: [
+          expect.objectContaining({
+            Container: "ts",
+            Protocol: "hls",
+          }),
+        ],
       }),
       UserId: "user-1",
     }),
@@ -774,6 +880,8 @@ it("resolves relative Jellyfin transcoding URLs against the server URL", async (
 
   await expect(client.getPlaybackSource(currentMedia)).resolves.toEqual(
     expect.objectContaining({
+      contentType: "hls",
+      playMethod: "Transcode",
       uri: "https://jellyfin.example.test/videos/item-1/master.m3u8",
     }),
   );
@@ -820,14 +928,14 @@ it("allows playback when no show backdrop URL exists", async () => {
   );
 });
 
-it("rejects playback when Jellyfin does not return a transcoding URL", async () => {
+it("rejects playback when Jellyfin does not return a playable source", async () => {
   queuePlaybackInfo({
     MediaSources: [{}],
     PlaySessionId: "play-session-1",
   });
 
   await expect(client.getPlaybackSource(currentMedia)).rejects.toThrow(
-    "The meercast video does not have a transcoding URL.",
+    "Unable to start playback.",
   );
 });
 
@@ -835,8 +943,10 @@ it("reports playback start to Jellyfin playstate", async () => {
   await client.reportPlaybackStarted(
     {
       backdropUri: null,
+      contentType: "progressive",
       itemId: "item-1",
       mediaSourceId: "media-source-1",
+      playMethod: "DirectPlay",
       playSessionId: "play-session-1",
       resumePositionSeconds: 0,
       runtimeLabel: null,
@@ -853,7 +963,7 @@ it("reports playback start to Jellyfin playstate", async () => {
     CanSeek: true,
     ItemId: "item-1",
     MediaSourceId: "media-source-1",
-    PlayMethod: "Transcode",
+    PlayMethod: "DirectPlay",
     PlaySessionId: "play-session-1",
     PositionTicks: 35_000_000,
   });
@@ -863,8 +973,10 @@ it("reports playback progress to Jellyfin playstate", async () => {
   await client.reportPlaybackProgress(
     {
       backdropUri: null,
+      contentType: "progressive",
       itemId: "item-1",
       mediaSourceId: "media-source-1",
+      playMethod: "DirectStream",
       playSessionId: "play-session-1",
       resumePositionSeconds: 0,
       runtimeLabel: null,
@@ -883,7 +995,7 @@ it("reports playback progress to Jellyfin playstate", async () => {
     IsPaused: true,
     ItemId: "item-1",
     MediaSourceId: "media-source-1",
-    PlayMethod: "Transcode",
+    PlayMethod: "DirectStream",
     PlaySessionId: "play-session-1",
     PositionTicks: 120_000_000,
   });
@@ -893,8 +1005,10 @@ it("reports playback stopped to Jellyfin playstate with nullable identifiers", a
   await client.reportPlaybackStopped(
     {
       backdropUri: null,
+      contentType: "hls",
       itemId: "item-1",
       mediaSourceId: null,
+      playMethod: "Transcode",
       playSessionId: null,
       resumePositionSeconds: 0,
       runtimeLabel: null,

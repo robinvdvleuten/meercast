@@ -68,6 +68,35 @@ it("starts the current media", async () => {
   );
 });
 
+it("passes direct playback source metadata to Expo Video", async () => {
+  getPlaybackSourceMock.mockResolvedValueOnce({
+    ...defaultPlaybackSource,
+    contentType: "progressive",
+    headers: {
+      Authorization: 'MediaBrowser Token="token"',
+      "X-Media-Source": "direct",
+    },
+    playMethod: "DirectPlay",
+    uri: "https://jellyfin.example.test/Videos/item-1/stream.mp4",
+  });
+
+  renderWithSession(<PlayScreen />, defaultMedia);
+
+  expect(await screen.findByLabelText("Playing Tagged Feature")).toBeTruthy();
+  await waitFor(() => {
+    expect(mockVideoReplaceAsync).toHaveBeenCalledWith(
+      expect.objectContaining({
+        contentType: "progressive",
+        headers: {
+          Authorization: 'MediaBrowser Token="token"',
+          "X-Media-Source": "direct",
+        },
+        uri: "https://jellyfin.example.test/Videos/item-1/stream.mp4",
+      }),
+    );
+  });
+});
+
 it("resumes partially played media from its Jellyfin position", async () => {
   const resumedMedia = {
     ...defaultMedia,

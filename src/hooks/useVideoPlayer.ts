@@ -40,7 +40,8 @@ export type PersistentVideoStatus =
 
 function toVideoSource(source: PlaybackSource): VideoSource {
   return {
-    contentType: "hls",
+    contentType: source.contentType,
+    headers: source.headers,
     metadata: {
       title: source.title,
     },

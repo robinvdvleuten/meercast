@@ -5,6 +5,7 @@ import type { BaseItemKind } from "@jellyfin/sdk/lib/generated-client/models/bas
 import type { DeviceProfile } from "@jellyfin/sdk/lib/generated-client/models/device-profile";
 import type { ImageType } from "@jellyfin/sdk/lib/generated-client/models/image-type";
 import { ItemFields } from "@jellyfin/sdk/lib/generated-client/models/item-fields";
+import type { MediaSourceInfo } from "@jellyfin/sdk/lib/generated-client/models/media-source-info";
 import type { MediaType } from "@jellyfin/sdk/lib/generated-client/models/media-type";
 import type { PlayMethod } from "@jellyfin/sdk/lib/generated-client/models/play-method";
 import type { PlaybackProgressInfo } from "@jellyfin/sdk/lib/generated-client/models/playback-progress-info";
@@ -69,10 +70,14 @@ export type CurrentMedia = {
   title: string;
 };
 export type PlaybackSource = CurrentMedia & {
+  contentType: PlaybackSourceContentType;
+  headers?: Record<string, string>;
   mediaSourceId: string | null;
+  playMethod: PlayMethod;
   playSessionId: string | null;
   uri: string;
 };
+export type PlaybackSourceContentType = "hls" | "progressive";
 export type RankedMeercastQueueOptions = {
   excludeItemId?: string;
   excludedSeriesId?: string | null;
@@ -109,7 +114,17 @@ const PREVIEW_IMAGE_TYPES: ImageType[] = [
   PRIMARY_IMAGE_TYPE,
   BACKDROP_IMAGE_TYPE,
 ];
-const AVPLAYER_TRANSCODING_DEVICE_PROFILE: DeviceProfile = {
+const PROGRESSIVE_DIRECT_PLAY_CONTAINERS = ["mp4", "m4v", "mov"];
+const AVPLAYER_DEVICE_PROFILE: DeviceProfile = {
+  DirectPlayProfiles: [
+    {
+      AudioCodec: "aac,mp3,ac3,eac3",
+      Container: PROGRESSIVE_DIRECT_PLAY_CONTAINERS.join(","),
+      Type: "Video",
+      VideoCodec: "h264,hevc",
+    },
+  ],
+  MaxStaticBitrate: 120_000_000,
   MaxStreamingBitrate: 120_000_000,
   Name: "Meercast AVPlayer",
   TranscodingProfiles: [
@@ -123,7 +138,6 @@ const AVPLAYER_TRANSCODING_DEVICE_PROFILE: DeviceProfile = {
     },
   ],
 };
-const TRANSCODE_PLAY_METHOD: PlayMethod = "Transcode";
 const TICKS_PER_SECOND = 10_000_000;
 const NEXT_TAGGED_VIDEO_LOOKUP_LIMIT = 25;
 const RESUME_ITEMS_LOOKUP_LIMIT = 25;
@@ -566,6 +580,178 @@ function toAbsoluteJellyfinUrl(api: JellyfinApi, uri: string): string {
   return new URL(uri, `${api.basePath}/`).toString();
 }
 
+function normalizeContainer(container?: string | null): string | null {
+  return container?.split(",")[0]?.trim().toLowerCase() || null;
+}
+
+function isProgressiveDirectPlayContainer(container?: string | null): boolean {
+  const normalizedContainer = normalizeContainer(container);
+
+  return (
+    normalizedContainer !== null &&
+    PROGRESSIVE_DIRECT_PLAY_CONTAINERS.includes(normalizedContainer)
+  );
+}
+
+function buildPlaybackHeaders(
+  api: JellyfinApi,
+  mediaSource: MediaSourceInfo,
+): Record<string, string> {
+  const requiredHeaders = Object.fromEntries(
+    Object.entries(mediaSource.RequiredHttpHeaders ?? {}).filter(
+      (entry): entry is [string, string] => entry[1] !== null,
+    ),
+  );
+
+  return {
+    Authorization: api.authorizationHeader,
+    ...requiredHeaders,
+  };
+}
+
+function buildVideoStreamUrl(
+  api: JellyfinApi,
+  itemId: string,
+  container: string,
+  params: Record<string, boolean | string | undefined>,
+): string {
+  return api.getUri(
+    `/Videos/${encodeURIComponent(itemId)}/stream.${container}`,
+    {
+      ...params,
+    },
+  );
+}
+
+function buildDirectPlaySource(
+  api: JellyfinApi,
+  media: CurrentMedia,
+  mediaSource: MediaSourceInfo,
+  playSessionId: string | null,
+): PlaybackSource | null {
+  const container = normalizeContainer(mediaSource.Container);
+
+  if (
+    !mediaSource.SupportsDirectPlay ||
+    !mediaSource.Id ||
+    !container ||
+    !isProgressiveDirectPlayContainer(container)
+  ) {
+    return null;
+  }
+
+  return {
+    ...media,
+    contentType: "progressive",
+    headers: buildPlaybackHeaders(api, mediaSource),
+    mediaSourceId: mediaSource.Id,
+    playMethod: "DirectPlay",
+    playSessionId,
+    uri: buildVideoStreamUrl(api, media.itemId, container, {
+      deviceId: api.deviceInfo.id,
+      mediaSourceId: mediaSource.Id,
+      playSessionId: playSessionId ?? undefined,
+      static: true,
+    }),
+  };
+}
+
+function buildDirectStreamSource(
+  api: JellyfinApi,
+  media: CurrentMedia,
+  mediaSource: MediaSourceInfo,
+  playSessionId: string | null,
+): PlaybackSource | null {
+  if (!mediaSource.SupportsDirectStream || !mediaSource.Id) {
+    return null;
+  }
+
+  return {
+    ...media,
+    contentType: "progressive",
+    headers: buildPlaybackHeaders(api, mediaSource),
+    mediaSourceId: mediaSource.Id,
+    playMethod: "DirectStream",
+    playSessionId,
+    uri: buildVideoStreamUrl(api, media.itemId, "mp4", {
+      allowAudioStreamCopy: true,
+      allowVideoStreamCopy: true,
+      deviceId: api.deviceInfo.id,
+      enableAutoStreamCopy: true,
+      mediaSourceId: mediaSource.Id,
+      playSessionId: playSessionId ?? undefined,
+    }),
+  };
+}
+
+function buildTranscodeSource(
+  api: JellyfinApi,
+  media: CurrentMedia,
+  mediaSource: MediaSourceInfo,
+  playSessionId: string | null,
+): PlaybackSource | null {
+  if (!mediaSource.TranscodingUrl) {
+    return null;
+  }
+
+  return {
+    ...media,
+    contentType: "hls",
+    mediaSourceId: mediaSource.Id ?? null,
+    playMethod: "Transcode",
+    playSessionId,
+    uri: toAbsoluteJellyfinUrl(api, mediaSource.TranscodingUrl),
+  };
+}
+
+function selectPlaybackSource(
+  api: JellyfinApi,
+  media: CurrentMedia,
+  mediaSources: MediaSourceInfo[],
+  playSessionId: string | null,
+): PlaybackSource | null {
+  for (const mediaSource of mediaSources) {
+    const directPlaySource = buildDirectPlaySource(
+      api,
+      media,
+      mediaSource,
+      playSessionId,
+    );
+
+    if (directPlaySource) {
+      return directPlaySource;
+    }
+  }
+
+  for (const mediaSource of mediaSources) {
+    const directStreamSource = buildDirectStreamSource(
+      api,
+      media,
+      mediaSource,
+      playSessionId,
+    );
+
+    if (directStreamSource) {
+      return directStreamSource;
+    }
+  }
+
+  for (const mediaSource of mediaSources) {
+    const transcodeSource = buildTranscodeSource(
+      api,
+      media,
+      mediaSource,
+      playSessionId,
+    );
+
+    if (transcodeSource) {
+      return transcodeSource;
+    }
+  }
+
+  return null;
+}
+
 function toCurrentMedia(api: JellyfinApi, item: TaggedVideoItem): CurrentMedia {
   if (!item.Id) {
     throw new Error("The meercast video is missing an item id.");
@@ -595,36 +781,35 @@ async function getPlaybackSource(
   }
 
   const { data } = await getMediaInfoApi(api).getPostedPlaybackInfo({
-    allowAudioStreamCopy: false,
-    allowVideoStreamCopy: false,
-    enableDirectPlay: false,
-    enableDirectStream: false,
+    allowAudioStreamCopy: true,
+    allowVideoStreamCopy: true,
+    enableDirectPlay: true,
+    enableDirectStream: true,
     enableTranscoding: true,
     itemId: media.itemId,
     playbackInfoDto: {
-      AllowAudioStreamCopy: false,
-      AllowVideoStreamCopy: false,
-      DeviceProfile: AVPLAYER_TRANSCODING_DEVICE_PROFILE,
-      EnableDirectPlay: false,
-      EnableDirectStream: false,
+      AllowAudioStreamCopy: true,
+      AllowVideoStreamCopy: true,
+      DeviceProfile: AVPLAYER_DEVICE_PROFILE,
+      EnableDirectPlay: true,
+      EnableDirectStream: true,
       EnableTranscoding: true,
       UserId: userId,
     },
     userId,
   });
-  const uri = data.MediaSources?.[0]?.TranscodingUrl;
-  const mediaSourceId = data.MediaSources?.[0]?.Id ?? null;
+  const source = selectPlaybackSource(
+    api,
+    media,
+    data.MediaSources ?? [],
+    data.PlaySessionId ?? null,
+  );
 
-  if (!uri) {
-    throw new Error("The meercast video does not have a transcoding URL.");
+  if (!source) {
+    throw new Error("Unable to start playback.");
   }
 
-  return {
-    ...media,
-    mediaSourceId,
-    playSessionId: data.PlaySessionId ?? null,
-    uri: toAbsoluteJellyfinUrl(api, uri),
-  };
+  return source;
 }
 
 function secondsToTicks(positionSeconds: number): number {
@@ -655,7 +840,7 @@ async function reportPlaybackStarted(
     playbackStartInfo: {
       ...buildPlaybackInfo(media, positionSeconds),
       CanSeek: true,
-      PlayMethod: TRANSCODE_PLAY_METHOD,
+      PlayMethod: media.playMethod,
     },
   });
 }
@@ -671,7 +856,7 @@ async function reportPlaybackProgress(
       ...buildPlaybackInfo(media, positionSeconds),
       CanSeek: true,
       IsPaused: isPaused,
-      PlayMethod: TRANSCODE_PLAY_METHOD,
+      PlayMethod: media.playMethod,
     },
   });
 }
