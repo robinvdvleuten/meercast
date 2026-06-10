@@ -128,9 +128,9 @@ Startup resume selection has an extra contract:
 
 Playback is local video playback through `expo-video`. Keep preview screens lightweight: preview metadata should not create a player, preflight HLS, or report Jellyfin playstate.
 
-Play owns one persistent native `expo-video` player and swaps item sources with awaited `replaceAsync`; do not key-remount the player per item. Expo's `useVideoPlayer(source)` recreates its native object when the source argument changes (`useReleasingSharedObject` depends on the parsed source), and key-remounting also tears down the native view. Either pattern can overlap Jellyfin HLS transcodes during autoplay. Create the player with a stable `null` source, call `replaceAsync` for each resolved `PlaybackSource`, then `play()` only after the replacement resolves.
+Play owns one persistent native `expo-video` player and swaps item sources with awaited `replaceAsync`; do not key-remount the player per item. Expo's `useVideoPlayer(source)` recreates its native object when the source argument changes (`useReleasingSharedObject` depends on the parsed source), and key-remounting also tears down the native view. Either pattern can overlap Jellyfin HLS transcodes during autoplay. Create the player with a stable `null` source, call `replaceAsync` for each resolved `PlaybackSource`, set `player.currentTime` from `resumePositionSeconds`, then `play()` only after the replacement and seek target are ready.
 
-Jellyfin playstate reporting is a separate `playSessionId`-keyed synchronization concern: report start from the session effect body and report stop from its cleanup or natural-end handler. Progress/pause reporting listens to player events and keeps the 10s `timeUpdate` cadence. Keep reporting and native-player source swapping as explicit hook composition in `src/app/play.tsx`; do not hide cross-concern state behind shared boolean refs.
+Jellyfin playstate reporting is a separate `playSessionId`-keyed synchronization concern: report start from the session effect body using the source `resumePositionSeconds`, and report stop from its cleanup or natural-end handler. Progress/pause reporting listens to player events and keeps the 10s `timeUpdate` cadence. Keep reporting and native-player source swapping as explicit hook composition in `src/app/play.tsx`; do not hide cross-concern state behind shared boolean refs.
 
 Queue behavior is intentionally split:
 
@@ -145,6 +145,7 @@ Queue behavior is intentionally split:
 Expected queue behavior:
 
 - On fresh startup, a tagged Jellyfin Continue Watching item wins first when it is partially watched. Partially watched means Jellyfin `UserData.PlaybackPositionTicks > 0`.
+- Preview carries Jellyfin `PlaybackPositionTicks` as `resumePositionSeconds`; resumable items show `Resume` and `/play` starts them from that position.
 - If Jellyfin Continue Watching has no partially watched `meercast` item, a per-user persisted `lastActive` item id may be used only as a hint. Resolve it fresh through Jellyfin and accept it only if it is still tagged `meercast` and partially watched.
 - If neither Continue Watching nor `lastActive` yields a valid item, use the ranked startup policy.
 - After naturally finishing an episode, startup preview should prefer a different series.

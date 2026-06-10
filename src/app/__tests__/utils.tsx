@@ -51,6 +51,11 @@ export const mockVideoReplaceAsync = jest.fn<
   mockVideoPlayer.status = source ? "readyToPlay" : "idle";
 });
 export const mockVideoPlayerSetup = jest.fn();
+export const mockVideoSetCurrentTime = jest.fn<(value: number) => void>(
+  (value) => {
+    mockVideoCurrentTime = value;
+  },
+);
 export const mockConsoleError = jest
   .spyOn(console, "error")
   .mockImplementation(() => undefined);
@@ -60,8 +65,15 @@ export const mockConsoleLog = jest
 export const mockConsoleWarn = jest
   .spyOn(console, "warn")
   .mockImplementation(() => undefined);
+let mockVideoCurrentTime = 0;
 export const mockVideoPlayer = {
   allowsExternalPlayback: false,
+  get currentTime() {
+    return mockVideoCurrentTime;
+  },
+  set currentTime(value: number) {
+    mockVideoSetCurrentTime(value);
+  },
   duration: 100,
   play: mockVideoPlay,
   replaceAsync: mockVideoReplaceAsync,
@@ -127,6 +139,7 @@ jest.mock("expo-video", () => ({
       _source: unknown,
       setup?: (player: {
         allowsExternalPlayback: boolean;
+        currentTime: number;
         duration: number;
         play: () => void;
         replaceAsync: (source: unknown) => Promise<void>;
@@ -224,6 +237,7 @@ export const defaultMedia: CurrentMedia = {
   backdropUri:
     "https://jellyfin.example.test/Items/show-1/Images/Backdrop?tag=show-backdrop",
   itemId: "item-1",
+  resumePositionSeconds: 0,
   runtimeLabel: "23 min",
   seriesId: "show-1",
   seriesName: "Babar",
@@ -236,6 +250,7 @@ export const nextMedia: CurrentMedia = {
   backdropUri:
     "https://jellyfin.example.test/Items/show-1/Images/Backdrop?tag=next-backdrop",
   itemId: "item-2",
+  resumePositionSeconds: 0,
   runtimeLabel: "24 min",
   seriesId: "show-2",
   seriesName: "Babar",
@@ -262,6 +277,7 @@ export function resetAppRouteMocks() {
   jest.clearAllMocks();
   api.accessToken = "";
   mockVideoPlay.mockClear();
+  mockVideoSetCurrentTime.mockClear();
   mockVideoReplaceAsync.mockClear();
   mockVideoReplaceAsync.mockImplementation(async (source) => {
     mockVideoPlayer.status = source ? "readyToPlay" : "idle";
@@ -269,6 +285,7 @@ export function resetAppRouteMocks() {
   mockVideoPlayerSetup.mockClear();
   mockVideoPlayerInitialized = false;
   mockVideoPlayer.allowsExternalPlayback = false;
+  mockVideoCurrentTime = 0;
   mockVideoPlayer.duration = 100;
   mockVideoPlayer.status = "idle";
   mockVideoPlayer.timeUpdateEventInterval = 0;
@@ -284,7 +301,15 @@ export function resetAppRouteMocks() {
   getRankedCurrentMediaMock.mockResolvedValue(defaultMedia);
   getRankedNextMediaMock.mockResolvedValue(nextMedia);
   getPlaybackSourceMock.mockImplementation(async (media) =>
-    media.itemId === "item-2" ? nextPlaybackSource : defaultPlaybackSource,
+    media.itemId === "item-2"
+      ? {
+          ...nextPlaybackSource,
+          ...media,
+        }
+      : {
+          ...defaultPlaybackSource,
+          ...media,
+        },
   );
   getServerInfoMock.mockResolvedValue({
     ServerName: "Home Jellyfin",

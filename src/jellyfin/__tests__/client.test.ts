@@ -68,6 +68,7 @@ const currentMedia = {
   backdropUri:
     "https://jellyfin.example.test/Items/show-1/Images/Backdrop?tag=show-backdrop-tag",
   itemId: "item-1",
+  resumePositionSeconds: 0,
   runtimeLabel: "23 min",
   seriesId: "show-1",
   seriesName: "Babar",
@@ -596,6 +597,7 @@ it("uses the first partially watched tagged resume item for startup", async () =
   await expect(client.getStartupMedia()).resolves.toEqual(
     expect.objectContaining({
       itemId: "item-2",
+      resumePositionSeconds: 18,
       title: "Resume Feature",
     }),
   );
@@ -633,6 +635,7 @@ it("ignores resume items without a partial playback position", async () => {
   await expect(client.getStartupMedia()).resolves.toEqual(
     expect.objectContaining({
       itemId: "item-1",
+      resumePositionSeconds: 0,
       title: "Ranked Fallback",
     }),
   );
@@ -658,6 +661,7 @@ it("uses a validated last active item only when still tagged and partially watch
   ).resolves.toEqual(
     expect.objectContaining({
       itemId: "item-active",
+      resumePositionSeconds: 12,
       title: "Last Active",
     }),
   );
@@ -834,6 +838,7 @@ it("reports playback start to Jellyfin playstate", async () => {
       itemId: "item-1",
       mediaSourceId: "media-source-1",
       playSessionId: "play-session-1",
+      resumePositionSeconds: 0,
       runtimeLabel: null,
       seriesId: null,
       seriesName: null,
@@ -861,6 +866,7 @@ it("reports playback progress to Jellyfin playstate", async () => {
       itemId: "item-1",
       mediaSourceId: "media-source-1",
       playSessionId: "play-session-1",
+      resumePositionSeconds: 0,
       runtimeLabel: null,
       seriesId: null,
       seriesName: null,
@@ -890,6 +896,7 @@ it("reports playback stopped to Jellyfin playstate with nullable identifiers", a
       itemId: "item-1",
       mediaSourceId: null,
       playSessionId: null,
+      resumePositionSeconds: 0,
       runtimeLabel: null,
       seriesId: null,
       seriesName: null,

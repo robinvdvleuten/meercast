@@ -35,6 +35,8 @@ export default function PreviewScreen() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const isReady = Boolean(current);
   const isLoading = !isReady && loadError === null;
+  const playButtonLabel =
+    current && current.resumePositionSeconds > 0 ? "Resume" : "Play";
 
   useEffect(() => {
     if (sessionStatus === "loading") {
@@ -187,7 +189,7 @@ export default function PreviewScreen() {
               focusedControl === "play" ? styles.focusedControl : null,
             ]}
           >
-            <Text style={styles.primaryButtonText}>Play</Text>
+            <Text style={styles.primaryButtonText}>{playButtonLabel}</Text>
           </Pressable>
         ) : null}
 

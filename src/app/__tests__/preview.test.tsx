@@ -97,6 +97,18 @@ it("allows playback without a show backdrop", async () => {
   ).toBe(true);
 });
 
+it("shows Resume for partially played media", async () => {
+  getMeercastStartupMediaMock.mockResolvedValueOnce({
+    ...defaultMedia,
+    resumePositionSeconds: 18,
+  });
+
+  renderWithSession(<PreviewScreen />);
+
+  expect(await screen.findByRole("button", { name: "Resume" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Play" })).toBeNull();
+});
+
 it("navigates to play when pressing Play", async () => {
   const user = userEvent.setup();
 

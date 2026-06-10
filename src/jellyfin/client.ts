@@ -61,6 +61,7 @@ export type QuickConnectAuthResult = Pick<
 export type CurrentMedia = {
   itemId: string;
   backdropUri: string | null;
+  resumePositionSeconds: number;
   runtimeLabel: string | null;
   seriesId: string | null;
   seriesName: string | null;
@@ -523,6 +524,20 @@ function formatRuntimeLabel(runTimeTicks?: number | null): string | null {
   return minutes > 0 ? `${minutes} min` : null;
 }
 
+function toResumePositionSeconds(
+  playbackPositionTicks?: number | null,
+): number {
+  if (
+    typeof playbackPositionTicks !== "number" ||
+    !Number.isFinite(playbackPositionTicks) ||
+    playbackPositionTicks <= 0
+  ) {
+    return 0;
+  }
+
+  return playbackPositionTicks / TICKS_PER_SECOND;
+}
+
 function getShowBackdropUri(
   api: JellyfinApi,
   item: TaggedVideoItem,
@@ -559,6 +574,9 @@ function toCurrentMedia(api: JellyfinApi, item: TaggedVideoItem): CurrentMedia {
   return {
     backdropUri: getShowBackdropUri(api, item),
     itemId: item.Id,
+    resumePositionSeconds: toResumePositionSeconds(
+      item.UserData?.PlaybackPositionTicks,
+    ),
     runtimeLabel: formatRuntimeLabel(item.RunTimeTicks),
     seriesId: item.SeriesId ?? null,
     seriesName: item.SeriesName ?? null,

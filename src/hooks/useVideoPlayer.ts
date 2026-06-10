@@ -48,6 +48,10 @@ function toVideoSource(source: PlaybackSource): VideoSource {
   };
 }
 
+function seekToResumePosition(player: VideoPlayer, source: PlaybackSource) {
+  player.currentTime = source.resumePositionSeconds;
+}
+
 function toPersistentVideoStatus(
   status: VideoPlayerStatus,
 ): PersistentVideoStatus {
@@ -121,11 +125,13 @@ export function usePersistentVideoPlayer({
           return;
         }
 
+        seekToResumePosition(player, source);
         player.play();
         setStatus({ status: "ready" });
         log.info("video.source_replace_succeeded", {
           itemId: source.itemId,
           playSessionId: source.playSessionId,
+          resumePositionSeconds: source.resumePositionSeconds,
         });
       } catch (error) {
         if (!isCurrent) {
@@ -234,7 +240,7 @@ export function usePlaystateReporting({
     const activeSource = source;
     let hasStopped = false;
     let hasEndedNaturally = false;
-    lastPositionSecondsRef.current = 0;
+    lastPositionSecondsRef.current = activeSource.resumePositionSeconds;
 
     logReportingFailure(
       "video.reporting_start_failed",

@@ -15,6 +15,7 @@ import {
   mockVideoPlay,
   mockVideoPlayerSetup,
   mockVideoReplaceAsync,
+  mockVideoSetCurrentTime,
   nextMedia,
   nextPlaybackSource,
   reportPlaybackProgressMock,
@@ -61,6 +62,30 @@ it("starts the current media", async () => {
       mediaSourceId: "medi...-1",
       playSessionId: "play...-1",
     }),
+  );
+});
+
+it("resumes partially played media from its Jellyfin position", async () => {
+  const resumedMedia = {
+    ...defaultMedia,
+    resumePositionSeconds: 18,
+  };
+
+  renderWithSession(<PlayScreen />, resumedMedia);
+
+  expect(await screen.findByLabelText("Playing Tagged Feature")).toBeTruthy();
+  await waitFor(() => {
+    expect(mockVideoSetCurrentTime).toHaveBeenCalledWith(18);
+  });
+  expect(mockVideoSetCurrentTime.mock.invocationCallOrder[0]).toBeLessThan(
+    mockVideoPlay.mock.invocationCallOrder[0],
+  );
+  expect(reportPlaybackStartedMock).toHaveBeenCalledWith(
+    expect.objectContaining({
+      itemId: "item-1",
+      resumePositionSeconds: 18,
+    }),
+    18,
   );
 });
 
