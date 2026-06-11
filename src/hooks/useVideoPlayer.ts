@@ -27,6 +27,7 @@ type PlaystateReportingOptions = {
 
 type PersistentVideoPlayerState = {
   isNearEnd: boolean;
+  isPlaying: boolean;
   player: VideoPlayer;
   remainingSeconds: number | null;
   status: PersistentVideoStatus;
@@ -92,6 +93,7 @@ function useLatestValue<TValue>(value: TValue) {
 export function usePersistentVideoPlayer({
   source,
 }: VideoPlayerOptions): PersistentVideoPlayerState {
+  const [isPlaying, setIsPlaying] = useState(false);
   const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null);
   const [status, setStatus] = useState<PersistentVideoStatus>({
     status: "idle",
@@ -105,6 +107,7 @@ export function usePersistentVideoPlayer({
     let isCurrent = true;
 
     async function replaceSource() {
+      setIsPlaying(false);
       setRemainingSeconds(null);
 
       if (!source) {
@@ -144,6 +147,7 @@ export function usePersistentVideoPlayer({
           itemId: source.itemId,
           playSessionId: source.playSessionId,
         });
+        setIsPlaying(false);
         setStatus({
           message: errorMessage(error, "Unable to play this video."),
           status: "error",
@@ -177,11 +181,20 @@ export function usePersistentVideoPlayer({
     }
   });
 
+  useEventListener(player, "playingChange", ({ isPlaying: nextIsPlaying }) => {
+    setIsPlaying(nextIsPlaying);
+  });
+
+  useEventListener(player, "playToEnd", () => {
+    setIsPlaying(false);
+  });
+
   return {
     isNearEnd:
       remainingSeconds !== null &&
       remainingSeconds > 0 &&
       remainingSeconds <= UP_NEXT_REMAINING_SECONDS,
+    isPlaying,
     player,
     remainingSeconds,
     status,

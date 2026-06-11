@@ -7,11 +7,13 @@ import {
   emitVideoEvent,
   getPlaybackSourceMock,
   getRankedNextMediaMock,
+  isKeepAwakeActive,
   mockConsoleError,
   mockConsoleLog,
   mockRouter,
   mockSecureStoreGetItemAsync,
   mockSecureStoreSetItemAsync,
+  mockUseKeepAwake,
   mockVideoPlay,
   mockVideoPlayerSetup,
   mockVideoReplaceAsync,
@@ -30,6 +32,8 @@ import {
   TEST_QUEUE_TIMESTAMP,
 } from "./utils";
 import PlayScreen from "../play";
+
+const PLAYBACK_KEEP_AWAKE_TAG = "meercast.video.playback";
 
 beforeEach(() => {
   resetAppRouteMocks();
@@ -66,6 +70,59 @@ it("starts the current media", async () => {
       playSessionId: "play...-1",
     }),
   );
+});
+
+it("keeps the device awake only while playback is active", async () => {
+  renderWithSession(<PlayScreen />, defaultMedia);
+  await screen.findByLabelText("Playing Tagged Feature");
+
+  expect(mockUseKeepAwake).not.toHaveBeenCalled();
+  expect(isKeepAwakeActive(PLAYBACK_KEEP_AWAKE_TAG)).toBe(false);
+
+  emitVideoEvent("playingChange", { isPlaying: true });
+
+  await waitFor(() => {
+    expect(isKeepAwakeActive(PLAYBACK_KEEP_AWAKE_TAG)).toBe(true);
+  });
+  expect(mockUseKeepAwake).toHaveBeenCalledWith(PLAYBACK_KEEP_AWAKE_TAG);
+
+  emitVideoEvent("playingChange", { isPlaying: false });
+
+  await waitFor(() => {
+    expect(isKeepAwakeActive(PLAYBACK_KEEP_AWAKE_TAG)).toBe(false);
+  });
+});
+
+it("releases keep-awake when playback ends naturally", async () => {
+  getRankedNextMediaMock.mockResolvedValueOnce(null);
+
+  renderWithSession(<PlayScreen />, defaultMedia);
+  await screen.findByLabelText("Playing Tagged Feature");
+
+  emitVideoEvent("playingChange", { isPlaying: true });
+  await waitFor(() => {
+    expect(isKeepAwakeActive(PLAYBACK_KEEP_AWAKE_TAG)).toBe(true);
+  });
+
+  emitVideoEvent("playToEnd", undefined);
+
+  await waitFor(() => {
+    expect(isKeepAwakeActive(PLAYBACK_KEEP_AWAKE_TAG)).toBe(false);
+  });
+});
+
+it("releases keep-awake when playback unmounts", async () => {
+  const { unmount } = renderWithSession(<PlayScreen />, defaultMedia);
+  await screen.findByLabelText("Playing Tagged Feature");
+
+  emitVideoEvent("playingChange", { isPlaying: true });
+  await waitFor(() => {
+    expect(isKeepAwakeActive(PLAYBACK_KEEP_AWAKE_TAG)).toBe(true);
+  });
+
+  unmount();
+
+  expect(isKeepAwakeActive(PLAYBACK_KEEP_AWAKE_TAG)).toBe(false);
 });
 
 it("passes direct playback source metadata to Expo Video", async () => {

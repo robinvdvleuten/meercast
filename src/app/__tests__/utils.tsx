@@ -1,7 +1,7 @@
 import { jest } from "@jest/globals";
 import { act, render } from "@testing-library/react-native";
 import * as SecureStore from "expo-secure-store";
-import { type ReactElement } from "react";
+import { type ReactElement, useEffect } from "react";
 import { Text } from "react-native";
 
 import {
@@ -107,6 +107,27 @@ const mockVideoView = ({
     {fullscreenOptions ? "Video player fullscreen" : "Video player"}
   </Text>
 );
+
+const mockActiveKeepAwakeTags = new Set<string>();
+
+function useMockKeepAwake(tag?: string) {
+  const keepAwakeTag = tag ?? "ExpoKeepAwakeDefaultTag";
+
+  useEffect(() => {
+    mockActiveKeepAwakeTags.add(keepAwakeTag);
+
+    return () => {
+      mockActiveKeepAwakeTags.delete(keepAwakeTag);
+    };
+  }, [keepAwakeTag]);
+}
+
+export const mockUseKeepAwake = jest.fn(useMockKeepAwake);
+
+export function isKeepAwakeActive(tag: string) {
+  return mockActiveKeepAwakeTags.has(tag);
+}
+
 jest.mock("expo-router", () => ({
   useRouter: () => mockRouter,
   Redirect: ({ href }: { href: string }) => {
@@ -122,6 +143,11 @@ jest.mock("expo-secure-store", () => ({
   getItemAsync: jest.fn(),
   isAvailableAsync: jest.fn(),
   setItemAsync: jest.fn(),
+}));
+
+jest.mock("expo-keep-awake", () => ({
+  __esModule: true,
+  useKeepAwake: mockUseKeepAwake,
 }));
 
 jest.mock("expo", () => ({
@@ -369,6 +395,7 @@ export function resetAppRouteMocks() {
   mockVideoEventListeners.playToEnd = [];
   mockVideoEventListeners.statusChange = [];
   mockVideoEventListeners.timeUpdate = [];
+  mockActiveKeepAwakeTags.clear();
 
   createJellyfinApiMock.mockReturnValue(api);
   createClientMock.mockReturnValue(clientMock);

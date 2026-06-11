@@ -1,4 +1,5 @@
 import { Redirect } from "expo-router";
+import { useKeepAwake } from "expo-keep-awake";
 import { VideoView } from "expo-video";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Image, Pressable, Text, View } from "react-native";
@@ -20,6 +21,7 @@ import { errorMessage, log } from "../logger";
 
 const AUTH_ROUTE = "/";
 const PREVIEW_ROUTE = "/preview";
+const PLAYBACK_KEEP_AWAKE_TAG = "meercast.video.playback";
 
 type NextMediaState =
   | { media: CurrentMedia; status: "ready"; sourceItemId: string }
@@ -126,6 +128,7 @@ function PlaybackPlayer({
       : null;
   const {
     isNearEnd,
+    isPlaying,
     player,
     status: videoStatus,
   } = usePersistentVideoPlayer({
@@ -319,6 +322,7 @@ function PlaybackPlayer({
 
   return (
     <View style={styles.container}>
+      {isPlaying ? <PlaybackKeepAwake /> : null}
       <VideoView
         accessibilityLabel={`Playing ${media.title}`}
         contentFit="contain"
@@ -372,4 +376,10 @@ function PlaybackPlayer({
       ) : null}
     </View>
   );
+}
+
+function PlaybackKeepAwake() {
+  useKeepAwake(PLAYBACK_KEEP_AWAKE_TAG);
+
+  return null;
 }
