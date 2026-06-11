@@ -666,10 +666,12 @@ function toPlaybackTrackMetadata(
 
   return {
     audioTracks: mediaStreams
-      .filter((stream) => stream.Type === "Audio" && hasStreamIndex(stream))
+      .filter(hasStreamIndex)
+      .filter((stream) => stream.Type === "Audio")
       .map(toPlaybackAudioTrack),
     subtitleTracks: mediaStreams
-      .filter((stream) => stream.Type === "Subtitle" && hasStreamIndex(stream))
+      .filter(hasStreamIndex)
+      .filter((stream) => stream.Type === "Subtitle")
       .map(toPlaybackSubtitleTrack),
   };
 }
