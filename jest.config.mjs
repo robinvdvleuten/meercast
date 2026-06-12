@@ -2,9 +2,12 @@ import jestExpoPreset from "jest-expo/jest-preset.js";
 
 const [expoNodeModulesPattern, ...expoTransformIgnorePatterns] =
   jestExpoPreset.transformIgnorePatterns;
+// jest-expo ships an allowlist of node_modules to transform, ending in `))`.
+// Append @jellyfin/sdk (ESM) just before that closing group so the patch keeps
+// working when the upstream preset adds more packages to the list.
 const nodeModulesPattern = expoNodeModulesPattern.replace(
-  "native-base))",
-  "native-base|@jellyfin/sdk))",
+  "))",
+  "|@jellyfin/sdk))",
 );
 
 export default {
