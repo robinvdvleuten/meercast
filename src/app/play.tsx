@@ -14,6 +14,7 @@ import {
   type JellyfinClient,
   type PlaybackSource,
 } from "../jellyfin/client";
+import { pushRecentSeries } from "../playback/PlaybackCandidateRanker";
 import {
   usePersistentVideoPlayer,
   usePlaystateReporting,
@@ -75,6 +76,7 @@ export default function PlayScreen() {
     <PlaybackPlayer
       client={client}
       media={current}
+      recentCompletedSeriesIds={queue.recentCompletedSeriesIds}
       onNaturalEnd={(completedMedia) => {
         log.info("play.natural_end_queue_update", {
           itemId: completedMedia.itemId,
@@ -87,6 +89,10 @@ export default function PlayScreen() {
           lastActiveUpdatedAt: null,
           lastCompletedItemId: completedMedia.itemId,
           lastCompletedSeriesId: completedMedia.seriesId,
+          recentCompletedSeriesIds: pushRecentSeries(
+            queue.recentCompletedSeriesIds,
+            completedMedia.seriesId,
+          ),
           updatedAt: new Date().toISOString(),
         });
       }}
@@ -102,12 +108,14 @@ function PlaybackPlayer({
   onNaturalEnd,
   onPlaybackProgress,
   onPlayNext,
+  recentCompletedSeriesIds,
 }: {
   client: JellyfinClient;
   media: CurrentMedia;
   onNaturalEnd: (media: CurrentMedia) => void;
   onPlaybackProgress: (media: CurrentMedia, positionSeconds: number) => void;
   onPlayNext: (media: CurrentMedia) => void;
+  recentCompletedSeriesIds?: string[] | null;
 }) {
   const styles = useStyles();
   const { colors } = useTheme();
@@ -226,7 +234,10 @@ function PlaybackPlayer({
 
     async function loadNextMedia() {
       try {
-        const source = await client.getRankedNextMedia(media);
+        const source = await client.getRankedNextMedia(
+          media,
+          recentCompletedSeriesIds,
+        );
 
         if (!source) {
           if (isCurrent) {
@@ -287,7 +298,7 @@ function PlaybackPlayer({
     return () => {
       isCurrent = false;
     };
-  }, [client, media, playNext]);
+  }, [client, media, playNext, recentCompletedSeriesIds]);
 
   const isLoadingPlaybackSource =
     playbackState.itemId !== media.itemId || playbackState.status === "loading";

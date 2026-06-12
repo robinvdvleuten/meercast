@@ -485,7 +485,7 @@ it("resolves the ranked current playback source", async () => {
 
   await expect(
     client.getRankedCurrentPlaybackSource({
-      excludedSeriesId: "show-previous",
+      recentSeriesIds: ["show-previous"],
     }),
   ).resolves.toEqual(expect.objectContaining({ itemId: "item-2" }));
 });

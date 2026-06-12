@@ -327,6 +327,7 @@ const NULL_QUEUE: Required<JellyfinQueue> = {
   lastActiveUpdatedAt: null,
   lastCompletedItemId: null,
   lastCompletedSeriesId: null,
+  recentCompletedSeriesIds: null,
   updatedAt: null,
 };
 

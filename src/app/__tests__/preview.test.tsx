@@ -35,8 +35,8 @@ it("loads meercast media after authentication", async () => {
   expect(screen.getByLabelText("Show backdrop")).toBeTruthy();
   expect(screen.getByLabelText("Tagged Feature thumbnail")).toBeTruthy();
   expect(getMeercastStartupMediaMock).toHaveBeenCalledWith({
-    excludedSeriesId: null,
     lastActiveItemId: null,
+    recentSeriesIds: null,
   });
   expect(getPlaybackSourceMock).not.toHaveBeenCalled();
   expect(mockConsoleLog).toHaveBeenCalledWith(
@@ -69,8 +69,8 @@ it("passes startup queue context to startup selection", async () => {
   await screen.findByText("Tagged Feature");
 
   expect(getMeercastStartupMediaMock).toHaveBeenCalledWith({
-    excludedSeriesId: "show-previous",
     lastActiveItemId: "item-active",
+    recentSeriesIds: ["show-previous"],
   });
 });
 

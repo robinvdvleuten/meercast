@@ -64,15 +64,15 @@ export default function PreviewScreen() {
     async function loadMeercastVideo() {
       setLoadError(null);
       log.info("preview.media_lookup_started", {
-        excludedSeriesId: queue.lastCompletedSeriesId,
         lastActiveItemId: queue.lastActiveItemId,
+        recentSeriesIds: queue.recentCompletedSeriesIds,
         userId: activeSession.user.Id,
       });
 
       try {
         const media = await activeClient.getStartupMedia({
-          excludedSeriesId: queue.lastCompletedSeriesId,
           lastActiveItemId: queue.lastActiveItemId,
+          recentSeriesIds: queue.recentCompletedSeriesIds,
         });
 
         if (isCurrent) {
@@ -106,7 +106,7 @@ export default function PreviewScreen() {
     client,
     currentItemId,
     queue.lastActiveItemId,
-    queue.lastCompletedSeriesId,
+    queue.recentCompletedSeriesIds,
     session,
     sessionStatus,
     setCurrent,

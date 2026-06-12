@@ -233,6 +233,7 @@ it("starts Quick Connect when selecting a user and completes after polling", asy
           lastActiveUpdatedAt: null,
           lastCompletedItemId: null,
           lastCompletedSeriesId: null,
+          recentCompletedSeriesIds: null,
           updatedAt: null,
         },
         user: { Id: "user-1", Name: "Alex" },

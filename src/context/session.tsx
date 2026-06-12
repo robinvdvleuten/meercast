@@ -39,6 +39,7 @@ export type JellyfinQueue = {
   lastActiveUpdatedAt?: string | null;
   lastCompletedItemId?: string | null;
   lastCompletedSeriesId?: string | null;
+  recentCompletedSeriesIds?: string[] | null;
   updatedAt?: string | null;
 };
 
@@ -95,8 +96,21 @@ const EMPTY_QUEUE: JellyfinQueue = {
   lastActiveUpdatedAt: null,
   lastCompletedItemId: null,
   lastCompletedSeriesId: null,
+  recentCompletedSeriesIds: null,
   updatedAt: null,
 };
+
+function normalizeRecentCompletedSeriesIds(
+  queue: JellyfinQueue,
+): string[] | null {
+  if (queue.recentCompletedSeriesIds) {
+    return queue.recentCompletedSeriesIds;
+  }
+
+  // Seed the history from the legacy single-series field so existing users
+  // start with a one-deep window instead of none after upgrading.
+  return queue.lastCompletedSeriesId ? [queue.lastCompletedSeriesId] : null;
+}
 
 function normalizeQueue(queue: JellyfinQueue): JellyfinQueue {
   return {
@@ -105,6 +119,7 @@ function normalizeQueue(queue: JellyfinQueue): JellyfinQueue {
     lastActiveUpdatedAt: queue.lastActiveUpdatedAt ?? null,
     lastCompletedItemId: queue.lastCompletedItemId ?? null,
     lastCompletedSeriesId: queue.lastCompletedSeriesId ?? null,
+    recentCompletedSeriesIds: normalizeRecentCompletedSeriesIds(queue),
     updatedAt: queue.updatedAt ?? null,
   };
 }
@@ -123,6 +138,7 @@ const JellyfinQueueSchema = v.object({
   lastActiveUpdatedAt: NullableStringSchema,
   lastCompletedItemId: NullableStringSchema,
   lastCompletedSeriesId: NullableStringSchema,
+  recentCompletedSeriesIds: v.optional(v.nullable(v.array(v.string()))),
   updatedAt: NullableStringSchema,
 });
 
@@ -508,6 +524,7 @@ export function SessionProvider({
         lastActiveSeriesId: normalizedQueue.lastActiveSeriesId,
         lastCompletedItemId: normalizedQueue.lastCompletedItemId,
         lastCompletedSeriesId: normalizedQueue.lastCompletedSeriesId,
+        recentCompletedSeriesIds: normalizedQueue.recentCompletedSeriesIds,
         userId: activeUserId,
       });
     },

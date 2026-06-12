@@ -1,6 +1,10 @@
 import { expect, it } from "@jest/globals";
 
-import { rankPlaybackCandidates } from "../PlaybackCandidateRanker";
+import {
+  pushRecentSeries,
+  rankPlaybackCandidates,
+  RECENT_SERIES_HISTORY_LIMIT,
+} from "../PlaybackCandidateRanker";
 
 it("prefers unfinished candidates before every other ranking criterion", () => {
   expect(
@@ -17,28 +21,69 @@ it("prefers unfinished candidates before every other ranking criterion", () => {
           seriesId: "show-1",
         },
       ],
-      { excludedSeriesId: "show-1" },
+      { recentSeriesIds: ["show-1"] },
     ).map((candidate) => candidate.id),
   ).toEqual(["unfinished-same-show-played", "different-show-never-played"]);
 });
 
-it("penalizes excluded series candidates but keeps them as fallback", () => {
+it("demotes recently played series candidates but keeps them as fallback", () => {
   expect(
     rankPlaybackCandidates(
       [
         { id: "same-show", seriesId: "show-1" },
         { id: "different-show", seriesId: "show-2" },
       ],
-      { excludedSeriesId: "show-1" },
+      { recentSeriesIds: ["show-1"] },
     ).map((candidate) => candidate.id),
   ).toEqual(["different-show", "same-show"]);
 });
 
-it("does not penalize candidates with missing series id as excluded", () => {
+it("orders recently played series by recency with the most recent last", () => {
+  expect(
+    rankPlaybackCandidates(
+      [
+        { id: "show-a", seriesId: "show-1" },
+        { id: "show-b", seriesId: "show-2" },
+        { id: "show-c", seriesId: "show-3" },
+      ],
+      // show-2 is the most recent, show-1 the least recent of the two listed.
+      { recentSeriesIds: ["show-2", "show-1"] },
+    ).map((candidate) => candidate.id),
+  ).toEqual(["show-c", "show-a", "show-b"]);
+});
+
+it("breaks the A, B, A, B cycle into A, B, C by demoting recent series", () => {
+  // After playing A then B, both are recent; the next pick should be C.
+  expect(
+    rankPlaybackCandidates(
+      [
+        { id: "a-next", seriesId: "show-a" },
+        { id: "b-next", seriesId: "show-b" },
+        { id: "c-next", seriesId: "show-c" },
+      ],
+      { recentSeriesIds: ["show-b", "show-a"] },
+    ).map((candidate) => candidate.id)[0],
+  ).toEqual("c-next");
+});
+
+it("never fully blocks a series when every candidate played recently", () => {
+  // Small library: only two series exist and both are in the history.
+  expect(
+    rankPlaybackCandidates(
+      [
+        { id: "show-a", seriesId: "show-1" },
+        { id: "show-b", seriesId: "show-2" },
+      ],
+      { recentSeriesIds: ["show-2", "show-1"] },
+    ).map((candidate) => candidate.id),
+  ).toEqual(["show-a", "show-b"]);
+});
+
+it("does not demote candidates with missing series id", () => {
   expect(
     rankPlaybackCandidates(
       [{ id: "same-show", seriesId: "show-1" }, { id: "missing-series" }],
-      { excludedSeriesId: "show-1" },
+      { recentSeriesIds: ["show-1"] },
     ).map((candidate) => candidate.id),
   ).toEqual(["missing-series", "same-show"]);
 });
@@ -149,7 +194,7 @@ it("covers the full ranking policy in one mixed list", () => {
           seriesId: "show-3",
         },
       ],
-      { excludedSeriesId: "show-1" },
+      { recentSeriesIds: ["show-1"] },
     ).map((candidate) => candidate.id),
   ).toEqual([
     "unfinished-same-show",
@@ -163,4 +208,33 @@ it("covers the full ranking policy in one mixed list", () => {
 
 it("returns an empty list when there are no candidates", () => {
   expect(rankPlaybackCandidates([])).toEqual([]);
+});
+
+it("pushRecentSeries prepends the series most-recent-first", () => {
+  expect(pushRecentSeries(["show-1"], "show-2")).toEqual(["show-2", "show-1"]);
+});
+
+it("pushRecentSeries moves an existing series to the front without duplicating", () => {
+  expect(pushRecentSeries(["show-2", "show-1"], "show-1")).toEqual([
+    "show-1",
+    "show-2",
+  ]);
+});
+
+it("pushRecentSeries caps the history at the window limit", () => {
+  const history = Array.from(
+    { length: RECENT_SERIES_HISTORY_LIMIT },
+    (_, index) => `show-${index}`,
+  );
+
+  const next = pushRecentSeries(history, "newest");
+
+  expect(next).toHaveLength(RECENT_SERIES_HISTORY_LIMIT);
+  expect(next[0]).toEqual("newest");
+  expect(next).not.toContain(`show-${RECENT_SERIES_HISTORY_LIMIT - 1}`);
+});
+
+it("pushRecentSeries leaves history unchanged for a missing series id", () => {
+  expect(pushRecentSeries(["show-1"], null)).toEqual(["show-1"]);
+  expect(pushRecentSeries(null, null)).toEqual([]);
 });

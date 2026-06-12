@@ -27,6 +27,7 @@ import { getUserApi } from "@jellyfin/sdk/lib/utils/api/user-api";
 import Constants from "expo-constants";
 
 import {
+  pushRecentSeries,
   rankPlaybackCandidates,
   type PlaybackCandidate,
 } from "../playback/PlaybackCandidateRanker";
@@ -95,13 +96,13 @@ export type PlaybackSubtitleTrack = PlaybackAudioTrack & {
 };
 export type RankedMeercastQueueOptions = {
   excludeItemId?: string;
-  excludedSeriesId?: string | null;
+  recentSeriesIds?: readonly string[] | null;
   tag?: string;
   userId: string;
 };
 export type MeercastStartupMediaOptions = {
-  excludedSeriesId?: string | null;
   lastActiveItemId?: string | null;
+  recentSeriesIds?: readonly string[] | null;
   tag?: string;
 };
 export type RankedMeercastCandidate = {
@@ -109,7 +110,7 @@ export type RankedMeercastCandidate = {
   item: TaggedVideoItem;
 };
 export type RankedMediaOptions = {
-  excludedSeriesId?: string | null;
+  recentSeriesIds?: readonly string[] | null;
   tag?: string;
 };
 export type CurrentRef = Pick<CurrentMedia, "itemId" | "seriesId">;
@@ -285,10 +286,16 @@ export function createClient(api: JellyfinApi, userId: string) {
       getRankedCurrentMedia(api, userId, options),
     getRankedCurrentPlaybackSource: (options: RankedMediaOptions = {}) =>
       getRankedCurrentPlaybackSource(api, userId, options),
-    getRankedNextMedia: (current: CurrentRef, tag?: string) =>
-      getRankedNextMedia(api, userId, current, tag),
-    getRankedNextPlaybackSource: (current: CurrentRef, tag?: string) =>
-      getRankedNextPlaybackSource(api, userId, current, tag),
+    getRankedNextMedia: (
+      current: CurrentRef,
+      recentSeriesIds?: readonly string[] | null,
+      tag?: string,
+    ) => getRankedNextMedia(api, userId, current, recentSeriesIds, tag),
+    getRankedNextPlaybackSource: (
+      current: CurrentRef,
+      recentSeriesIds?: readonly string[] | null,
+      tag?: string,
+    ) => getRankedNextPlaybackSource(api, userId, current, recentSeriesIds, tag),
     getPlaybackSource: (media: CurrentMedia) =>
       getPlaybackSource(api, media, userId),
     reportPlaybackStarted: (media: PlaybackSource, positionSeconds?: number) =>
@@ -438,7 +445,7 @@ async function getRankedMeercastQueue(
   api: JellyfinApi,
   {
     excludeItemId,
-    excludedSeriesId,
+    recentSeriesIds,
     tag = "meercast",
     userId,
   }: RankedMeercastQueueOptions,
@@ -449,7 +456,7 @@ async function getRankedMeercastQueue(
     .map(toPlaybackCandidate)
     .filter((candidate) => candidate !== null);
 
-  return rankPlaybackCandidates(candidates, { excludedSeriesId }).map(
+  return rankPlaybackCandidates(candidates, { recentSeriesIds }).map(
     ({ id, item }) => ({ id, item }),
   );
 }
@@ -458,8 +465,8 @@ async function getMeercastStartupMedia(
   api: JellyfinApi,
   userId: string,
   {
-    excludedSeriesId,
     lastActiveItemId,
+    recentSeriesIds,
     tag = "meercast",
   }: MeercastStartupMediaOptions = {},
 ): Promise<CurrentMedia> {
@@ -487,10 +494,10 @@ async function getMeercastStartupMedia(
   }
 
   log.info("jellyfin.startup_media_ranked_fallback", {
-    excludedSeriesId,
+    recentSeriesIds,
     userId,
   });
-  return getRankedCurrentMedia(api, userId, { excludedSeriesId, tag });
+  return getRankedCurrentMedia(api, userId, { recentSeriesIds, tag });
 }
 
 async function getRankedCurrentPlaybackSource(
@@ -509,7 +516,7 @@ async function getRankedCurrentMedia(
   options: RankedMediaOptions = {},
 ): Promise<CurrentMedia> {
   const rankedCandidates = await getRankedMeercastQueue(api, {
-    excludedSeriesId: options.excludedSeriesId,
+    recentSeriesIds: options.recentSeriesIds,
     tag: options.tag,
     userId,
   });
@@ -526,9 +533,16 @@ async function getRankedNextPlaybackSource(
   api: JellyfinApi,
   userId: string,
   current: CurrentRef,
+  recentSeriesIds?: readonly string[] | null,
   tag = "meercast",
 ): Promise<PlaybackSource | null> {
-  const media = await getRankedNextMedia(api, userId, current, tag);
+  const media = await getRankedNextMedia(
+    api,
+    userId,
+    current,
+    recentSeriesIds,
+    tag,
+  );
 
   return media ? getPlaybackSource(api, media, userId) : null;
 }
@@ -537,11 +551,12 @@ async function getRankedNextMedia(
   api: JellyfinApi,
   userId: string,
   current: CurrentRef,
+  recentSeriesIds?: readonly string[] | null,
   tag = "meercast",
 ): Promise<CurrentMedia | null> {
   const rankedCandidates = await getRankedMeercastQueue(api, {
     excludeItemId: current.itemId,
-    excludedSeriesId: current.seriesId,
+    recentSeriesIds: pushRecentSeries(recentSeriesIds, current.seriesId),
     tag,
     userId,
   });
