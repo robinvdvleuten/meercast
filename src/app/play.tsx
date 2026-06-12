@@ -7,7 +7,8 @@ import { ActivityIndicator, Image, Pressable, Text, View } from "react-native";
 import { useMedia } from "../context/media";
 import { useSession } from "../context/session";
 import { useJellyfinClient } from "../hooks/useJellyfinClient";
-import { styles } from "../styles";
+import { useStyles } from "../styles";
+import { useTheme } from "../theme";
 import {
   type CurrentMedia,
   type JellyfinClient,
@@ -33,6 +34,7 @@ type PlaybackState =
   | { itemId: string; source: PlaybackSource; status: "ready" };
 
 export default function PlayScreen() {
+  const styles = useStyles();
   const { current, setCurrent } = useMedia();
   const { queue, session, status: sessionStatus, updateQueue } = useSession();
   const client = useJellyfinClient();
@@ -107,6 +109,8 @@ function PlaybackPlayer({
   onPlaybackProgress: (media: CurrentMedia, positionSeconds: number) => void;
   onPlayNext: (media: CurrentMedia) => void;
 }) {
+  const styles = useStyles();
+  const { colors } = useTheme();
   const [playbackState, setPlaybackState] = useState<PlaybackState>({
     itemId: media.itemId,
     status: "loading",
@@ -294,7 +298,7 @@ function PlaybackPlayer({
     return (
       <View style={styles.container}>
         <View style={styles.statusRow}>
-          <ActivityIndicator color="#ffffff" />
+          <ActivityIndicator color={colors.accent} />
           <Text style={styles.mutedText}>Starting playback...</Text>
         </View>
       </View>
@@ -353,9 +357,10 @@ function PlaybackPlayer({
             });
             playNext(nextMedia);
           }}
-          style={[
+          style={({ pressed }) => [
             styles.upNextTile,
             focusedControl === "up-next" ? styles.focusedControl : null,
+            pressed ? styles.pressed : null,
           ]}
         >
           {nextMedia.thumbnailUri ? (

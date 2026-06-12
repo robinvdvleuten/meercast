@@ -8,16 +8,21 @@ import {
   Text,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ServerUrlInput } from "../components/ServerUrlInput";
 import { useSession } from "../context/session";
-import { styles } from "../styles";
+import { useStyles } from "../styles";
+import { avatarColor, avatarInitials, useTheme } from "../theme";
 import { useServerSetup } from "../hooks/useServerSetup";
 
 const PREVIEW_ROUTE = "/preview";
 
 export default function HomeScreen() {
   const router = useRouter();
+  const styles = useStyles();
+  const { colors, space } = useTheme();
+  const insets = useSafeAreaInsets();
   const {
     restoreError,
     savedServerUrl,
@@ -63,10 +68,10 @@ export default function HomeScreen() {
 
   if (sessionStatus === "loading") {
     return (
-      <View style={styles.container}>
+      <View style={[styles.container, styles.scrollContent]}>
         <View style={styles.content}>
           <View style={styles.statusRow}>
-            <ActivityIndicator color="#ffffff" />
+            <ActivityIndicator color={colors.accent} />
             <Text style={styles.mutedText}>Restoring Jellyfin session...</Text>
           </View>
         </View>
@@ -82,11 +87,22 @@ export default function HomeScreen() {
   return (
     <View style={styles.container}>
       <ScrollView
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          {
+            paddingTop: space.xl + insets.top,
+            paddingBottom: space.xl + insets.bottom,
+          },
+        ]}
         keyboardShouldPersistTaps="handled"
       >
         <View style={styles.content}>
-          <Text style={styles.title}>Meercast</Text>
+          <View style={styles.brandRow}>
+            <Text style={styles.title}>Meercast</Text>
+            <Text style={styles.subtitle}>
+              Connect to your Jellyfin server to start watching.
+            </Text>
+          </View>
 
           <View style={styles.section}>
             <Text style={styles.label}>Jellyfin server</Text>
@@ -100,7 +116,7 @@ export default function HomeScreen() {
 
           {state.status === "loadingServer" ? (
             <View style={styles.statusRow}>
-              <ActivityIndicator color="#ffffff" />
+              <ActivityIndicator color={colors.accent} />
               <Text style={styles.mutedText}>
                 Loading server and public users...
               </Text>
@@ -149,14 +165,22 @@ export default function HomeScreen() {
                         onPress={() => {
                           actions.selectUser(user);
                         }}
-                        style={[
+                        style={({ pressed }) => [
                           styles.userRow,
                           isSelected ? styles.selectedUserRow : null,
                           isFocused ? styles.focusedControl : null,
+                          pressed ? styles.pressed : null,
                         ]}
                       >
-                        <View style={styles.avatar}>
-                          <Text style={styles.avatarText}>◎</Text>
+                        <View
+                          style={[
+                            styles.avatar,
+                            { backgroundColor: avatarColor(user.Name) },
+                          ]}
+                        >
+                          <Text style={styles.avatarText}>
+                            {avatarInitials(user.Name)}
+                          </Text>
                         </View>
                         <View style={styles.userText}>
                           <Text style={styles.userName}>
@@ -168,6 +192,9 @@ export default function HomeScreen() {
                               : "Requires Quick Connect once"}
                           </Text>
                         </View>
+                        {isSelected ? (
+                          <Text style={styles.selectedBadge}>✓</Text>
+                        ) : null}
                       </Pressable>
                     );
                   })}
@@ -193,7 +220,7 @@ export default function HomeScreen() {
                 {state.selectedUser.Name ?? "the selected user"}.
               </Text>
               <View style={styles.statusRow}>
-                <ActivityIndicator color="#ffffff" />
+                <ActivityIndicator color={colors.accent} />
                 <Text style={styles.mutedText}>
                   Waiting for authorization...
                 </Text>
@@ -232,9 +259,10 @@ export default function HomeScreen() {
                   setFocusedControl("connect");
                 }}
                 onPress={connectToServer}
-                style={[
+                style={({ pressed }) => [
                   styles.primaryButton,
                   focusedControl === "connect" ? styles.focusedControl : null,
+                  pressed ? styles.pressed : null,
                 ]}
               >
                 <Text style={styles.primaryButtonText}>Connect</Text>
@@ -255,9 +283,10 @@ export default function HomeScreen() {
                   setFocusedControl("cancel");
                 }}
                 onPress={actions.cancelQuickConnect}
-                style={[
+                style={({ pressed }) => [
                   styles.secondaryButton,
                   focusedControl === "cancel" ? styles.focusedControl : null,
+                  pressed ? styles.pressed : null,
                 ]}
               >
                 <Text style={styles.secondaryButtonText}>Cancel</Text>
@@ -279,11 +308,12 @@ export default function HomeScreen() {
                   setFocusedControl("change-server");
                 }}
                 onPress={actions.editServer}
-                style={[
+                style={({ pressed }) => [
                   styles.secondaryButton,
                   focusedControl === "change-server"
                     ? styles.focusedControl
                     : null,
+                  pressed ? styles.pressed : null,
                 ]}
               >
                 <Text style={styles.secondaryButtonText}>Change server</Text>

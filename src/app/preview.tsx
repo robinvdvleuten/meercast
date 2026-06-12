@@ -9,11 +9,13 @@ import {
   Text,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useMedia } from "../context/media";
 import { useSession } from "../context/session";
 import { useJellyfinClient } from "../hooks/useJellyfinClient";
-import { styles } from "../styles";
+import { useStyles } from "../styles";
+import { useTheme } from "../theme";
 import { errorMessage, log } from "../logger";
 
 const AUTH_ROUTE = "/";
@@ -21,6 +23,9 @@ const PLAY_ROUTE = "/play";
 
 export default function PreviewScreen() {
   const router = useRouter();
+  const styles = useStyles();
+  const { colors, space } = useTheme();
+  const insets = useSafeAreaInsets();
   const { clearCurrent, current, setCurrent } = useMedia();
   const {
     clearActiveSession,
@@ -126,13 +131,23 @@ export default function PreviewScreen() {
   }
 
   const content = (
-    <View style={styles.heroOverlay}>
+    <View
+      style={[
+        styles.heroOverlay,
+        {
+          paddingTop: space.xl + insets.top,
+          paddingBottom: space.xl + insets.bottom,
+          paddingLeft: space.lg + insets.left,
+          paddingRight: space.lg + insets.right,
+        },
+      ]}
+    >
       <Text style={styles.heroTitle}>Meercast</Text>
 
       <View style={styles.previewCard}>
         {isLoading ? (
           <View style={styles.statusRow}>
-            <ActivityIndicator color="#ffffff" />
+            <ActivityIndicator color={colors.accent} />
             <Text style={styles.mutedText}>Loading meercast video...</Text>
           </View>
         ) : null}
@@ -152,7 +167,7 @@ export default function PreviewScreen() {
             ) : null}
             <View style={styles.previewDetails}>
               {current.seriesName ? (
-                <Text style={styles.previewMeta}>{current.seriesName}</Text>
+                <Text style={styles.previewEyebrow}>{current.seriesName}</Text>
               ) : null}
               <Text style={styles.previewTitle}>{current.title}</Text>
               {current.runtimeLabel ? (
@@ -184,9 +199,10 @@ export default function PreviewScreen() {
               });
               router.push(PLAY_ROUTE);
             }}
-            style={[
+            style={({ pressed }) => [
               styles.primaryButton,
               focusedControl === "play" ? styles.focusedControl : null,
+              pressed ? styles.pressed : null,
             ]}
           >
             <Text style={styles.primaryButtonText}>{playButtonLabel}</Text>
@@ -205,9 +221,10 @@ export default function PreviewScreen() {
             setFocusedControl("switch-user");
           }}
           onPress={switchUser}
-          style={[
+          style={({ pressed }) => [
             styles.secondaryButton,
             focusedControl === "switch-user" ? styles.focusedControl : null,
+            pressed ? styles.pressed : null,
           ]}
         >
           <Text style={styles.secondaryButtonText}>Switch user</Text>
@@ -225,9 +242,10 @@ export default function PreviewScreen() {
             setFocusedControl("change-server");
           }}
           onPress={changeServer}
-          style={[
+          style={({ pressed }) => [
             styles.secondaryButton,
             focusedControl === "change-server" ? styles.focusedControl : null,
+            pressed ? styles.pressed : null,
           ]}
         >
           <Text style={styles.secondaryButtonText}>Change server</Text>
@@ -245,6 +263,7 @@ export default function PreviewScreen() {
         source={{ uri: current.backdropUri }}
         style={styles.heroBackground}
       >
+        <View style={styles.heroScrim} />
         {content}
       </ImageBackground>
     );

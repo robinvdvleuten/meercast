@@ -41,13 +41,14 @@ This is a small Expo Router React Native app using Expo SDK 56, React 19.2, and 
 - `src/app/__tests__/` contains tests for app route components. Keep tests in a sibling `__tests__` directory next to the code they exercise.
 - `src/components/` contains shared React components.
 - `src/context/` contains shared React context providers and hooks.
-- `src/styles.ts` contains shared route styles.
+- `src/theme.ts` owns the responsive design system. `useTheme()` classifies the device as `phone`/`tablet`/`tv` from `useWindowDimensions()` (by the smaller edge so the class is stable across rotation) plus `Platform.isTV`, then returns scaled `colors`/`space`/`radius`/`font` tokens and layout metrics. It also exports `avatarColor`/`avatarInitials` helpers. Device-dependent layout (font sizes, spacing, max widths, `previewCard` direction) is derived from these tokens; do not hard-code raw pixel sizes in screens.
+- `src/styles.ts` exposes shared route styles through the `useStyles()` hook (memoised per device class), not a static export. It builds the `StyleSheet` from the current `useTheme()` tokens, so components must call `const styles = useStyles()` during render rather than importing a module-level `styles` object.
 - `src/hooks/` contains shared React hooks. `src/hooks/useServerSetup.ts` owns the server setup state machine and Quick Connect polling.
 - `src/jellyfin/` contains Jellyfin integration code. `src/jellyfin/client.ts` owns SDK setup and public server info fetching.
 - `src/jellyfin/__tests__/` contains Jellyfin helper tests.
 - `assets/` contains Expo icons and splash assets.
 - `app.json` contains Expo config, including Expo Router and TV config plugins.
-- `src/app/_layout.tsx` is the root route layout (`SessionProvider > MediaProvider > Slot`) and also exports a route `ErrorBoundary` that renders a minimal fallback and logs `app.error_boundary` via `src/logger.ts` (console-only, redacted). It must not change routing/persistence behavior.
+- `src/app/_layout.tsx` is the root route layout (`SafeAreaProvider > SessionProvider > MediaProvider > Slot`) and also exports a route `ErrorBoundary` that renders a minimal fallback and logs `app.error_boundary` via `src/logger.ts` (console-only, redacted). It must not change routing/persistence behavior.
 
 ## Domain contracts
 

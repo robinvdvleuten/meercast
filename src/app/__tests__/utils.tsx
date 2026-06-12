@@ -1,7 +1,7 @@
 import { jest } from "@jest/globals";
 import { act, render } from "@testing-library/react-native";
 import * as SecureStore from "expo-secure-store";
-import { type ReactElement, useEffect } from "react";
+import { type ReactElement, type ReactNode, useEffect } from "react";
 import { Text } from "react-native";
 
 import {
@@ -148,6 +148,13 @@ jest.mock("expo-secure-store", () => ({
 jest.mock("expo-keep-awake", () => ({
   __esModule: true,
   useKeepAwake: mockUseKeepAwake,
+}));
+
+jest.mock("react-native-safe-area-context", () => ({
+  __esModule: true,
+  SafeAreaProvider: ({ children }: { children: ReactNode }) => children,
+  SafeAreaView: ({ children }: { children: ReactNode }) => children,
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
 }));
 
 jest.mock("expo", () => ({
