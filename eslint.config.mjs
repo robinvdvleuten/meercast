@@ -57,7 +57,8 @@ export default defineConfig([
           patterns: [
             {
               group: ["@jellyfin/sdk/*"],
-              message: "Keep Jellyfin SDK details behind src/jellyfin/client.ts.",
+              message:
+                "Keep Jellyfin SDK details behind src/jellyfin/client.ts.",
             },
           ],
         },

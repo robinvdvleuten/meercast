@@ -295,7 +295,8 @@ export function createClient(api: JellyfinApi, userId: string) {
       current: CurrentRef,
       recentSeriesIds?: readonly string[] | null,
       tag?: string,
-    ) => getRankedNextPlaybackSource(api, userId, current, recentSeriesIds, tag),
+    ) =>
+      getRankedNextPlaybackSource(api, userId, current, recentSeriesIds, tag),
     getPlaybackSource: (media: CurrentMedia) =>
       getPlaybackSource(api, media, userId),
     reportPlaybackStarted: (media: PlaybackSource, positionSeconds?: number) =>

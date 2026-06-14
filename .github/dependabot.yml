@@ -26,20 +26,20 @@ updates:
           - "@types/jest"
           - "jest"
     ignore:
-      # Ignore major updates of linting and testing libraries, 
+      # Ignore major updates of linting and testing libraries,
       # as they probably require some additional code changes.
       - dependency-name: "eslint"
         update-types:
-          - "version-update:semver-major" 
+          - "version-update:semver-major"
       - dependency-name: "jest"
         update-types:
-          - "version-update:semver-major" 
+          - "version-update:semver-major"
       # Expo SDK pins these — upgrade via `npx expo install --fix`, not Dependabot.
       - dependency-name: "expo"
       - dependency-name: "expo-*"
       - dependency-name: "react-native"
       - dependency-name: "react-native-*"
-        update-types: 
+        update-types:
           - "version-update:semver-major"
           - "version-update:semver-minor"
       - dependency-name: "react"
