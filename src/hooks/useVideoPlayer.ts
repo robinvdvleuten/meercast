@@ -54,6 +54,10 @@ function seekToResumePosition(player: VideoPlayer, source: PlaybackSource) {
   player.currentTime = source.resumePositionSeconds;
 }
 
+function setBackgroundPlaybackActive(player: VideoPlayer, isActive: boolean) {
+  player.staysActiveInBackground = isActive;
+}
+
 function toPersistentVideoStatus(
   status: VideoPlayerStatus,
 ): PersistentVideoStatus {
@@ -100,8 +104,24 @@ export function usePersistentVideoPlayer({
   });
   const player = useExpoVideoPlayer(null, (nextPlayer) => {
     nextPlayer.allowsExternalPlayback = true;
+    nextPlayer.staysActiveInBackground = nextPlayer.isExternalPlaybackActive;
     nextPlayer.timeUpdateEventInterval = PLAYBACK_REPORTING_INTERVAL_SECONDS;
   });
+
+  useEffect(
+    () => () => {
+      setBackgroundPlaybackActive(player, false);
+    },
+    [player],
+  );
+
+  useEventListener(
+    player,
+    "isExternalPlaybackActiveChange",
+    ({ isExternalPlaybackActive }) => {
+      setBackgroundPlaybackActive(player, isExternalPlaybackActive);
+    },
+  );
 
   useEffect(() => {
     let isCurrent = true;

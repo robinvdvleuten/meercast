@@ -32,6 +32,10 @@ import {
 import { getOrCreateJellyfinDeviceId } from "../../jellyfin/deviceId";
 
 type MockVideoEventPayloads = {
+  isExternalPlaybackActiveChange: {
+    isExternalPlaybackActive: boolean;
+    oldIsExternalPlaybackActive?: boolean;
+  };
   playingChange: { isPlaying: boolean };
   playToEnd: undefined;
   statusChange: {
@@ -78,8 +82,10 @@ export const mockVideoPlayer = {
     mockVideoSetCurrentTime(value);
   },
   duration: 100,
+  isExternalPlaybackActive: false,
   play: mockVideoPlay,
   replaceAsync: mockVideoReplaceAsync,
+  staysActiveInBackground: false,
   status: "idle" as "error" | "idle" | "loading" | "readyToPlay",
   timeUpdateEventInterval: 0,
 };
@@ -91,6 +97,7 @@ export const mockRouter = {
 const mockVideoEventListeners: {
   [TEventName in MockVideoEventName]: MockVideoEventListener<TEventName>[];
 } = {
+  isExternalPlaybackActiveChange: [],
   playingChange: [],
   playToEnd: [],
   statusChange: [],
@@ -177,8 +184,10 @@ jest.mock("expo-video", () => ({
         allowsExternalPlayback: boolean;
         currentTime: number;
         duration: number;
+        isExternalPlaybackActive: boolean;
         play: () => void;
         replaceAsync: (source: unknown) => Promise<void>;
+        staysActiveInBackground: boolean;
         status: "error" | "idle" | "loading" | "readyToPlay";
         timeUpdateEventInterval: number;
       }) => void,
@@ -397,8 +406,11 @@ export function resetAppRouteMocks() {
   mockVideoPlayer.allowsExternalPlayback = false;
   mockVideoCurrentTime = 0;
   mockVideoPlayer.duration = 100;
+  mockVideoPlayer.isExternalPlaybackActive = false;
+  mockVideoPlayer.staysActiveInBackground = false;
   mockVideoPlayer.status = "idle";
   mockVideoPlayer.timeUpdateEventInterval = 0;
+  mockVideoEventListeners.isExternalPlaybackActiveChange = [];
   mockVideoEventListeners.playingChange = [];
   mockVideoEventListeners.playToEnd = [];
   mockVideoEventListeners.statusChange = [];

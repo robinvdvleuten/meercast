@@ -15,6 +15,7 @@ import {
   mockSecureStoreSetItemAsync,
   mockUseKeepAwake,
   mockVideoPlay,
+  mockVideoPlayer,
   mockVideoPlayerSetup,
   mockVideoReplaceAsync,
   mockVideoSetCurrentTime,
@@ -70,6 +71,47 @@ it("starts the current media", async () => {
       playSessionId: "play...-1",
     }),
   );
+});
+
+it("keeps background playback disabled for local playback", async () => {
+  renderWithSession(<PlayScreen />, defaultMedia);
+
+  await screen.findByLabelText("Playing Tagged Feature");
+
+  expect(mockVideoPlayer.allowsExternalPlayback).toBe(true);
+  expect(mockVideoPlayer.staysActiveInBackground).toBe(false);
+});
+
+it("enables background playback only while AirPlay is active", async () => {
+  renderWithSession(<PlayScreen />, defaultMedia);
+  await screen.findByLabelText("Playing Tagged Feature");
+
+  emitVideoEvent("isExternalPlaybackActiveChange", {
+    isExternalPlaybackActive: true,
+    oldIsExternalPlaybackActive: false,
+  });
+
+  expect(mockVideoPlayer.staysActiveInBackground).toBe(true);
+
+  emitVideoEvent("isExternalPlaybackActiveChange", {
+    isExternalPlaybackActive: false,
+    oldIsExternalPlaybackActive: true,
+  });
+
+  expect(mockVideoPlayer.staysActiveInBackground).toBe(false);
+});
+
+it("initializes and cleans up active AirPlay background playback", async () => {
+  mockVideoPlayer.isExternalPlaybackActive = true;
+
+  const { unmount } = renderWithSession(<PlayScreen />, defaultMedia);
+  await screen.findByLabelText("Playing Tagged Feature");
+
+  expect(mockVideoPlayer.staysActiveInBackground).toBe(true);
+
+  unmount();
+
+  expect(mockVideoPlayer.staysActiveInBackground).toBe(false);
 });
 
 it("keeps the device awake only while playback is active", async () => {
