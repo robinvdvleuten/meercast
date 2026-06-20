@@ -28,7 +28,13 @@ updates:
     ignore:
       # Ignore major updates of linting and testing libraries,
       # as they probably require some additional code changes.
+      - dependency-name: "@testing-library/*"
+        update-types:
+          - "version-update:semver-major"
       - dependency-name: "eslint"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "eslint-*"
         update-types:
           - "version-update:semver-major"
       - dependency-name: "jest"
