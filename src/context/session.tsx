@@ -22,6 +22,7 @@ const SESSION_RESTORE_ERROR_MESSAGE =
   "Unable to restore the saved Jellyfin session.";
 const SESSION_SAVE_ERROR_MESSAGE =
   "Unable to securely store the Jellyfin session.";
+export const PERSISTED_SESSION_SCHEMA_VERSION = 1;
 
 export type JellyfinSessionUser = {
   Id: string;
@@ -51,6 +52,7 @@ export type PersistedJellyfinUserSession = {
 
 export type PersistedJellyfinSessionStore = {
   activeUserId: string | null;
+  schemaVersion: number;
   serverUrl: string;
   users: Record<string, PersistedJellyfinUserSession>;
 };
@@ -148,9 +150,10 @@ const PersistedJellyfinUserSessionSchema = v.object({
   user: JellyfinSessionUserSchema,
 });
 
-const PersistedJellyfinSessionStoreSchema = v.pipe(
+const PersistedJellyfinSessionStorePayloadSchema = v.pipe(
   v.object({
     activeUserId: v.nullable(v.string()),
+    schemaVersion: v.optional(v.number()),
     serverUrl: NonEmptyStringSchema,
     users: v.record(NonEmptyStringSchema, PersistedJellyfinUserSessionSchema),
   }),
@@ -162,6 +165,110 @@ const PersistedJellyfinSessionStoreSchema = v.pipe(
     "Persisted user map key must match the user id.",
   ),
 );
+type PersistedJellyfinSessionStorePayload = v.InferOutput<
+  typeof PersistedJellyfinSessionStorePayloadSchema
+>;
+
+type MigrationResult = {
+  fromVersion: number;
+  migrated: boolean;
+  store: PersistedJellyfinSessionStore;
+};
+type SessionStoreMigration = (
+  store: PersistedJellyfinSessionStorePayload,
+) => PersistedJellyfinSessionStorePayload;
+
+function emptyPersistedQueue(): JellyfinQueue {
+  return { ...EMPTY_QUEUE };
+}
+
+function storeSchemaVersion(
+  store: PersistedJellyfinSessionStorePayload,
+): number | null {
+  if (store.schemaVersion === undefined) {
+    return 0;
+  }
+
+  if (
+    !Number.isInteger(store.schemaVersion) ||
+    store.schemaVersion < 0 ||
+    store.schemaVersion > PERSISTED_SESSION_SCHEMA_VERSION
+  ) {
+    return null;
+  }
+
+  return store.schemaVersion;
+}
+
+const PERSISTED_SESSION_MIGRATIONS: Record<number, SessionStoreMigration> = {
+  0: (store) => ({
+    ...store,
+    schemaVersion: 1,
+    users: Object.fromEntries(
+      Object.entries(store.users).map(([userId, userSession]) => [
+        userId,
+        {
+          ...userSession,
+          queue: emptyPersistedQueue(),
+        },
+      ]),
+    ),
+  }),
+};
+
+function migrateSessionStore(
+  store: PersistedJellyfinSessionStorePayload,
+): MigrationResult | null {
+  const fromVersion = storeSchemaVersion(store);
+
+  if (fromVersion === null) {
+    return null;
+  }
+
+  let currentVersion = fromVersion;
+  let migrated = false;
+  let migratedStore = store;
+
+  while (currentVersion < PERSISTED_SESSION_SCHEMA_VERSION) {
+    const migration = PERSISTED_SESSION_MIGRATIONS[currentVersion];
+
+    if (!migration) {
+      return null;
+    }
+
+    migratedStore = migration(migratedStore);
+
+    const nextVersion = storeSchemaVersion(migratedStore);
+
+    if (nextVersion === null || nextVersion <= currentVersion) {
+      return null;
+    }
+
+    currentVersion = nextVersion;
+    migrated = true;
+  }
+
+  return {
+    fromVersion,
+    migrated,
+    store: migratedStore as PersistedJellyfinSessionStore,
+  };
+}
+
+function parsePersistedSessionStore(
+  parsedSession: unknown,
+): MigrationResult | null {
+  const validation = v.safeParse(
+    PersistedJellyfinSessionStorePayloadSchema,
+    parsedSession,
+  );
+
+  if (!validation.success) {
+    return null;
+  }
+
+  return migrateSessionStore(validation.output);
+}
 
 function createSession(
   serverUrl: string,
@@ -309,12 +416,9 @@ export function SessionProvider({
           return;
         }
 
-        const validation = v.safeParse(
-          PersistedJellyfinSessionStoreSchema,
-          parsedSession,
-        );
+        const migration = parsePersistedSessionStore(parsedSession);
 
-        if (!validation.success) {
+        if (!migration) {
           await SecureStore.deleteItemAsync(SESSION_STORAGE_KEY);
           log.warn("session.restore_invalid_store_deleted");
 
@@ -324,7 +428,19 @@ export function SessionProvider({
           return;
         }
 
-        const store = parsedSession as PersistedJellyfinSessionStore;
+        const { fromVersion, migrated, store } = migration;
+
+        if (migrated) {
+          await SecureStore.setItemAsync(
+            SESSION_STORAGE_KEY,
+            JSON.stringify(store),
+          );
+          log.info("session.store_migrated", {
+            fromVersion,
+            savedUserCount: Object.keys(store.users).length,
+            toVersion: PERSISTED_SESSION_SCHEMA_VERSION,
+          });
+        }
 
         publishPersistedStore(store);
 
@@ -391,6 +507,7 @@ export function SessionProvider({
       };
       const nextStore: PersistedJellyfinSessionStore = {
         activeUserId: user.Id,
+        schemaVersion: PERSISTED_SESSION_SCHEMA_VERSION,
         serverUrl,
         users: {
           ...existingUsers,

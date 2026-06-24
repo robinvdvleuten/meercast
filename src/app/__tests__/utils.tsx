@@ -12,6 +12,7 @@ import {
 import {
   type JellyfinQueue,
   type JellyfinSessionUser,
+  PERSISTED_SESSION_SCHEMA_VERSION,
   type PersistedJellyfinSessionStore,
   type PersistedJellyfinUserSession,
   SessionProvider,
@@ -327,6 +328,7 @@ type PersistedUserSessionOverrides = {
 type PersistedSessionStoreOverrides = {
   activeUserId?: string | null;
   serverUrl?: string;
+  schemaVersion?: number;
   users?: Record<string, PersistedJellyfinUserSession>;
 };
 
@@ -361,6 +363,7 @@ export function persistedUserSession({
 
 export function persistedSessionStore({
   activeUserId = "user-1",
+  schemaVersion = PERSISTED_SESSION_SCHEMA_VERSION,
   serverUrl = TEST_SERVER_URL,
   users,
 }: PersistedSessionStoreOverrides = {}): PersistedJellyfinSessionStore {
@@ -368,6 +371,7 @@ export function persistedSessionStore({
 
   return {
     activeUserId,
+    schemaVersion,
     serverUrl,
     users: users ?? {
       [defaultUserSession.user.Id]: defaultUserSession,
@@ -379,6 +383,22 @@ export function storedPersistedSession(
   overrides: PersistedSessionStoreOverrides = {},
 ): string {
   return JSON.stringify(persistedSessionStore(overrides));
+}
+
+export function storedLegacyPersistedSession({
+  activeUserId = "user-1",
+  serverUrl = TEST_SERVER_URL,
+  users,
+}: Omit<PersistedSessionStoreOverrides, "schemaVersion"> = {}): string {
+  const defaultUserSession = persistedUserSession();
+
+  return JSON.stringify({
+    activeUserId,
+    serverUrl,
+    users: users ?? {
+      [defaultUserSession.user.Id]: defaultUserSession,
+    },
+  });
 }
 
 export const nextPlaybackSource = {

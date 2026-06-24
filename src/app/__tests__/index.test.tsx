@@ -28,6 +28,7 @@ import {
   resetAppRouteMocks,
   SessionProbe,
   startQuickConnectMock,
+  storedLegacyPersistedSession,
   storedPersistedSession,
   TEST_QUEUE_TIMESTAMP,
   TEST_SERVER_URL,
@@ -223,6 +224,7 @@ it("starts Quick Connect when selecting a user and completes after polling", asy
   expect(storageKey).toBe("meercast.jellyfin.session");
   expect(JSON.parse(storedSession)).toEqual({
     activeUserId: "user-1",
+    schemaVersion: 1,
     serverUrl: "",
     users: {
       "user-1": {
@@ -389,6 +391,107 @@ it("restores a saved session and redirects to preview", async () => {
       userId: "[redacted]",
     }),
   );
+});
+
+it("migrates a legacy saved session and resets stale queue suggestions", async () => {
+  mockSecureStoreGetItemAsync.mockResolvedValueOnce(
+    storedLegacyPersistedSession({
+      users: {
+        "user-1": persistedUserSession({
+          queue: {
+            lastActiveItemId: "item-active",
+            lastActiveSeriesId: "show-active",
+            lastActiveUpdatedAt: TEST_QUEUE_TIMESTAMP,
+            lastCompletedItemId: "item-previous",
+            lastCompletedSeriesId: "show-previous",
+            recentCompletedSeriesIds: ["show-active", "show-previous"],
+            updatedAt: TEST_QUEUE_TIMESTAMP,
+          },
+        }),
+        "user-2": persistedUserSession({
+          accessToken: "sam-token",
+          queue: {
+            lastCompletedItemId: "sam-item",
+            lastCompletedSeriesId: "sam-show",
+            recentCompletedSeriesIds: ["sam-show"],
+            updatedAt: TEST_QUEUE_TIMESTAMP,
+          },
+          user: { Id: "user-2", Name: "Sam" },
+        }),
+      },
+    }),
+  );
+
+  renderWithSessionRestore(
+    <>
+      <HomeScreen />
+      <QueueProbe />
+      <SessionProbe />
+    </>,
+  );
+
+  expect(await screen.findByText("Session: Alex")).toBeTruthy();
+  expect(screen.getByText("Queue: No completed series")).toBeTruthy();
+  await waitFor(() => {
+    expect(mockRouter.replace).toHaveBeenCalledWith("/preview");
+  });
+
+  const [storageKey, migratedSession] =
+    mockSecureStoreSetItemAsync.mock.calls[
+      mockSecureStoreSetItemAsync.mock.calls.length - 1
+    ];
+  const migratedStore = JSON.parse(migratedSession);
+
+  expect(storageKey).toBe("meercast.jellyfin.session");
+  expect(migratedStore).toEqual(
+    persistedSessionStore({
+      users: {
+        "user-1": persistedUserSession(),
+        "user-2": persistedUserSession({
+          accessToken: "sam-token",
+          user: { Id: "user-2", Name: "Sam" },
+        }),
+      },
+    }),
+  );
+  expect(api.accessToken).toBe("stored-token");
+  expect(mockConsoleLog).toHaveBeenCalledWith(
+    "[meercast]",
+    "session.store_migrated",
+    expect.objectContaining({
+      fromVersion: 0,
+      savedUserCount: 2,
+      toVersion: 1,
+    }),
+  );
+});
+
+it("preserves current-version queue context without migration", async () => {
+  mockSecureStoreGetItemAsync.mockResolvedValueOnce(
+    storedPersistedSession({
+      users: {
+        "user-1": persistedUserSession({
+          queue: {
+            lastCompletedItemId: "item-previous",
+            lastCompletedSeriesId: "show-previous",
+            updatedAt: TEST_QUEUE_TIMESTAMP,
+          },
+        }),
+      },
+    }),
+  );
+
+  renderWithSessionRestore(
+    <>
+      <HomeScreen />
+      <QueueProbe />
+      <SessionProbe />
+    </>,
+  );
+
+  expect(await screen.findByText("Session: Alex")).toBeTruthy();
+  expect(screen.getByText("Queue: show-previous")).toBeTruthy();
+  expect(mockSecureStoreSetItemAsync).not.toHaveBeenCalled();
 });
 
 it("reconnects to a saved server and marks saved users", async () => {
@@ -671,6 +774,31 @@ it("surfaces a saved-user activation failure", async () => {
     "[meercast]",
     "setup.saved_user_activation_failed",
     expect.objectContaining({ userId: "[redacted]" }),
+  );
+});
+
+it("clears a stored session with an unsupported future schema version", async () => {
+  mockSecureStoreGetItemAsync.mockResolvedValueOnce(
+    storedPersistedSession({ schemaVersion: 2 }),
+  );
+
+  renderWithSessionRestore(
+    <>
+      <HomeScreen />
+      <SessionProbe />
+    </>,
+  );
+
+  await waitFor(() => {
+    expect(mockSecureStoreDeleteItemAsync).toHaveBeenCalledWith(
+      "meercast.jellyfin.session",
+    );
+  });
+  expect(screen.getByText("No session")).toBeTruthy();
+  expect(mockRouter.replace).not.toHaveBeenCalledWith("/preview");
+  expect(mockConsoleWarn).toHaveBeenCalledWith(
+    "[meercast]",
+    "session.restore_invalid_store_deleted",
   );
 });
 

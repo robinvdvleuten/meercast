@@ -152,6 +152,12 @@ function getParams(pathname: string): URLSearchParams {
   return new URL(url, BASE_PATH).searchParams;
 }
 
+function getAllParams(pathname: string): URLSearchParams[] {
+  return mock.history.get
+    .filter((r) => pathnameOf(r) === pathname)
+    .map((r) => new URL(r.url ?? "", BASE_PATH).searchParams);
+}
+
 function postBody(pathname: string): Record<string, unknown> {
   const request = mock.history.post.find((r) => pathnameOf(r) === pathname);
 
@@ -443,25 +449,64 @@ it("maps tagged queue sequence metadata for ranked candidates", async () => {
   queueItems({
     Items: [
       {
+        Id: "plain-tagged",
+        Name: "Plain Tagged",
+        Tags: ["meercast"],
+        Type: "Movie",
+      },
+      {
         Id: "episode-i",
         Name: "Episode I",
         PremiereDate: "1999-05-19T00:00:00.000Z",
-        Tags: ["starwars"],
+        Tags: ["meercast", "starwars"],
         Type: "Movie",
       },
       {
         Id: "episode-iv",
         Name: "Episode IV",
         PremiereDate: "1977-05-25T00:00:00.000Z",
-        Tags: ["starwars"],
+        Tags: ["meercast", "starwars"],
         Type: "Movie",
       },
     ],
   });
 
   await expect(client.getRankedQueue({})).resolves.toEqual([
+    expect.objectContaining({ id: "plain-tagged" }),
     expect.objectContaining({ id: "episode-iv" }),
     expect.objectContaining({ id: "episode-i" }),
+  ]);
+});
+
+it("maps episode index metadata for same-sequence series ordering", async () => {
+  queueItems({
+    Items: [
+      {
+        Id: "episode-2",
+        IndexNumber: 2,
+        Name: "Episode 2",
+        ParentIndexNumber: 1,
+        PremiereDate: "2026-01-08T00:00:00.000Z",
+        SeriesId: "show-1",
+        Tags: ["meercast", "shared-series"],
+        Type: "Episode",
+      },
+      {
+        Id: "episode-1",
+        IndexNumber: 1,
+        Name: "Episode 1",
+        ParentIndexNumber: 1,
+        PremiereDate: "2026-01-01T00:00:00.000Z",
+        SeriesId: "show-1",
+        Tags: ["meercast", "shared-series"],
+        Type: "Episode",
+      },
+    ],
+  });
+
+  await expect(client.getRankedQueue({})).resolves.toEqual([
+    expect.objectContaining({ id: "episode-1" }),
+    expect.objectContaining({ id: "episode-2" }),
   ]);
 });
 
@@ -631,6 +676,112 @@ it("uses the first partially watched tagged resume item for startup", async () =
   expect(params.has("sortOrder")).toBe(false);
 });
 
+it("uses a partially watched resume item from a tagged series", async () => {
+  queueResume({
+    Items: [
+      {
+        Id: "item-2",
+        Name: "Resume Feature",
+        SeriesId: "show-2",
+        SeriesName: "Resume Show",
+        Type: "Episode",
+        UserData: { PlaybackPositionTicks: 180_000_000 },
+      },
+    ],
+  });
+  queueItems({
+    Items: [
+      {
+        Id: "show-2",
+        Name: "Resume Show",
+        Tags: ["meercast"],
+        Type: "Series",
+      },
+    ],
+  });
+
+  await expect(client.getStartupMedia()).resolves.toEqual(
+    expect.objectContaining({
+      itemId: "item-2",
+      resumePositionSeconds: 18,
+      title: "Resume Feature",
+    }),
+  );
+
+  const seriesParams = getParams("/Items");
+
+  expect(seriesParams.get("ids")).toBe("show-2");
+  expect(seriesParams.get("tags")).toBe("meercast");
+  expect(seriesParams.get("includeItemTypes")).toBe("Series");
+  expect(seriesParams.get("fields")?.split(",")).toContain("Tags");
+});
+
+it("uses a directly tagged resume item without a series lookup", async () => {
+  queueResume({
+    Items: [
+      {
+        Id: "item-2",
+        Name: "Resume Feature",
+        SeriesId: "show-2",
+        SeriesName: "Resume Show",
+        Tags: ["meercast"],
+        Type: "Episode",
+        UserData: { PlaybackPositionTicks: 180_000_000 },
+      },
+    ],
+  });
+
+  await expect(client.getStartupMedia()).resolves.toEqual(
+    expect.objectContaining({
+      itemId: "item-2",
+      resumePositionSeconds: 18,
+      title: "Resume Feature",
+    }),
+  );
+
+  expect(mock.history.get.map(pathnameOf)).toEqual(["/UserItems/Resume"]);
+});
+
+it("falls back to ranked startup when resumable item series is not tagged", async () => {
+  queueResume({
+    Items: [
+      {
+        Id: "item-2",
+        Name: "Resume Feature",
+        SeriesId: "show-2",
+        Type: "Episode",
+        UserData: { PlaybackPositionTicks: 180_000_000 },
+      },
+    ],
+  });
+  queueItems({ Items: [] });
+  queueItems({
+    Items: [
+      {
+        Id: "item-ranked",
+        Name: "Ranked Current",
+        Tags: ["meercast"],
+        Type: "Episode",
+      },
+    ],
+  });
+
+  await expect(client.getStartupMedia()).resolves.toEqual(
+    expect.objectContaining({
+      itemId: "item-ranked",
+      resumePositionSeconds: 0,
+      title: "Ranked Current",
+    }),
+  );
+
+  const [seriesParams, rankedParams] = getAllParams("/Items");
+
+  expect(seriesParams.get("ids")).toBe("show-2");
+  expect(seriesParams.get("includeItemTypes")).toBe("Series");
+  expect(rankedParams.get("tags")).toBe("meercast");
+  expect(rankedParams.getAll("includeItemTypes")).toContain("Episode");
+});
+
 it("ignores resume items without a partial playback position", async () => {
   queueResume({
     Items: [
@@ -669,6 +820,7 @@ it("uses a validated last active item only when still tagged and partially watch
         Id: "item-active",
         Name: "Last Active",
         SeriesId: "show-active",
+        Tags: ["meercast"],
         Type: "Episode",
         UserData: { PlaybackPositionTicks: 120_000_000 },
       },
@@ -690,8 +842,53 @@ it("uses a validated last active item only when still tagged and partially watch
   const params = getParams("/Items");
 
   expect(params.get("ids")).toBe("item-active");
-  expect(params.get("tags")).toBe("meercast");
+  expect(params.has("tags")).toBe(false);
   expect(params.get("userId")).toBe("user-1");
+});
+
+it("uses a validated last active item from a tagged series", async () => {
+  queueItems({
+    Items: [
+      {
+        Id: "item-active",
+        Name: "Last Active",
+        SeriesId: "show-active",
+        Type: "Episode",
+        UserData: { PlaybackPositionTicks: 120_000_000 },
+      },
+    ],
+  });
+  queueItems({
+    Items: [
+      {
+        Id: "show-active",
+        Name: "Active Show",
+        Tags: ["meercast"],
+        Type: "Series",
+      },
+    ],
+  });
+
+  await expect(
+    client.getStartupMedia({
+      lastActiveItemId: "item-active",
+    }),
+  ).resolves.toEqual(
+    expect.objectContaining({
+      itemId: "item-active",
+      resumePositionSeconds: 12,
+      title: "Last Active",
+    }),
+  );
+
+  const [itemParams, seriesParams] = getAllParams("/Items");
+
+  expect(itemParams.get("ids")).toBe("item-active");
+  expect(itemParams.has("tags")).toBe(false);
+  expect(seriesParams.get("ids")).toBe("show-active");
+  expect(seriesParams.get("tags")).toBe("meercast");
+  expect(seriesParams.get("includeItemTypes")).toBe("Series");
+  expect(seriesParams.get("fields")?.split(",")).toContain("Tags");
 });
 
 it("falls back to ranked current when the last active hint is not resumable", async () => {

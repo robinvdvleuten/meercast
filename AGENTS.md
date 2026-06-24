@@ -73,9 +73,9 @@ Authentication is persisted with Expo SecureStore as a server-scoped multi-user 
 4. Keep runtime `session` auth-only for the active user: `{ api, user }`.
 5. Store lightweight queue context per saved user.
 6. Do not persist current media, full queues, playback URLs, or playback state.
-7. Do not add backwards compatibility or migrations for old persisted session shapes unless explicitly requested.
+7. Do not add backwards compatibility or migrations for old persisted session shapes unless explicitly requested. Versioned migrations in `src/context/session.tsx` are the explicit exception for invalidating stale lightweight queue context while preserving auth.
 
-The restored payload is validated with a `valibot` schema (`PersistedJellyfinSessionStoreSchema`) rather than hand-rolled type guards. The schema enforces a non-empty `serverUrl` and `accessToken`, nullable `activeUserId`, lightweight nullable queue fields, and the cross-field invariant that each `users` map key equals its `userSession.user.Id`. On any parse failure (corrupt JSON or invalid shape) the stored key is deleted and the app lands on "No session" with no migration. Validation does not transform the payload: the original parsed object is hydrated after a successful `safeParse`.
+The restored payload is validated with a `valibot` schema (`PersistedJellyfinSessionStorePayloadSchema`) rather than hand-rolled type guards. The schema enforces a non-empty `serverUrl` and `accessToken`, nullable `activeUserId`, lightweight nullable queue fields, and the cross-field invariant that each `users` map key equals its `userSession.user.Id`. On corrupt JSON, invalid shape, impossible user-map invariants, or unsupported future `schemaVersion`, the stored key is deleted and the app lands on "No session". Valid legacy unversioned stores are treated as schema version 0 and migrated to `PERSISTED_SESSION_SCHEMA_VERSION` 1. The 0 -> 1 migration preserves server URL, active user id, saved users, user access tokens, and user identities, but resets every saved user's lightweight queue context to `EMPTY_QUEUE` so stale suggestions are recomputed after the queue-ranking fix. Successful migrations are written back to SecureStore immediately before hydration and log `session.store_migrated`.
 
 `Switch user` clears active runtime session/media and returns to auth while preserving saved users. Selecting a saved user activates immediately without Quick Connect. Selecting an unsaved public user still requires Quick Connect once. `Change server` is destructive for the device: it clears all saved users, active session, queue context, media, and setup state.
 
@@ -122,7 +122,7 @@ Startup resume selection has an extra contract:
 
 - Jellyfin Continue Watching is the first startup source for partially watched `meercast` items.
 - Resume item tag validation must explicitly request `ItemFields.Tags`.
-- Do not invent parent, series, or inherited tag fallback behavior unless explicitly requested and documented.
+- Startup resume and `lastActive` validation may qualify an episode through its tagged series: if a partially watched item lacks the `meercast` tag but has `SeriesId`, batch-fetch those series ids with `includeItemTypes: ["Series"]`, `tags: ["meercast"]`, and `fields: [ItemFields.Tags]`; the episode is eligible only when its `SeriesId` is in that tagged series result. This is a narrow startup eligibility rule, not general inherited tag behavior for ranking or browsing.
 - If a live mismatch happens, first compare the selected item id, source endpoint, requested fields, and returned metadata before changing ranking logic.
 
 ### Playback and queue
@@ -155,8 +155,8 @@ Expected queue behavior:
 - Preview carries Jellyfin `PlaybackPositionTicks` as `resumePositionSeconds`; resumable items show `Resume` and `/play` starts them from that position.
 - If Jellyfin Continue Watching has no partially watched `meercast` item, a per-user persisted `lastActive` item id may be used only as a hint. Resolve it fresh through Jellyfin and accept it only if it is still tagged `meercast` and partially watched.
 - If neither Continue Watching nor `lastActive` yields a valid item, use the ranked startup policy.
-- After naturally finishing an episode, startup preview should prefer a different series.
-- The same series remains a fallback when no better candidate exists.
+- After naturally finishing an episode, startup preview should prefer a different series unless the next candidate is in the same shared-sequence tag as the recent series; shared-sequence runs continue the recent series before starting another series in that tag group.
+- The same series remains a fallback when no better candidate exists, and a preferred continuation when it is part of the active shared-sequence run.
 - Up Next and natural-end autoplay use the same ranked next candidate. If natural end fires before the next lookup resolves, play records the pending ended item and advances once the next candidate arrives. (See Code-pointer notes for how natural-end and source swapping are composed.)
 - Do not use Jellyfin Next Up endpoints, random shuffle, remote-control playback, or full queue persistence unless explicitly requested.
 
@@ -165,12 +165,15 @@ Persisted `lastActive` is not current media. It stores only lightweight per-user
 When startup falls back to ranking, the current queue policy is stable and deterministic. Rank candidates in this order:
 
 1. Prefer unfinished/resumable items first. A candidate is unfinished when `PlaybackPositionTicks > 0`.
-2. Prefer items outside the excluded show when `excludedSeriesId` is available. Only candidates with the same non-null `SeriesId` are penalized.
-3. Prefer never-played items. For parity with native, never-played means `LastPlayedDate` is missing or cannot be parsed.
-4. Prefer least-recently-played items. Among played items, the oldest valid `LastPlayedDate` wins.
-5. Apply shared-sequence ordering as a late tie-breaker among otherwise equivalent candidates. Tags that appear on more than one candidate form a sequence group; group order is the first Jellyfin/tag index where that shared tag appears.
-6. Within the same shared-sequence group, prefer earlier `PremiereDate` when both candidates have dates. For Star Wars-style release-order groups, this means `Episode IV` beats `Episode I` when both are otherwise equivalent and never played.
-7. Preserve Jellyfin/tag order for all remaining ties.
+2. The queue filter tag itself (normally `meercast`) is not a sequence tag. Remove it from candidate `sequenceTags` before ranking so it does not make the entire queue one sequence group.
+3. Within the same shared-sequence group, apply play-history ordering first so watched episodes do not replay before unwatched ones, then prefer continuing the most recent series before starting another series in that same tag group.
+4. When choosing the next same-tag series, prefer the series whose remaining candidates have the earliest `PremiereDate`.
+5. Within the chosen same-tag series, prefer lower `ParentIndexNumber`, then lower `IndexNumber`, then earlier `PremiereDate`, preserving Jellyfin/tag order for remaining ties.
+6. Prefer items outside recently played shows when `recentSeriesIds` is available. Recently played series are demoted most-recent-last, except for the shared-sequence continuation rule above. Only candidates with the same non-null `SeriesId` are penalized.
+7. Prefer never-played items. For parity with native, never-played means `LastPlayedDate` is missing or cannot be parsed.
+8. Prefer least-recently-played items. Among played items, the oldest valid `LastPlayedDate` wins.
+9. Apply shared-sequence ordering as a late tie-breaker among otherwise equivalent candidates. Tags that appear on more than one candidate form a sequence group; group order is the first Jellyfin/tag index where that shared tag appears.
+10. Preserve Jellyfin/tag order for all remaining ties.
 
 Items from the same show remain valid fallbacks when no better candidate exists. Do not add random shuffle or remote-control playback paths unless explicitly requested.
 

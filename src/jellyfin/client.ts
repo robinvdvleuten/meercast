@@ -336,21 +336,27 @@ function toTaggedVideoItem(item: BaseItemDto): TaggedVideoItem {
 
 function toPlaybackCandidate(
   item: TaggedVideoItem,
+  tag: string,
 ): (RankedMeercastCandidate & PlaybackCandidate) | null {
   if (!item.Id) {
     return null;
   }
 
   const userData: UserItemDataDto | undefined = item.UserData;
+  const normalizedTag = tag.toLowerCase();
 
   return {
     id: item.Id,
     item,
     airDate: item.PremiereDate,
+    episodeIndex: item.IndexNumber,
     lastPlayedDate: userData?.LastPlayedDate,
     playbackPositionTicks: userData?.PlaybackPositionTicks,
+    seasonIndex: item.ParentIndexNumber,
     seriesId: item.SeriesId,
-    sequenceTags: item.Tags,
+    sequenceTags: (item.Tags ?? []).filter(
+      (candidateTag) => candidateTag.toLowerCase() !== normalizedTag,
+    ),
   };
 }
 
@@ -395,23 +401,80 @@ async function getResumeVideoPage(
   return (data.Items ?? []).map(toTaggedVideoItem);
 }
 
-async function getTaggedItemById(
+async function getItemById(
   api: JellyfinApi,
   userId: string,
   itemId: string,
-  tag = "meercast",
 ): Promise<TaggedVideoItem | null> {
   const { data } = await getItemsApi(api).getItems({
     ...MEERCAST_ITEM_REQUEST,
     ids: [itemId],
     limit: 1,
     recursive: true,
-    tags: [tag],
     userId,
   });
   const item = data.Items?.[0];
 
   return item?.Id ? toTaggedVideoItem(item) : null;
+}
+
+async function getTaggedSeriesIds(
+  api: JellyfinApi,
+  userId: string,
+  seriesIds: readonly string[],
+  tag: string,
+): Promise<Set<string>> {
+  if (seriesIds.length === 0) {
+    return new Set();
+  }
+
+  const { data } = await getItemsApi(api).getItems({
+    fields: [ItemFields.Tags],
+    ids: [...seriesIds],
+    includeItemTypes: ["Series"],
+    limit: seriesIds.length,
+    tags: [tag],
+    userId,
+  });
+
+  return new Set(
+    (data.Items ?? [])
+      .map((item) => item.Id)
+      .filter((id): id is string => Boolean(id)),
+  );
+}
+
+async function resolveTaggedPlaybackEligibility(
+  api: JellyfinApi,
+  userId: string,
+  items: readonly TaggedVideoItem[],
+  tag: string,
+): Promise<TaggedVideoItem[]> {
+  if (items.length === 0) {
+    return [];
+  }
+
+  const firstItem = items[0];
+
+  if (hasTag(firstItem, tag)) {
+    return [firstItem];
+  }
+
+  const seriesIds = [
+    ...new Set(
+      items
+        .filter((item) => !hasTag(item, tag))
+        .map((item) => item.SeriesId)
+        .filter((seriesId): seriesId is string => Boolean(seriesId)),
+    ),
+  ];
+  const taggedSeriesIds = await getTaggedSeriesIds(api, userId, seriesIds, tag);
+
+  return items.filter(
+    (item) =>
+      hasTag(item, tag) ||
+      (item.SeriesId ? taggedSeriesIds.has(item.SeriesId) : false),
+  );
 }
 
 async function findFirstResumableTaggedVideo(
@@ -420,26 +483,57 @@ async function findFirstResumableTaggedVideo(
   tag = "meercast",
 ): Promise<TaggedVideoItem | null> {
   const resumeItems = await getResumeVideoPage(api, userId);
+  const resumableItems = resumeItems.filter(
+    (item) => item.Id && isPartiallyWatched(item),
+  );
+  const eligibleItems = await resolveTaggedPlaybackEligibility(
+    api,
+    userId,
+    resumableItems,
+    tag,
+  );
+  const item = eligibleItems[0];
 
-  for (const item of resumeItems) {
-    if (!item.Id || !isPartiallyWatched(item)) {
-      continue;
-    }
-
-    if (hasTag(item, tag)) {
-      log.info("jellyfin.resume_tagged_item_selected", {
+  if (item?.Id) {
+    log.info(
+      hasTag(item, tag)
+        ? "jellyfin.resume_tagged_item_selected"
+        : "jellyfin.resume_series_tagged_item_selected",
+      {
         itemId: item.Id,
         userId,
-      });
-      return item;
-    }
+      },
+    );
+    return item;
   }
 
-  log.info("jellyfin.resume_tagged_item_empty", {
-    resumeItemCount: resumeItems.length,
-    userId,
-  });
+  log.info(
+    resumableItems.length > 0
+      ? "jellyfin.resume_tagged_item_no_match"
+      : "jellyfin.resume_tagged_item_empty",
+    {
+      resumableItemCount: resumableItems.length,
+      resumeItemCount: resumeItems.length,
+      userId,
+    },
+  );
   return null;
+}
+
+async function isTaggedPlaybackEligible(
+  api: JellyfinApi,
+  userId: string,
+  item: TaggedVideoItem,
+  tag: string,
+): Promise<boolean> {
+  const [eligibleItem] = await resolveTaggedPlaybackEligibility(
+    api,
+    userId,
+    [item],
+    tag,
+  );
+
+  return Boolean(eligibleItem);
 }
 
 async function getRankedMeercastQueue(
@@ -454,7 +548,7 @@ async function getRankedMeercastQueue(
   const items = await getTaggedVideoQueuePage(api, userId, tag);
   const candidates = items
     .filter((item) => item.Id !== excludeItemId)
-    .map(toPlaybackCandidate)
+    .map((item) => toPlaybackCandidate(item, tag))
     .filter((candidate) => candidate !== null);
 
   return rankPlaybackCandidates(candidates, { recentSeriesIds }).map(
@@ -478,14 +572,13 @@ async function getMeercastStartupMedia(
   }
 
   if (lastActiveItemId) {
-    const lastActiveItem = await getTaggedItemById(
-      api,
-      userId,
-      lastActiveItemId,
-      tag,
-    );
+    const lastActiveItem = await getItemById(api, userId, lastActiveItemId);
 
-    if (lastActiveItem && isPartiallyWatched(lastActiveItem)) {
+    if (
+      lastActiveItem &&
+      isPartiallyWatched(lastActiveItem) &&
+      (await isTaggedPlaybackEligible(api, userId, lastActiveItem, tag))
+    ) {
       log.info("jellyfin.startup_media_last_active_selected", {
         itemId: lastActiveItem.Id,
         userId,
