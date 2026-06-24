@@ -38,6 +38,69 @@ it("demotes recently played series candidates but keeps them as fallback", () =>
   ).toEqual(["different-show", "same-show"]);
 });
 
+it("continues a recent series before starting another series in the same sequence", () => {
+  expect(
+    rankPlaybackCandidates(
+      [
+        {
+          airDate: "2026-01-01T00:00:00.000Z",
+          id: "other-show-first-episode",
+          sequenceTags: ["shared-sequence"],
+          seriesId: "show-2",
+        },
+        {
+          airDate: "2026-01-01T00:00:00.000Z",
+          id: "current-show-next-episode",
+          sequenceTags: ["shared-sequence"],
+          seriesId: "show-1",
+        },
+      ],
+      { recentSeriesIds: ["show-1"] },
+    ).map((candidate) => candidate.id),
+  ).toEqual(["current-show-next-episode", "other-show-first-episode"]);
+});
+
+it("does not replay a watched same-sequence episode before an unwatched one", () => {
+  expect(
+    rankPlaybackCandidates(
+      [
+        {
+          id: "other-show-first-episode",
+          sequenceTags: ["shared-sequence"],
+          seriesId: "show-2",
+        },
+        {
+          id: "current-show-old-episode",
+          lastPlayedDate: "2026-06-01T12:00:00.000Z",
+          sequenceTags: ["shared-sequence"],
+          seriesId: "show-1",
+        },
+      ],
+      { recentSeriesIds: ["show-1"] },
+    ).map((candidate) => candidate.id),
+  ).toEqual(["other-show-first-episode", "current-show-old-episode"]);
+});
+
+it("still demotes a recent series when candidates are in different sequences", () => {
+  expect(
+    rankPlaybackCandidates(
+      [
+        {
+          id: "current-show-next-episode",
+          sequenceTags: ["sequence-a"],
+          seriesId: "show-1",
+        },
+        {
+          id: "other-show-first-episode",
+          sequenceTags: ["sequence-b"],
+          seriesId: "show-2",
+        },
+      ],
+      { recentSeriesIds: ["show-1"] },
+    ).map((candidate) => candidate.id),
+  ).toEqual(["other-show-first-episode", "current-show-next-episode"]);
+});
+
 it("orders recently played series by recency with the most recent last", () => {
   expect(
     rankPlaybackCandidates(
@@ -127,6 +190,41 @@ it("orders shared sequence tags by group and air date", () => {
       },
     ]).map((candidate) => candidate.id),
   ).toEqual(["episode-iv", "episode-i", "episode-ii"]);
+});
+
+it("orders same-sequence series by first air date then episode order", () => {
+  expect(
+    rankPlaybackCandidates([
+      {
+        airDate: "2026-01-08T00:00:00.000Z",
+        episodeIndex: 2,
+        id: "earlier-show-episode-2",
+        seasonIndex: 1,
+        sequenceTags: ["shared-sequence"],
+        seriesId: "show-1",
+      },
+      {
+        airDate: "2027-01-01T00:00:00.000Z",
+        episodeIndex: 1,
+        id: "later-show-episode-1",
+        seasonIndex: 1,
+        sequenceTags: ["shared-sequence"],
+        seriesId: "show-2",
+      },
+      {
+        airDate: "2026-01-01T00:00:00.000Z",
+        episodeIndex: 1,
+        id: "earlier-show-episode-1",
+        seasonIndex: 1,
+        sequenceTags: ["shared-sequence"],
+        seriesId: "show-1",
+      },
+    ]).map((candidate) => candidate.id),
+  ).toEqual([
+    "earlier-show-episode-1",
+    "earlier-show-episode-2",
+    "later-show-episode-1",
+  ]);
 });
 
 it("keeps recency ahead of shared sequence date", () => {

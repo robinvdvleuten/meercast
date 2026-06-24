@@ -443,25 +443,64 @@ it("maps tagged queue sequence metadata for ranked candidates", async () => {
   queueItems({
     Items: [
       {
+        Id: "plain-tagged",
+        Name: "Plain Tagged",
+        Tags: ["meercast"],
+        Type: "Movie",
+      },
+      {
         Id: "episode-i",
         Name: "Episode I",
         PremiereDate: "1999-05-19T00:00:00.000Z",
-        Tags: ["starwars"],
+        Tags: ["meercast", "starwars"],
         Type: "Movie",
       },
       {
         Id: "episode-iv",
         Name: "Episode IV",
         PremiereDate: "1977-05-25T00:00:00.000Z",
-        Tags: ["starwars"],
+        Tags: ["meercast", "starwars"],
         Type: "Movie",
       },
     ],
   });
 
   await expect(client.getRankedQueue({})).resolves.toEqual([
+    expect.objectContaining({ id: "plain-tagged" }),
     expect.objectContaining({ id: "episode-iv" }),
     expect.objectContaining({ id: "episode-i" }),
+  ]);
+});
+
+it("maps episode index metadata for same-sequence series ordering", async () => {
+  queueItems({
+    Items: [
+      {
+        Id: "episode-2",
+        IndexNumber: 2,
+        Name: "Episode 2",
+        ParentIndexNumber: 1,
+        PremiereDate: "2026-01-08T00:00:00.000Z",
+        SeriesId: "show-1",
+        Tags: ["meercast", "shared-series"],
+        Type: "Episode",
+      },
+      {
+        Id: "episode-1",
+        IndexNumber: 1,
+        Name: "Episode 1",
+        ParentIndexNumber: 1,
+        PremiereDate: "2026-01-01T00:00:00.000Z",
+        SeriesId: "show-1",
+        Tags: ["meercast", "shared-series"],
+        Type: "Episode",
+      },
+    ],
+  });
+
+  await expect(client.getRankedQueue({})).resolves.toEqual([
+    expect.objectContaining({ id: "episode-1" }),
+    expect.objectContaining({ id: "episode-2" }),
   ]);
 });
 

@@ -155,8 +155,8 @@ Expected queue behavior:
 - Preview carries Jellyfin `PlaybackPositionTicks` as `resumePositionSeconds`; resumable items show `Resume` and `/play` starts them from that position.
 - If Jellyfin Continue Watching has no partially watched `meercast` item, a per-user persisted `lastActive` item id may be used only as a hint. Resolve it fresh through Jellyfin and accept it only if it is still tagged `meercast` and partially watched.
 - If neither Continue Watching nor `lastActive` yields a valid item, use the ranked startup policy.
-- After naturally finishing an episode, startup preview should prefer a different series.
-- The same series remains a fallback when no better candidate exists.
+- After naturally finishing an episode, startup preview should prefer a different series unless the next candidate is in the same shared-sequence tag as the recent series; shared-sequence runs continue the recent series before starting another series in that tag group.
+- The same series remains a fallback when no better candidate exists, and a preferred continuation when it is part of the active shared-sequence run.
 - Up Next and natural-end autoplay use the same ranked next candidate. If natural end fires before the next lookup resolves, play records the pending ended item and advances once the next candidate arrives. (See Code-pointer notes for how natural-end and source swapping are composed.)
 - Do not use Jellyfin Next Up endpoints, random shuffle, remote-control playback, or full queue persistence unless explicitly requested.
 
@@ -165,12 +165,15 @@ Persisted `lastActive` is not current media. It stores only lightweight per-user
 When startup falls back to ranking, the current queue policy is stable and deterministic. Rank candidates in this order:
 
 1. Prefer unfinished/resumable items first. A candidate is unfinished when `PlaybackPositionTicks > 0`.
-2. Prefer items outside the excluded show when `excludedSeriesId` is available. Only candidates with the same non-null `SeriesId` are penalized.
-3. Prefer never-played items. For parity with native, never-played means `LastPlayedDate` is missing or cannot be parsed.
-4. Prefer least-recently-played items. Among played items, the oldest valid `LastPlayedDate` wins.
-5. Apply shared-sequence ordering as a late tie-breaker among otherwise equivalent candidates. Tags that appear on more than one candidate form a sequence group; group order is the first Jellyfin/tag index where that shared tag appears.
-6. Within the same shared-sequence group, prefer earlier `PremiereDate` when both candidates have dates. For Star Wars-style release-order groups, this means `Episode IV` beats `Episode I` when both are otherwise equivalent and never played.
-7. Preserve Jellyfin/tag order for all remaining ties.
+2. The queue filter tag itself (normally `meercast`) is not a sequence tag. Remove it from candidate `sequenceTags` before ranking so it does not make the entire queue one sequence group.
+3. Within the same shared-sequence group, apply play-history ordering first so watched episodes do not replay before unwatched ones, then prefer continuing the most recent series before starting another series in that same tag group.
+4. When choosing the next same-tag series, prefer the series whose remaining candidates have the earliest `PremiereDate`.
+5. Within the chosen same-tag series, prefer lower `ParentIndexNumber`, then lower `IndexNumber`, then earlier `PremiereDate`, preserving Jellyfin/tag order for remaining ties.
+6. Prefer items outside recently played shows when `recentSeriesIds` is available. Recently played series are demoted most-recent-last, except for the shared-sequence continuation rule above. Only candidates with the same non-null `SeriesId` are penalized.
+7. Prefer never-played items. For parity with native, never-played means `LastPlayedDate` is missing or cannot be parsed.
+8. Prefer least-recently-played items. Among played items, the oldest valid `LastPlayedDate` wins.
+9. Apply shared-sequence ordering as a late tie-breaker among otherwise equivalent candidates. Tags that appear on more than one candidate form a sequence group; group order is the first Jellyfin/tag index where that shared tag appears.
+10. Preserve Jellyfin/tag order for all remaining ties.
 
 Items from the same show remain valid fallbacks when no better candidate exists. Do not add random shuffle or remote-control playback paths unless explicitly requested.
 

@@ -336,21 +336,27 @@ function toTaggedVideoItem(item: BaseItemDto): TaggedVideoItem {
 
 function toPlaybackCandidate(
   item: TaggedVideoItem,
+  tag: string,
 ): (RankedMeercastCandidate & PlaybackCandidate) | null {
   if (!item.Id) {
     return null;
   }
 
   const userData: UserItemDataDto | undefined = item.UserData;
+  const normalizedTag = tag.toLowerCase();
 
   return {
     id: item.Id,
     item,
     airDate: item.PremiereDate,
+    episodeIndex: item.IndexNumber,
     lastPlayedDate: userData?.LastPlayedDate,
     playbackPositionTicks: userData?.PlaybackPositionTicks,
+    seasonIndex: item.ParentIndexNumber,
     seriesId: item.SeriesId,
-    sequenceTags: item.Tags,
+    sequenceTags: (item.Tags ?? []).filter(
+      (candidateTag) => candidateTag.toLowerCase() !== normalizedTag,
+    ),
   };
 }
 
@@ -454,7 +460,7 @@ async function getRankedMeercastQueue(
   const items = await getTaggedVideoQueuePage(api, userId, tag);
   const candidates = items
     .filter((item) => item.Id !== excludeItemId)
-    .map(toPlaybackCandidate)
+    .map((item) => toPlaybackCandidate(item, tag))
     .filter((candidate) => candidate !== null);
 
   return rankPlaybackCandidates(candidates, { recentSeriesIds }).map(

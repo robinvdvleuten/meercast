@@ -1,8 +1,10 @@
 export type PlaybackCandidate = {
   airDate?: string | null;
+  episodeIndex?: number | null;
   id: string;
   lastPlayedDate?: string | null;
   playbackPositionTicks?: number | null;
+  seasonIndex?: number | null;
   seriesId?: string | null;
   sequenceTags?: string[] | null;
 };
@@ -69,24 +71,70 @@ function parseDate(value?: string | null): number | null {
   return Number.isNaN(timestamp) ? null : timestamp;
 }
 
-/**
- * Builds a map from a candidate's original index to its sequence rank.
- *
- * Candidates that share a `sequenceTag` (e.g. the films in a saga) should play
- * back-to-back in story order rather than scattered through the queue. This
- * groups such candidates together, anchors each group at the earliest original
- * position of any of its members, and renumbers everything into a single linear
- * order the main sort can use as a tiebreaker.
- *
- * A tag only forms a sequence when more than one candidate carries it; a tag
- * unique to a single candidate is ignored so lone items keep their natural spot.
- */
-function sequenceRankMap<TCandidate extends PlaybackCandidate>(
-  indexedCandidates: {
-    candidate: TCandidate;
-    index: number;
-  }[],
-): Map<number, number> {
+type IndexedCandidate<TCandidate extends PlaybackCandidate> = {
+  candidate: TCandidate;
+  index: number;
+};
+
+type CandidateRank = {
+  airDate: number;
+  continuation: number;
+  episode: number;
+  originalIndex: number;
+  playHistory: number;
+  recentSeries: number;
+  season: number;
+  sequenceGroup: number;
+  sequenceSeries: number;
+  sequenceTag: string | null;
+  unfinished: boolean;
+};
+
+type RankedCandidate<TCandidate extends PlaybackCandidate> =
+  IndexedCandidate<TCandidate> & {
+    rank: CandidateRank;
+  };
+
+type SequenceSeriesGroup = {
+  firstAirDate: number;
+  firstIndex: number;
+  key: string;
+  tagGroup: number;
+};
+
+function rankDate(
+  value?: string | null,
+  fallback: number = Number.MAX_SAFE_INTEGER,
+): number {
+  return parseDate(value) ?? fallback;
+}
+
+function rankNumber(value?: number | null): number {
+  return value ?? Number.MAX_SAFE_INTEGER;
+}
+
+function compareNumbers(left: number, right: number): number {
+  return left === right ? 0 : left - right;
+}
+
+function compareTuple(
+  left: readonly number[],
+  right: readonly number[],
+): number {
+  for (let index = 0; index < left.length; index += 1) {
+    const order = compareNumbers(left[index], right[index]);
+
+    if (order !== 0) {
+      return order;
+    }
+  }
+
+  return 0;
+}
+
+function sharedTagFirstIndexMap<TCandidate extends PlaybackCandidate>(
+  indexedCandidates: IndexedCandidate<TCandidate>[],
+): Map<string, number> {
   const tagCounts = new Map<string, number>();
   const tagFirstIndexes = new Map<string, number>();
 
@@ -100,25 +148,15 @@ function sequenceRankMap<TCandidate extends PlaybackCandidate>(
     }
   }
 
-  // Keep only tags carried by two or more candidates — those are the real
-  // sequences. Each maps to the earliest original index, which anchors the group.
-  const sharedTagFirstIndexes = new Map(
-    [...tagFirstIndexes].filter(([tag]) => (tagCounts.get(tag) ?? 0) > 1),
-  );
-
-  const sortedBySequence = [...indexedCandidates].sort((left, right) =>
-    compareSequenceOrder(left, right, sharedTagFirstIndexes),
-  );
-
   return new Map(
-    sortedBySequence.map(({ index }, sequenceIndex) => [index, sequenceIndex]),
+    [...tagFirstIndexes].filter(([tag]) => (tagCounts.get(tag) ?? 0) > 1),
   );
 }
 
 /**
- * Picks the single sequence tag that governs a candidate when it carries more
- * than one. The winner is the tag whose group appears earliest in the original
- * order, breaking ties alphabetically so the choice is deterministic.
+ * Picks the sequence tag that governs a candidate when it carries more than
+ * one. The winner is the tag whose group appears earliest in the original
+ * order, breaking ties alphabetically for deterministic rank keys.
  */
 function sharedSequenceTag(
   candidate: PlaybackCandidate,
@@ -139,71 +177,184 @@ function sharedSequenceTag(
   );
 }
 
-/**
- * Orders two candidates within the sequence pass: first by the anchor position
- * of their respective groups (ungrouped candidates anchor at their own index),
- * then — for two members of the same sequence — by air date so the saga plays
- * chronologically, and finally by original order as a stable fallback.
- */
-function compareSequenceOrder<TCandidate extends PlaybackCandidate>(
-  left: { candidate: TCandidate; index: number },
-  right: { candidate: TCandidate; index: number },
+function sequenceSeriesKey(
+  candidate: PlaybackCandidate,
+  index: number,
+  sequenceTag: string | null,
+): string | null {
+  if (!sequenceTag) {
+    return null;
+  }
+
+  return candidate.seriesId
+    ? `${sequenceTag}\0series\0${candidate.seriesId}`
+    : `${sequenceTag}\0item\0${candidate.id || index}`;
+}
+
+function sequenceSeriesRankMap<TCandidate extends PlaybackCandidate>(
+  indexedCandidates: IndexedCandidate<TCandidate>[],
   sharedTagFirstIndexes: Map<string, number>,
+): Map<string, number> {
+  const groups = new Map<string, SequenceSeriesGroup>();
+
+  for (const { candidate, index } of indexedCandidates) {
+    const sequenceTag = sharedSequenceTag(
+      candidate,
+      index,
+      sharedTagFirstIndexes,
+    );
+    const key = sequenceSeriesKey(candidate, index, sequenceTag);
+
+    if (!key || !sequenceTag) {
+      continue;
+    }
+
+    const current = groups.get(key);
+    const firstAirDate = Math.min(
+      current?.firstAirDate ?? Number.MAX_SAFE_INTEGER,
+      rankDate(candidate.airDate),
+    );
+
+    groups.set(key, {
+      firstAirDate,
+      firstIndex: Math.min(current?.firstIndex ?? index, index),
+      key,
+      tagGroup: sharedTagFirstIndexes.get(sequenceTag) ?? index,
+    });
+  }
+
+  return new Map(
+    [...groups.values()]
+      .sort((left, right) =>
+        compareTuple(
+          [left.tagGroup, left.firstAirDate, left.firstIndex],
+          [right.tagGroup, right.firstAirDate, right.firstIndex],
+        ),
+      )
+      .map((group, index) => [group.key, index]),
+  );
+}
+
+function recentSeriesContinuationRank(
+  candidate: PlaybackCandidate,
+  recentSeriesIds: readonly string[],
 ): number {
-  const leftTag = sharedSequenceTag(
-    left.candidate,
-    left.index,
-    sharedTagFirstIndexes,
-  );
-  const rightTag = sharedSequenceTag(
-    right.candidate,
-    right.index,
-    sharedTagFirstIndexes,
-  );
-  const leftGroupIndex = leftTag
-    ? (sharedTagFirstIndexes.get(leftTag) ?? left.index)
-    : left.index;
-  const rightGroupIndex = rightTag
-    ? (sharedTagFirstIndexes.get(rightTag) ?? right.index)
-    : right.index;
-
-  if (leftGroupIndex !== rightGroupIndex) {
-    return leftGroupIndex - rightGroupIndex;
+  if (!candidate.seriesId) {
+    return Number.MAX_SAFE_INTEGER;
   }
 
-  if (leftTag && leftTag === rightTag) {
-    const leftAirDate = parseDate(left.candidate.airDate);
-    const rightAirDate = parseDate(right.candidate.airDate);
+  const index = recentSeriesIds.indexOf(candidate.seriesId);
 
-    if (
-      leftAirDate !== null &&
-      rightAirDate !== null &&
-      leftAirDate !== rightAirDate
-    ) {
-      return leftAirDate - rightAirDate;
-    }
+  return index === -1 ? Number.MAX_SAFE_INTEGER : index;
+}
 
-    if (leftAirDate !== null && rightAirDate === null) {
-      return -1;
-    }
+function playHistoryRank(candidate: PlaybackCandidate): number {
+  return rankDate(candidate.lastPlayedDate, Number.NEGATIVE_INFINITY);
+}
 
-    if (leftAirDate === null && rightAirDate !== null) {
-      return 1;
-    }
+function decorateCandidates<TCandidate extends PlaybackCandidate>(
+  indexedCandidates: IndexedCandidate<TCandidate>[],
+  recentSeriesIds: readonly string[],
+): RankedCandidate<TCandidate>[] {
+  const sharedTagFirstIndexes = sharedTagFirstIndexMap(indexedCandidates);
+  const sequenceSeriesRanks = sequenceSeriesRankMap(
+    indexedCandidates,
+    sharedTagFirstIndexes,
+  );
+
+  return indexedCandidates.map(({ candidate, index }) => {
+    const sequenceTag = sharedSequenceTag(
+      candidate,
+      index,
+      sharedTagFirstIndexes,
+    );
+    const sequenceKey = sequenceSeriesKey(candidate, index, sequenceTag);
+
+    return {
+      candidate,
+      index,
+      rank: {
+        airDate: rankDate(candidate.airDate),
+        continuation: recentSeriesContinuationRank(candidate, recentSeriesIds),
+        episode: rankNumber(candidate.episodeIndex),
+        originalIndex: index,
+        playHistory: playHistoryRank(candidate),
+        recentSeries: recentSeriesRank(candidate.seriesId, recentSeriesIds),
+        season: rankNumber(candidate.seasonIndex),
+        sequenceGroup: sequenceTag
+          ? (sharedTagFirstIndexes.get(sequenceTag) ?? index)
+          : index,
+        sequenceSeries: sequenceKey
+          ? (sequenceSeriesRanks.get(sequenceKey) ?? index)
+          : index,
+        sequenceTag,
+        unfinished: isUnfinished(candidate),
+      },
+    };
+  });
+}
+
+function sameSequenceRule<TCandidate extends PlaybackCandidate>(
+  left: RankedCandidate<TCandidate>,
+  right: RankedCandidate<TCandidate>,
+): number {
+  const leftTag = left.rank.sequenceTag;
+  const rightTag = right.rank.sequenceTag;
+
+  if (!leftTag || leftTag !== rightTag) {
+    return 0;
   }
 
-  return left.index - right.index;
+  return (
+    compareNumbers(left.rank.playHistory, right.rank.playHistory) ||
+    compareNumbers(left.rank.continuation, right.rank.continuation)
+  );
+}
+
+function compareRankedCandidates<TCandidate extends PlaybackCandidate>(
+  left: RankedCandidate<TCandidate>,
+  right: RankedCandidate<TCandidate>,
+): number {
+  if (left.rank.unfinished !== right.rank.unfinished) {
+    return left.rank.unfinished ? -1 : 1;
+  }
+
+  return (
+    sameSequenceRule(left, right) ||
+    compareNumbers(left.rank.recentSeries, right.rank.recentSeries) ||
+    compareNumbers(left.rank.playHistory, right.rank.playHistory) ||
+    compareTuple(
+      [
+        left.rank.sequenceGroup,
+        left.rank.sequenceSeries,
+        left.rank.season,
+        left.rank.episode,
+        left.rank.airDate,
+        left.rank.originalIndex,
+      ],
+      [
+        right.rank.sequenceGroup,
+        right.rank.sequenceSeries,
+        right.rank.season,
+        right.rank.episode,
+        right.rank.airDate,
+        right.rank.originalIndex,
+      ],
+    )
+  );
 }
 
 /**
- * Ranks playback candidates best-first. The comparator applies the policy in
- * priority order, each step only breaking ties left by the previous one:
+ * Ranks playback candidates best-first using a decorate-sort-undecorate pass.
+ * Each candidate is normalized into stable rank keys once, then the comparator
+ * applies the policy in priority order:
  *
  *   1. Unfinished items first, so you always resume where you left off.
- *   2. Recently played series demoted (see `recentSeriesRank`) for variety.
- *   3. Never-played items before played ones, then least-recently-played first.
- *   4. Sequence grouping (see `sequenceRankMap`) so sagas play in order.
- *   5. Original Jellyfin order as the stable final tiebreaker.
+ *   2. Within a shared sequence tag, apply play history before continuation.
+ *   3. Recently played series demoted (see `recentSeriesRank`) for variety.
+ *   4. Never-played items before played ones, then least-recently-played first.
+ *   5. Sequence grouping by tag, series start date, and episode order.
+ *   6. Original Jellyfin order as the stable final tiebreaker.
  */
 export function rankPlaybackCandidates<TCandidate extends PlaybackCandidate>(
   candidates: TCandidate[],
@@ -213,58 +364,9 @@ export function rankPlaybackCandidates<TCandidate extends PlaybackCandidate>(
     candidate,
     index,
   }));
-  const sequenceRanks = sequenceRankMap(indexedCandidates);
   const recentSeriesIds = context.recentSeriesIds ?? [];
 
-  return indexedCandidates
-    .sort((left, right) => {
-      const leftUnfinished = isUnfinished(left.candidate);
-      const rightUnfinished = isUnfinished(right.candidate);
-
-      if (leftUnfinished !== rightUnfinished) {
-        return leftUnfinished ? -1 : 1;
-      }
-
-      const leftRecentRank = recentSeriesRank(
-        left.candidate.seriesId,
-        recentSeriesIds,
-      );
-      const rightRecentRank = recentSeriesRank(
-        right.candidate.seriesId,
-        recentSeriesIds,
-      );
-
-      if (leftRecentRank !== rightRecentRank) {
-        return leftRecentRank - rightRecentRank;
-      }
-
-      const leftLastPlayed = parseDate(left.candidate.lastPlayedDate);
-      const rightLastPlayed = parseDate(right.candidate.lastPlayedDate);
-
-      if (leftLastPlayed === null && rightLastPlayed !== null) {
-        return -1;
-      }
-
-      if (leftLastPlayed !== null && rightLastPlayed === null) {
-        return 1;
-      }
-
-      if (
-        leftLastPlayed !== null &&
-        rightLastPlayed !== null &&
-        leftLastPlayed !== rightLastPlayed
-      ) {
-        return leftLastPlayed - rightLastPlayed;
-      }
-
-      const leftSequenceRank = sequenceRanks.get(left.index) ?? left.index;
-      const rightSequenceRank = sequenceRanks.get(right.index) ?? right.index;
-
-      if (leftSequenceRank !== rightSequenceRank) {
-        return leftSequenceRank - rightSequenceRank;
-      }
-
-      return left.index - right.index;
-    })
+  return decorateCandidates(indexedCandidates, recentSeriesIds)
+    .sort(compareRankedCandidates)
     .map(({ candidate }) => candidate);
 }
