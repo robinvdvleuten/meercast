@@ -249,7 +249,9 @@ it("loads ranked next media from the authenticated session", async () => {
   await screen.findByLabelText("Playing Tagged Feature");
 
   await waitFor(() => {
-    expect(getRankedNextMediaMock).toHaveBeenCalledWith(defaultMedia, null);
+    expect(getRankedNextMediaMock).toHaveBeenCalledWith(defaultMedia, {
+      recentSeriesIds: null,
+    });
   });
 });
 
@@ -257,7 +259,9 @@ it("does not show up next before the final 30 seconds", async () => {
   renderWithSession(<PlayScreen />, defaultMedia);
   await screen.findByLabelText("Playing Tagged Feature");
   await waitFor(() => {
-    expect(getRankedNextMediaMock).toHaveBeenCalledWith(defaultMedia, null);
+    expect(getRankedNextMediaMock).toHaveBeenCalledWith(defaultMedia, {
+      recentSeriesIds: null,
+    });
   });
 
   emitVideoEvent("timeUpdate", { currentTime: 60 });
@@ -269,7 +273,9 @@ it("shows the up next tile near the end with tvOS focus props", async () => {
   renderWithSession(<PlayScreen />, defaultMedia);
   await screen.findByLabelText("Playing Tagged Feature");
   await waitFor(() => {
-    expect(getRankedNextMediaMock).toHaveBeenCalledWith(defaultMedia, null);
+    expect(getRankedNextMediaMock).toHaveBeenCalledWith(defaultMedia, {
+      recentSeriesIds: null,
+    });
   });
 
   emitVideoEvent("timeUpdate", { currentTime: 72 });
@@ -294,7 +300,9 @@ it("plays the next media when pressing the up next tile", async () => {
   renderWithSession(<PlayScreen />, defaultMedia);
   await screen.findByLabelText("Playing Tagged Feature");
   await waitFor(() => {
-    expect(getRankedNextMediaMock).toHaveBeenCalledWith(defaultMedia, null);
+    expect(getRankedNextMediaMock).toHaveBeenCalledWith(defaultMedia, {
+      recentSeriesIds: null,
+    });
   });
 
   emitVideoEvent("timeUpdate", { currentTime: 72 });
@@ -309,7 +317,9 @@ it("autoplays ranked next media when the current video ends naturally", async ()
   renderWithSession(<PlayScreen />, defaultMedia);
   await screen.findByLabelText("Playing Tagged Feature");
   await waitFor(() => {
-    expect(getRankedNextMediaMock).toHaveBeenCalledWith(defaultMedia, null);
+    expect(getRankedNextMediaMock).toHaveBeenCalledWith(defaultMedia, {
+      recentSeriesIds: null,
+    });
   });
 
   emitVideoEvent("timeUpdate", { currentTime: 100 });
@@ -322,7 +332,9 @@ it("reuses one player and reports the previous session stopped before loading th
   renderWithSession(<PlayScreen />, defaultMedia);
   await screen.findByLabelText("Playing Tagged Feature");
   await waitFor(() => {
-    expect(getRankedNextMediaMock).toHaveBeenCalledWith(defaultMedia, null);
+    expect(getRankedNextMediaMock).toHaveBeenCalledWith(defaultMedia, {
+      recentSeriesIds: null,
+    });
   });
 
   emitVideoEvent("timeUpdate", { currentTime: 100 });

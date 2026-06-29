@@ -38,10 +38,18 @@ export default function PreviewScreen() {
   const currentItemId = current?.itemId;
   const [focusedControl, setFocusedControl] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [shuffleExcludedItemIds, setShuffleExcludedItemIds] = useState<
+    string[]
+  >([]);
+  const [shuffleExcludedSeriesIds, setShuffleExcludedSeriesIds] = useState<
+    string[]
+  >([]);
+  const [isShuffling, setIsShuffling] = useState(false);
   const isReady = Boolean(current);
   const isLoading = !isReady && loadError === null;
   const playButtonLabel =
     current && current.resumePositionSeconds > 0 ? "Resume" : "Play";
+  const shuffleButtonLabel = isShuffling ? "Shuffling..." : "Shuffle";
 
   useEffect(() => {
     if (sessionStatus === "loading") {
@@ -126,6 +134,64 @@ export default function PreviewScreen() {
     router.replace(AUTH_ROUTE);
   };
 
+  const shuffleMedia = async () => {
+    if (!client || !current || isShuffling) {
+      return;
+    }
+
+    setIsShuffling(true);
+    setLoadError(null);
+    const excludedItemIds = prependUnique(
+      current.itemId,
+      shuffleExcludedItemIds,
+    );
+    const excludedSeriesIds = current.seriesId
+      ? prependUnique(current.seriesId, shuffleExcludedSeriesIds)
+      : shuffleExcludedSeriesIds;
+    log.info("preview.shuffle_pressed", {
+      excludedItemCount: excludedItemIds.length,
+      excludedSeriesCount: excludedSeriesIds.length,
+      itemId: current.itemId,
+      seriesId: current.seriesId,
+    });
+
+    try {
+      const nextMedia = await client.getRankedNextMedia(current, {
+        excludeItemIds: excludedItemIds,
+        excludeSeriesIds: excludedSeriesIds,
+        recentSeriesIds: queue.recentCompletedSeriesIds,
+      });
+
+      if (!nextMedia) {
+        log.info("preview.shuffle_empty", {
+          excludedItemCount: excludedItemIds.length,
+          excludedSeriesCount: excludedSeriesIds.length,
+          itemId: current.itemId,
+          seriesId: current.seriesId,
+        });
+        setLoadError("No other meercast video found.");
+        return;
+      }
+
+      setShuffleExcludedItemIds(excludedItemIds);
+      setShuffleExcludedSeriesIds(excludedSeriesIds);
+      setCurrent(nextMedia);
+      log.info("preview.shuffle_succeeded", {
+        itemId: nextMedia.itemId,
+        seriesId: nextMedia.seriesId,
+      });
+    } catch (error) {
+      log.error("preview.shuffle_failed", {
+        error: errorMessage(error),
+        itemId: current.itemId,
+        seriesId: current.seriesId,
+      });
+      setLoadError(errorMessage(error, "Unable to shuffle meercast video."));
+    } finally {
+      setIsShuffling(false);
+    }
+  };
+
   if (sessionStatus !== "loading" && (!session || !client)) {
     return <Redirect href={AUTH_ROUTE} />;
   }
@@ -152,7 +218,7 @@ export default function PreviewScreen() {
           </View>
         ) : null}
 
-        {!isReady && loadError !== null ? (
+        {loadError !== null ? (
           <Text style={styles.errorText}>{loadError}</Text>
         ) : null}
 
@@ -206,6 +272,31 @@ export default function PreviewScreen() {
             ]}
           >
             <Text style={styles.primaryButtonText}>{playButtonLabel}</Text>
+          </Pressable>
+        ) : null}
+
+        {current && client ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ disabled: isShuffling }}
+            disabled={isShuffling}
+            focusable
+            onBlur={() => {
+              setFocusedControl((currentFocus) =>
+                currentFocus === "shuffle" ? null : currentFocus,
+              );
+            }}
+            onFocus={() => {
+              setFocusedControl("shuffle");
+            }}
+            onPress={shuffleMedia}
+            style={({ pressed }) => [
+              styles.secondaryButton,
+              focusedControl === "shuffle" ? styles.focusedControl : null,
+              pressed ? styles.pressed : null,
+            ]}
+          >
+            <Text style={styles.secondaryButtonText}>{shuffleButtonLabel}</Text>
           </Pressable>
         ) : null}
 
@@ -270,4 +361,8 @@ export default function PreviewScreen() {
   }
 
   return <View style={styles.heroBackground}>{content}</View>;
+}
+
+function prependUnique(value: string, values: readonly string[]): string[] {
+  return [value, ...values.filter((existingValue) => existingValue !== value)];
 }

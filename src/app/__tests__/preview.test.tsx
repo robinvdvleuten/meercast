@@ -1,9 +1,10 @@
 import { beforeEach, expect, it } from "@jest/globals";
-import { screen, userEvent, waitFor } from "@testing-library/react-native";
+import { act, screen, userEvent, waitFor } from "@testing-library/react-native";
 
 import {
   defaultMedia,
   getMeercastStartupMediaMock,
+  getRankedNextMediaMock,
   getPlaybackSourceMock,
   MediaProbe,
   mockConsoleError,
@@ -12,6 +13,7 @@ import {
   mockSecureStoreDeleteItemAsync,
   mockSecureStoreGetItemAsync,
   mockSecureStoreSetItemAsync,
+  nextMedia,
   persistedUserSession,
   renderWithProviders,
   renderWithSession,
@@ -119,6 +121,165 @@ it("navigates to play when pressing Play", async () => {
   await user.press(await screen.findByRole("button", { name: "Play" }));
 
   expect(mockRouter.push).toHaveBeenCalledWith("/play");
+});
+
+it("shows Shuffle as a focusable secondary action", async () => {
+  renderWithSession(<PreviewScreen />);
+
+  await screen.findByText("Tagged Feature");
+
+  const shuffleButton = screen.getByRole("button", { name: "Shuffle" });
+
+  expect(shuffleButton.props.focusable).toBe(true);
+  expect(shuffleButton.props.accessibilityState).toEqual({ disabled: false });
+});
+
+it("shuffles to the next ranked media without persisting or navigating", async () => {
+  const user = userEvent.setup();
+
+  renderWithSession(
+    <>
+      <PreviewScreen />
+      <MediaProbe />
+    </>,
+  );
+
+  expect(await screen.findByText("Tagged Feature")).toBeTruthy();
+
+  await user.press(screen.getByRole("button", { name: "Shuffle" }));
+
+  expect(await screen.findByText("Next Feature")).toBeTruthy();
+  expect(screen.getByText("Media: Next Feature")).toBeTruthy();
+  expect(getRankedNextMediaMock).toHaveBeenCalledWith(defaultMedia, {
+    excludeItemIds: ["item-1"],
+    excludeSeriesIds: ["show-1"],
+    recentSeriesIds: null,
+  });
+  expect(mockRouter.push).not.toHaveBeenCalledWith("/play");
+  expect(mockSecureStoreSetItemAsync).not.toHaveBeenCalled();
+  expect(mockSecureStoreDeleteItemAsync).not.toHaveBeenCalled();
+  expect(mockConsoleLog).toHaveBeenCalledWith(
+    "[meercast]",
+    "preview.shuffle_succeeded",
+    expect.objectContaining({
+      itemId: "[redacted]",
+      seriesId: "[redacted]",
+    }),
+  );
+});
+
+it("excludes skipped preview items and series from repeated shuffles", async () => {
+  const user = userEvent.setup();
+  const thirdMedia = {
+    ...nextMedia,
+    itemId: "item-3",
+    seriesId: "show-3",
+    title: "Third Feature",
+  };
+
+  getRankedNextMediaMock
+    .mockResolvedValueOnce(nextMedia)
+    .mockResolvedValueOnce(thirdMedia);
+
+  renderWithSession(<PreviewScreen />);
+
+  expect(await screen.findByText("Tagged Feature")).toBeTruthy();
+
+  await user.press(screen.getByRole("button", { name: "Shuffle" }));
+
+  expect(await screen.findByText("Next Feature")).toBeTruthy();
+
+  await user.press(screen.getByRole("button", { name: "Shuffle" }));
+
+  expect(await screen.findByText("Third Feature")).toBeTruthy();
+  expect(getRankedNextMediaMock).toHaveBeenNthCalledWith(1, defaultMedia, {
+    excludeItemIds: ["item-1"],
+    excludeSeriesIds: ["show-1"],
+    recentSeriesIds: null,
+  });
+  expect(getRankedNextMediaMock).toHaveBeenNthCalledWith(2, nextMedia, {
+    excludeItemIds: ["item-2", "item-1"],
+    excludeSeriesIds: ["show-2", "show-1"],
+    recentSeriesIds: null,
+  });
+});
+
+it("keeps current media visible when shuffle finds no other media", async () => {
+  const user = userEvent.setup();
+
+  getRankedNextMediaMock.mockResolvedValueOnce(null);
+
+  renderWithSession(<PreviewScreen />);
+
+  expect(await screen.findByText("Tagged Feature")).toBeTruthy();
+
+  await user.press(screen.getByRole("button", { name: "Shuffle" }));
+
+  expect(
+    await screen.findByText("No other meercast video found."),
+  ).toBeTruthy();
+  expect(screen.getByText("Tagged Feature")).toBeTruthy();
+  expect(mockConsoleLog).toHaveBeenCalledWith(
+    "[meercast]",
+    "preview.shuffle_empty",
+    expect.objectContaining({
+      itemId: "[redacted]",
+      seriesId: "[redacted]",
+    }),
+  );
+});
+
+it("keeps current media visible when shuffle fails", async () => {
+  const user = userEvent.setup();
+
+  getRankedNextMediaMock.mockRejectedValueOnce(new Error("Lookup failed"));
+
+  renderWithSession(<PreviewScreen />);
+
+  expect(await screen.findByText("Tagged Feature")).toBeTruthy();
+
+  await user.press(screen.getByRole("button", { name: "Shuffle" }));
+
+  expect(await screen.findByText("Lookup failed")).toBeTruthy();
+  expect(screen.getByText("Tagged Feature")).toBeTruthy();
+  expect(mockConsoleError).toHaveBeenCalledWith(
+    "[meercast]",
+    "preview.shuffle_failed",
+    expect.objectContaining({
+      error: "Lookup failed",
+      itemId: "[redacted]",
+      seriesId: "[redacted]",
+    }),
+  );
+});
+
+it("disables Shuffle while the next ranked media lookup is pending", async () => {
+  const user = userEvent.setup();
+  let resolveShuffle: (media: typeof nextMedia) => void = () => undefined;
+
+  getRankedNextMediaMock.mockReturnValueOnce(
+    new Promise((resolve) => {
+      resolveShuffle = resolve;
+    }),
+  );
+
+  renderWithSession(<PreviewScreen />);
+
+  expect(await screen.findByText("Tagged Feature")).toBeTruthy();
+
+  await user.press(screen.getByRole("button", { name: "Shuffle" }));
+
+  const pendingButton = await screen.findByRole("button", {
+    name: "Shuffling...",
+  });
+
+  expect(pendingButton.props.accessibilityState).toEqual({ disabled: true });
+
+  await act(async () => {
+    resolveShuffle(nextMedia);
+  });
+
+  expect(await screen.findByText("Next Feature")).toBeTruthy();
 });
 
 it("shows meercast lookup failures", async () => {

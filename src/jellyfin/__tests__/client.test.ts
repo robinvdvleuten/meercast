@@ -598,6 +598,113 @@ it("excludes the active tagged item from ranked candidates", async () => {
   ).resolves.toEqual(expect.objectContaining({ itemId: "item-2" }));
 });
 
+it("excludes additional ranked next items and series when requested", async () => {
+  queueItems({
+    Items: [
+      {
+        Id: "item-1",
+        Name: "Current Feature",
+        SeriesId: "show-1",
+        Type: "Episode",
+      },
+      {
+        Id: "item-2",
+        Name: "Skipped Feature",
+        SeriesId: "show-2",
+        Type: "Episode",
+      },
+      {
+        Id: "item-3",
+        Name: "Same Series Feature",
+        SeriesId: "show-1",
+        Type: "Episode",
+      },
+      {
+        Id: "item-4",
+        Name: "Fresh Feature",
+        SeriesId: "show-4",
+        Type: "Episode",
+      },
+    ],
+  });
+
+  await expect(
+    client.getRankedNextMedia(
+      {
+        itemId: "item-1",
+        seriesId: "show-1",
+      },
+      {
+        excludeItemIds: ["item-2"],
+        excludeSeriesIds: ["show-1"],
+      },
+    ),
+  ).resolves.toEqual(expect.objectContaining({ itemId: "item-4" }));
+});
+
+it("resolves a ranked series candidate to that series' next playable episode", async () => {
+  queueItems({
+    Items: [
+      {
+        Id: "item-1",
+        IndexNumber: 1,
+        Name: "Episode 1",
+        SeriesId: "show-progress",
+        SeriesName: "Progress Show",
+        Type: "Episode",
+        UserData: {
+          LastPlayedDate: "2026-01-01T12:00:00.000Z",
+          PlayCount: 1,
+        },
+      },
+    ],
+  });
+  queueItems({
+    Items: [
+      {
+        Id: "item-1",
+        IndexNumber: 1,
+        Name: "Episode 1",
+        SeriesId: "show-progress",
+        SeriesName: "Progress Show",
+        Type: "Episode",
+        UserData: {
+          LastPlayedDate: "2026-01-01T12:00:00.000Z",
+          PlayCount: 1,
+        },
+      },
+      {
+        Id: "item-13",
+        IndexNumber: 13,
+        Name: "Episode 13",
+        SeriesId: "show-progress",
+        SeriesName: "Progress Show",
+        Type: "Episode",
+        UserData: { PlaybackPositionTicks: 180_000_000 },
+      },
+    ],
+  });
+
+  await expect(
+    client.getRankedNextMedia({
+      itemId: "current-item",
+      seriesId: "show-current",
+    }),
+  ).resolves.toEqual(
+    expect.objectContaining({
+      itemId: "item-13",
+      resumePositionSeconds: 18,
+      title: "Episode 13",
+    }),
+  );
+
+  const [, seriesParams] = getAllParams("/Items");
+
+  expect(seriesParams.get("parentId")).toBe("show-progress");
+  expect(seriesParams.get("recursive")).toBe("true");
+  expect(seriesParams.get("enableUserData")).toBe("true");
+});
+
 it("ranks next candidates even when the current item is not in the queue page", async () => {
   queueItems({
     Items: [{ Id: "item-2", Name: "Next Feature", Type: "Episode" }],

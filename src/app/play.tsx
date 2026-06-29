@@ -234,10 +234,9 @@ function PlaybackPlayer({
 
     async function loadNextMedia() {
       try {
-        const source = await client.getRankedNextMedia(
-          media,
-          recentCompletedSeriesIds,
-        );
+        const source = await client.getRankedNextMedia(media, {
+          recentSeriesIds: recentCompletedSeriesIds,
+        });
 
         if (!source) {
           if (isCurrent) {
