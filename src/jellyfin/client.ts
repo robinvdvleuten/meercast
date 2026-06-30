@@ -370,6 +370,17 @@ function isPartiallyWatched(item: TaggedVideoItem): boolean {
   return (item.UserData?.PlaybackPositionTicks ?? 0) > 0;
 }
 
+function hasPlaybackProgress(item: TaggedVideoItem): boolean {
+  const userData = item.UserData;
+
+  return (
+    isPartiallyWatched(item) ||
+    userData?.Played === true ||
+    (userData?.PlayCount ?? 0) > 0 ||
+    Boolean(userData?.LastPlayedDate)
+  );
+}
+
 function hasTag(item: TaggedVideoItem, tag: string): boolean {
   const normalizedTag = tag.toLowerCase();
 
@@ -548,6 +559,68 @@ async function findFirstResumableTaggedVideo(
   return null;
 }
 
+function rankEpisodeNumber(value?: number | null): number {
+  return value ?? Number.MAX_SAFE_INTEGER;
+}
+
+function rankEpisodeDate(value?: string | null): number {
+  if (!value) {
+    return Number.MAX_SAFE_INTEGER;
+  }
+
+  const timestamp = Date.parse(value);
+
+  return Number.isNaN(timestamp) ? Number.MAX_SAFE_INTEGER : timestamp;
+}
+
+function compareSeriesPlaybackOrder(
+  left: TaggedVideoItem,
+  right: TaggedVideoItem,
+): number {
+  return (
+    rankEpisodeNumber(left.ParentIndexNumber) -
+      rankEpisodeNumber(right.ParentIndexNumber) ||
+    rankEpisodeNumber(left.IndexNumber) -
+      rankEpisodeNumber(right.IndexNumber) ||
+    rankEpisodeDate(left.PremiereDate) - rankEpisodeDate(right.PremiereDate)
+  );
+}
+
+function findNextInProgressSeriesItem(
+  seriesItems: readonly TaggedVideoItem[],
+  tag: string,
+): TaggedVideoItem | null {
+  const rankedPartialItem = rankPlaybackCandidates(
+    seriesItems
+      .map((seriesItem) => toPlaybackCandidate(seriesItem, tag))
+      .filter((candidate) => candidate !== null),
+  ).find((candidate) => isPartiallyWatched(candidate.item));
+
+  if (rankedPartialItem) {
+    return rankedPartialItem.item;
+  }
+
+  const orderedItems = [...seriesItems].sort(compareSeriesPlaybackOrder);
+  let lastProgressIndex = -1;
+
+  for (let index = orderedItems.length - 1; index >= 0; index -= 1) {
+    if (hasPlaybackProgress(orderedItems[index])) {
+      lastProgressIndex = index;
+      break;
+    }
+  }
+
+  if (lastProgressIndex === -1) {
+    return null;
+  }
+
+  return (
+    orderedItems
+      .slice(lastProgressIndex + 1)
+      .find((seriesItem) => !hasPlaybackProgress(seriesItem)) ?? null
+  );
+}
+
 async function resolveSeriesPlayableItem(
   api: JellyfinApi,
   userId: string,
@@ -562,6 +635,12 @@ async function resolveSeriesPlayableItem(
 
   if (!seriesItems.some((seriesItem) => seriesItem.Id === item.Id)) {
     return item;
+  }
+
+  const nextInProgressItem = findNextInProgressSeriesItem(seriesItems, tag);
+
+  if (nextInProgressItem) {
+    return nextInProgressItem;
   }
 
   const rankedSeriesCandidate = rankPlaybackCandidates(

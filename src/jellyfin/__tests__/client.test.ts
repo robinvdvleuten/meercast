@@ -705,6 +705,76 @@ it("resolves a ranked series candidate to that series' next playable episode", a
   expect(seriesParams.get("enableUserData")).toBe("true");
 });
 
+it("resolves an in-progress series to the first unplayed episode after progress", async () => {
+  queueItems({
+    Items: [
+      {
+        Id: "item-1",
+        IndexNumber: 1,
+        Name: "Episode 1",
+        SeriesId: "show-progress",
+        SeriesName: "Progress Show",
+        Type: "Episode",
+        UserData: {
+          Played: true,
+          PlayCount: 1,
+        },
+      },
+    ],
+  });
+  queueItems({
+    Items: [
+      {
+        Id: "item-1",
+        IndexNumber: 1,
+        Name: "Episode 1",
+        ParentIndexNumber: 1,
+        SeriesId: "show-progress",
+        SeriesName: "Progress Show",
+        Type: "Episode",
+        UserData: {
+          Played: true,
+          PlayCount: 1,
+        },
+      },
+      {
+        Id: "item-13",
+        IndexNumber: 13,
+        Name: "Episode 13",
+        ParentIndexNumber: 1,
+        SeriesId: "show-progress",
+        SeriesName: "Progress Show",
+        Type: "Episode",
+        UserData: {
+          Played: true,
+          PlayCount: 1,
+        },
+      },
+      {
+        Id: "item-14",
+        IndexNumber: 14,
+        Name: "Episode 14",
+        ParentIndexNumber: 1,
+        SeriesId: "show-progress",
+        SeriesName: "Progress Show",
+        Type: "Episode",
+      },
+    ],
+  });
+
+  await expect(
+    client.getRankedNextMedia({
+      itemId: "current-item",
+      seriesId: "show-current",
+    }),
+  ).resolves.toEqual(
+    expect.objectContaining({
+      itemId: "item-14",
+      title: "Episode 14",
+    }),
+  );
+});
+
 it("ranks next candidates even when the current item is not in the queue page", async () => {
   queueItems({
     Items: [{ Id: "item-2", Name: "Next Feature", Type: "Episode" }],
