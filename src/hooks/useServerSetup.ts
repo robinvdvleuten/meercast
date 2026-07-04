@@ -21,6 +21,27 @@ import { errorMessage, log } from "../logger";
 const QUICK_CONNECT_POLL_INTERVAL_MS = 2_000;
 const QUICK_CONNECT_TIMEOUT_MS = 5 * 60_000;
 
+/** Resolves after `ms`, or immediately once the signal aborts. */
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 export type ServerSetupStatus =
   | "editingServer"
   | "loadingServer"
@@ -84,26 +105,11 @@ export function useServerSetup({
   const [quickConnectSession, setQuickConnectSession] =
     useState<QuickConnectSession | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pollRunRef = useRef(0);
-  const scheduleQuickConnectPollRef = useRef<
-    (
-      api: JellyfinApi,
-      secret: string,
-      expectedUser: PublicUser,
-      serverUrl: string,
-      startedAt: number,
-      runId: number,
-    ) => void
-  >(() => {});
+  const pollAbortRef = useRef<AbortController | null>(null);
 
   const stopPolling = useCallback(() => {
-    pollRunRef.current += 1;
-
-    if (pollTimerRef.current) {
-      clearTimeout(pollTimerRef.current);
-      pollTimerRef.current = null;
-    }
+    pollAbortRef.current?.abort();
+    pollAbortRef.current = null;
   }, []);
 
   const fail = useCallback(
@@ -120,17 +126,20 @@ export function useServerSetup({
     [clearActiveSession, clearCurrent, stopPolling],
   );
 
-  const scheduleQuickConnectPoll = useCallback(
-    (
+  const runQuickConnectPoll = useCallback(
+    async (
       api: JellyfinApi,
       secret: string,
       expectedUser: PublicUser,
       authenticatedServerUrl: string,
-      startedAt: number,
-      runId: number,
+      signal: AbortSignal,
     ) => {
-      pollTimerRef.current = setTimeout(async () => {
-        if (pollRunRef.current !== runId) {
+      const startedAt = Date.now();
+
+      while (!signal.aborted) {
+        await sleep(QUICK_CONNECT_POLL_INTERVAL_MS, signal);
+
+        if (signal.aborted) {
           return;
         }
 
@@ -145,22 +154,24 @@ export function useServerSetup({
         try {
           const quickConnectState = await pollQuickConnect(api, secret);
 
+          if (signal.aborted) {
+            return;
+          }
+
           if (!quickConnectState.Authenticated) {
             log.info("quick_connect.poll_pending", {
               userId: expectedUser.Id,
             });
-            scheduleQuickConnectPollRef.current(
-              api,
-              secret,
-              expectedUser,
-              authenticatedServerUrl,
-              startedAt,
-              runId,
-            );
-            return;
+            continue;
           }
 
           const authResult = await authenticateQuickConnect(api, secret);
+
+          if (signal.aborted) {
+            clearAccessToken(api);
+            return;
+          }
+
           const authenticatedUser = authResult.User;
           const authenticatedUserId = authenticatedUser?.Id;
           const accessToken = authResult.AccessToken;
@@ -190,7 +201,6 @@ export function useServerSetup({
             return;
           }
 
-          stopPolling();
           try {
             log.info("quick_connect.authenticated", {
               userId: authenticatedUserId,
@@ -221,14 +231,20 @@ export function useServerSetup({
           setStatus("authenticated");
           setMessage(null);
           onAuthenticated?.();
+          return;
         } catch (error) {
+          if (signal.aborted) {
+            return;
+          }
+
           log.error("quick_connect.failed", {
             error: errorMessage(error),
             userId: expectedUser.Id,
           });
           fail(errorMessage(error, "Quick Connect failed."));
+          return;
         }
-      }, QUICK_CONNECT_POLL_INTERVAL_MS);
+      }
     },
     [
       clearCurrent,
@@ -236,13 +252,8 @@ export function useServerSetup({
       fail,
       onAuthenticated,
       saveAuthenticatedSession,
-      stopPolling,
     ],
   );
-
-  useEffect(() => {
-    scheduleQuickConnectPollRef.current = scheduleQuickConnectPoll;
-  }, [scheduleQuickConnectPoll]);
 
   useEffect(() => stopPolling, [stopPolling]);
 
@@ -320,21 +331,20 @@ export function useServerSetup({
 
       try {
         const session = await startQuickConnect(connectedServer.api);
-        const runId = pollRunRef.current + 1;
+        const controller = new AbortController();
 
-        pollRunRef.current = runId;
+        pollAbortRef.current = controller;
         setQuickConnectSession(session);
         setStatus("quickConnectPending");
         log.info("quick_connect.started", {
           userId: user.Id,
         });
-        scheduleQuickConnectPoll(
+        void runQuickConnectPoll(
           connectedServer.api,
           session.secret,
           user,
           connectedServer.serverUrl,
-          Date.now(),
-          runId,
+          controller.signal,
         );
       } catch (error) {
         log.error("quick_connect.start_failed", {
@@ -344,7 +354,7 @@ export function useServerSetup({
         fail(errorMessage(error, "Unable to start Quick Connect."));
       }
     },
-    [connectedServer, fail, scheduleQuickConnectPoll, stopPolling],
+    [connectedServer, fail, runQuickConnectPoll, stopPolling],
   );
 
   const selectUser = useCallback(
