@@ -46,14 +46,14 @@ export default function PlayScreen() {
         return;
       }
 
-      void updateQueue({
-        ...queue,
+      void updateQueue((currentQueue) => ({
+        ...currentQueue,
         lastActiveItemId: media.itemId,
         lastActiveSeriesId: media.seriesId,
         lastActiveUpdatedAt: new Date().toISOString(),
-      });
+      }));
     },
-    [queue, updateQueue],
+    [updateQueue],
   );
 
   if (sessionStatus === "loading") {
@@ -82,19 +82,19 @@ export default function PlayScreen() {
           itemId: completedMedia.itemId,
           seriesId: completedMedia.seriesId,
         });
-        void updateQueue({
-          ...queue,
+        void updateQueue((currentQueue) => ({
+          ...currentQueue,
           lastActiveItemId: null,
           lastActiveSeriesId: null,
           lastActiveUpdatedAt: null,
           lastCompletedItemId: completedMedia.itemId,
           lastCompletedSeriesId: completedMedia.seriesId,
           recentCompletedSeriesIds: pushRecentSeries(
-            queue.recentCompletedSeriesIds,
+            currentQueue.recentCompletedSeriesIds,
             completedMedia.seriesId,
           ),
           updatedAt: new Date().toISOString(),
-        });
+        }));
       }}
       onPlaybackProgress={updateLastActive}
       onPlayNext={setCurrent}

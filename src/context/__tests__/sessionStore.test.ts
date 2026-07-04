@@ -324,6 +324,47 @@ describe("createSessionStorage queues", () => {
   });
 });
 
+describe("createSessionStorage write serialization", () => {
+  it("queues a clear behind an in-flight save", async () => {
+    let resolveSave: () => void = () => undefined;
+
+    mockSetItemAsync.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSave = () => resolve(undefined);
+        }),
+    );
+
+    const storage = createSessionStorage();
+    const savePromise = storage.save(persistedStore());
+    const clearPromise = storage.clear();
+
+    await Promise.resolve();
+    expect(mockSetItemAsync).toHaveBeenCalledTimes(1);
+    expect(mockDeleteItemAsync).not.toHaveBeenCalled();
+
+    resolveSave();
+    await Promise.all([savePromise, clearPromise]);
+
+    expect(mockDeleteItemAsync).toHaveBeenCalledWith(
+      "meercast.jellyfin.session",
+    );
+  });
+
+  it("keeps writing after a failed write", async () => {
+    mockSetItemAsync.mockRejectedValueOnce(new Error("Keychain write failed"));
+
+    const storage = createSessionStorage();
+
+    await expect(storage.save(persistedStore())).rejects.toThrow(
+      "Keychain write failed",
+    );
+    await expect(storage.save(persistedStore())).resolves.toBeUndefined();
+
+    expect(mockSetItemAsync).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("createSessionStorage save and clear", () => {
   it("persists the serialized store", async () => {
     const store = persistedStore();

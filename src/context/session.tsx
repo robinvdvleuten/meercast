@@ -68,7 +68,9 @@ type SessionContextValue = {
   ) => Promise<void>;
   session: JellyfinSession | null;
   status: SessionStatus;
-  updateQueue: (queue: JellyfinQueue) => Promise<void>;
+  updateQueue: (
+    update: (queue: JellyfinQueue) => JellyfinQueue,
+  ) => Promise<void>;
 };
 
 type SessionProviderProps = PropsWithChildren<{
@@ -126,14 +128,23 @@ export function SessionProvider({
     (store: PersistedJellyfinSessionStore | null) => {
       persistedStoreRef.current = store;
       setSavedServerUrl(store?.serverUrl ?? null);
-      setSavedUsers(
-        store
+      setSavedUsers((previousUsers) => {
+        const nextUsers: SavedUser[] = store
           ? Object.values(store.users).map((userSession) => ({
               ...userSession.user,
               isSaved: true,
             }))
-          : [],
-      );
+          : [];
+        const isUnchanged =
+          previousUsers.length === nextUsers.length &&
+          previousUsers.every(
+            (previousUser, index) =>
+              previousUser.Id === nextUsers[index].Id &&
+              previousUser.Name === nextUsers[index].Name,
+          );
+
+        return isUnchanged ? previousUsers : nextUsers;
+      });
     },
     [],
   );
@@ -350,10 +361,17 @@ export function SessionProvider({
       return;
     }
 
-    await writePersistedStore({
-      ...store,
-      activeUserId: null,
-    });
+    try {
+      await writePersistedStore({
+        ...store,
+        activeUserId: null,
+      });
+    } catch {
+      // writePersistedStore already surfaced and logged the failure; the
+      // clear helpers must never reject so callers can fire and forget.
+      return;
+    }
+
     log.info("session.cleared_active", {
       savedUserCount: Object.keys(store.users).length,
     });
@@ -380,7 +398,7 @@ export function SessionProvider({
   }, [publishPersistedStore, storage]);
 
   const updateQueue = useCallback(
-    async (nextQueue: JellyfinQueue) => {
+    async (update: (queue: JellyfinQueue) => JellyfinQueue) => {
       const store = persistedStoreRef.current;
       const activeUserId = store?.activeUserId;
 
@@ -389,7 +407,15 @@ export function SessionProvider({
         return;
       }
 
-      const normalizedQueue = normalizeQueue(nextQueue);
+      // The updater runs against the persisted queue, not a render-time
+      // snapshot, so concurrent writers can never clobber each other.
+      const normalizedQueue = normalizeQueue(
+        update(
+          normalizeQueue(
+            persistedQueuesRef.current[activeUserId] ?? EMPTY_QUEUE,
+          ),
+        ),
+      );
 
       persistedQueuesRef.current = {
         ...persistedQueuesRef.current,

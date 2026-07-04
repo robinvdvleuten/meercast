@@ -267,6 +267,22 @@ export type SessionStorage = {
 
 export function createSessionStorage(): SessionStorage {
   let availability: boolean | null = null;
+  let lastWrite: Promise<unknown> = Promise.resolve();
+
+  /**
+   * Serializes every mutating storage operation. Each caller still gets its
+   * own result/rejection, but two read-modify-write cycles can never
+   * interleave and clobber each other's writes.
+   */
+  function enqueueWrite<TResult>(
+    operation: () => Promise<TResult>,
+  ): Promise<TResult> {
+    const run = lastWrite.then(operation, operation);
+
+    lastWrite = run.catch(() => undefined);
+
+    return run;
+  }
 
   async function isAvailable(): Promise<boolean> {
     if (availability !== true) {
@@ -420,12 +436,13 @@ export function createSessionStorage(): SessionStorage {
     assumeAvailable: () => {
       availability = true;
     },
-    clear,
+    clear: () => enqueueWrite(clear),
     isAvailable,
-    load,
+    load: () => enqueueWrite(load),
     loadQueues,
     require,
-    save,
-    saveQueues,
+    save: (store) => enqueueWrite(() => save(store)),
+    saveQueues: (serverUrl, queues) =>
+      enqueueWrite(() => saveQueues(serverUrl, queues)),
   };
 }
