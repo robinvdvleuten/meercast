@@ -239,6 +239,37 @@ describe("createJellyfinApi", () => {
       "Enter a Jellyfin server URL.",
     );
   });
+
+  it("defaults a scheme-less host to https", () => {
+    expect(normalizeServerUrl("jellyfin.local")).toBe("https://jellyfin.local");
+  });
+
+  it("defaults a scheme-less host with a port to https", () => {
+    expect(normalizeServerUrl("jellyfin.local:8096")).toBe(
+      "https://jellyfin.local:8096",
+    );
+  });
+
+  it("keeps an explicit http scheme", () => {
+    expect(normalizeServerUrl("http://192.0.2.10:8096/")).toBe(
+      "http://192.0.2.10:8096",
+    );
+  });
+
+  it("rejects non-http schemes", () => {
+    expect(() => normalizeServerUrl("ftp://jellyfin.local")).toThrow(
+      "The Jellyfin server URL must start with http:// or https://.",
+    );
+    expect(() => normalizeServerUrl("htp://jellyfin.local")).toThrow(
+      "The Jellyfin server URL must start with http:// or https://.",
+    );
+  });
+
+  it("rejects unparseable server URLs", () => {
+    expect(() => normalizeServerUrl("http://exa mple.com")).toThrow(
+      "Enter a valid Jellyfin server URL.",
+    );
+  });
 });
 
 it("fetches public system info for a provided API instance", async () => {

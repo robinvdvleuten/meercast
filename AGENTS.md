@@ -58,7 +58,7 @@ These contracts encode domain and architectural intent that tooling cannot enfor
 
 The current app supports Jellyfin setup, persisted multi-user sessions, preview, and local playback:
 
-- Enter a Jellyfin server URL. The default value is blank, but example servers such as `https://demo.jellyfin.org/stable` or `http://192.0.2.10:8096` are supported.
+- Enter a Jellyfin server URL. The default value is blank, but example servers such as `https://demo.jellyfin.org/stable` or `http://192.0.2.10:8096` are supported. `normalizeServerUrl` defaults a scheme-less host to `https://`, and rejects non-http(s) schemes and unparseable URLs with a human-readable message before any network call.
 - Fetch public system info and public users from the entered server.
 - Select a public user and start Quick Connect.
 - Poll Quick Connect every 2 seconds for up to 5 minutes.

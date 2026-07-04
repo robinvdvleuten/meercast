@@ -191,10 +191,28 @@ const MEERCAST_ITEM_REQUEST = {
 };
 
 export function normalizeServerUrl(serverUrl: string): string {
-  const normalizedUrl = serverUrl.trim().replace(/\/+$/, "");
+  const trimmedUrl = serverUrl.trim().replace(/\/+$/, "");
 
-  if (!normalizedUrl) {
+  if (!trimmedUrl) {
     throw new Error("Enter a Jellyfin server URL.");
+  }
+
+  // Most Jellyfin clients treat a scheme-less host as https.
+  const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmedUrl);
+  const normalizedUrl = hasScheme ? trimmedUrl : `https://${trimmedUrl}`;
+
+  let parsedUrl: URL;
+
+  try {
+    parsedUrl = new URL(normalizedUrl);
+  } catch {
+    throw new Error("Enter a valid Jellyfin server URL.");
+  }
+
+  if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+    throw new Error(
+      "The Jellyfin server URL must start with http:// or https://.",
+    );
   }
 
   return normalizedUrl;
