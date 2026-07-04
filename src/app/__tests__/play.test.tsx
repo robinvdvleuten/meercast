@@ -502,6 +502,23 @@ it("persists last active queue context while playback is partially watched", asy
       lastCompletedSeriesId: "completed-show",
     }),
   );
+
+  const writeCountAfterFirstPause = mockAsyncStorageSetItem.mock.calls.length;
+
+  emitVideoEvent("playingChange", { isPlaying: true });
+  emitVideoEvent("timeUpdate", { currentTime: 55 });
+  emitVideoEvent("playingChange", { isPlaying: false });
+
+  await waitFor(() => {
+    expect(reportPlaybackProgressMock).toHaveBeenCalledWith(
+      expect.objectContaining({ itemId: "item-1" }),
+      55,
+      true,
+    );
+  });
+  expect(mockAsyncStorageSetItem).toHaveBeenCalledTimes(
+    writeCountAfterFirstPause,
+  );
 });
 
 it("hides up next when the ranked lookup fails", async () => {

@@ -40,12 +40,20 @@ export default function PlayScreen() {
   const { queue, session, status: sessionStatus, updateQueue } = useSession();
   const client = useJellyfinClient();
 
+  // The persisted payload only changes when the item changes (the timestamp
+  // has no freshness consumer), so repeated pause/stop callbacks for the same
+  // item skip the storage write entirely.
+  const lastActiveWrittenItemIdRef = useRef<string | null>(null);
   const updateLastActive = useCallback(
     (media: CurrentMedia, positionSeconds: number) => {
-      if (positionSeconds <= 0) {
+      if (
+        positionSeconds <= 0 ||
+        lastActiveWrittenItemIdRef.current === media.itemId
+      ) {
         return;
       }
 
+      lastActiveWrittenItemIdRef.current = media.itemId;
       void updateQueue((currentQueue) => ({
         ...currentQueue,
         lastActiveItemId: media.itemId,
@@ -82,6 +90,8 @@ export default function PlayScreen() {
           itemId: completedMedia.itemId,
           seriesId: completedMedia.seriesId,
         });
+        // A rewatch after a natural end must persist lastActive again.
+        lastActiveWrittenItemIdRef.current = null;
         void updateQueue((currentQueue) => ({
           ...currentQueue,
           lastActiveItemId: null,
