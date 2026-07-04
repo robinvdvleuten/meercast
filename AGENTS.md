@@ -190,6 +190,7 @@ Logging is console-only and flows through `src/logger.ts` (the `no-console` lint
 - Log useful metadata such as counts, statuses, booleans, route decisions, and redacted ids.
 - Never log access tokens, Quick Connect secrets, SecureStore payloads, playback URLs, full server URLs, or full Jellyfin ids.
 - Keep logs diagnostic only; logging must not affect UI behavior, playback, routing, persistence, or queue ranking.
+- `log.info` is `__DEV__`-only (it fires on per-tick playback paths); `log.warn`/`log.error` always emit.
 
 ## Testing
 

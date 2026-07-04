@@ -29,7 +29,6 @@ type PersistentVideoPlayerState = {
   isNearEnd: boolean;
   isPlaying: boolean;
   player: VideoPlayer;
-  remainingSeconds: number | null;
   status: PersistentVideoStatus;
 };
 
@@ -98,7 +97,7 @@ export function usePersistentVideoPlayer({
   source,
 }: VideoPlayerOptions): PersistentVideoPlayerState {
   const [isPlaying, setIsPlaying] = useState(false);
-  const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null);
+  const [isNearEnd, setIsNearEnd] = useState(false);
   const [status, setStatus] = useState<PersistentVideoStatus>({
     status: "idle",
   });
@@ -128,7 +127,7 @@ export function usePersistentVideoPlayer({
 
     async function replaceSource() {
       setIsPlaying(false);
-      setRemainingSeconds(null);
+      setIsNearEnd(false);
 
       if (!source) {
         setStatus({ status: "idle" });
@@ -194,11 +193,18 @@ export function usePersistentVideoPlayer({
   });
 
   useEventListener(player, "timeUpdate", ({ currentTime }) => {
-    if (Number.isFinite(player.duration) && player.duration > 0) {
-      setRemainingSeconds(Math.max(0, player.duration - currentTime));
-    } else {
-      setRemainingSeconds(null);
-    }
+    // Only the boolean threshold is stored, so ticks far from the end do
+    // not re-render the player screen every update interval.
+    const remainingSeconds =
+      Number.isFinite(player.duration) && player.duration > 0
+        ? Math.max(0, player.duration - currentTime)
+        : null;
+
+    setIsNearEnd(
+      remainingSeconds !== null &&
+        remainingSeconds > 0 &&
+        remainingSeconds <= UP_NEXT_REMAINING_SECONDS,
+    );
   });
 
   useEventListener(player, "playingChange", ({ isPlaying: nextIsPlaying }) => {
@@ -210,13 +216,9 @@ export function usePersistentVideoPlayer({
   });
 
   return {
-    isNearEnd:
-      remainingSeconds !== null &&
-      remainingSeconds > 0 &&
-      remainingSeconds <= UP_NEXT_REMAINING_SECONDS,
+    isNearEnd,
     isPlaying,
     player,
-    remainingSeconds,
     status,
   };
 }

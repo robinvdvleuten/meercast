@@ -1113,9 +1113,7 @@ function buildVideoStreamUrl(
 ): string {
   return api.getUri(
     `/Videos/${encodeURIComponent(itemId)}/stream.${container}`,
-    {
-      ...params,
-    },
+    params,
   );
 }
 

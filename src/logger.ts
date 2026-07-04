@@ -138,6 +138,12 @@ export const log = {
     writeLog("error", event, details);
   },
   info(event: string, details?: LogDetails) {
+    // Info logs fire on hot paths (per playback tick); keep them out of
+    // release builds where console calls are a real performance cost.
+    if (!__DEV__) {
+      return;
+    }
+
     writeLog("log", event, details);
   },
   warn(event: string, details?: LogDetails) {
