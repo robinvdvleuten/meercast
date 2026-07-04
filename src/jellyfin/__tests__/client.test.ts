@@ -20,6 +20,7 @@ import {
   getServerInfo,
   normalizeServerUrl,
   pollQuickConnect,
+  revokeAccessToken,
   startQuickConnect,
 } from "../client";
 
@@ -81,6 +82,7 @@ let itemsQueue: ItemsResponse[] = [];
 let resumeQueue: ItemsResponse[] = [];
 let playbackInfoQueue: PlaybackInfoResponse[] = [];
 let quickConnectEnabled = true;
+let sessionLogoutShouldFail = false;
 let consoleLogSpy: jest.SpiedFunction<typeof console.log>;
 
 const mock = new MockAdapter(api.axiosInstance, {
@@ -125,6 +127,9 @@ mock.onPost(/\/Users\/AuthenticateWithQuickConnect$/).reply(200, {
   AccessToken: "access-token",
   User: { Id: "user-1", Name: "Alex" },
 });
+mock
+  .onPost(/\/Sessions\/Logout$/)
+  .reply(() => [sessionLogoutShouldFail ? 500 : 204, {}]);
 
 function queueItems(data: ItemsResponse) {
   itemsQueue.push(data);
@@ -203,6 +208,7 @@ beforeEach(() => {
   resumeQueue = [];
   playbackInfoQueue = [];
   quickConnectEnabled = true;
+  sessionLogoutShouldFail = false;
   mock.resetHistory();
 });
 
@@ -306,6 +312,51 @@ it("clears memory-only access token state", () => {
   clearAccessToken(api);
 
   expect(api.accessToken).toBe("");
+});
+
+function logoutRequests(): AxiosRequestConfig[] {
+  return mock.history.post.filter(
+    (request) => pathnameOf(request) === "/Sessions/Logout",
+  );
+}
+
+it("revokes an access token server-side and clears it locally", async () => {
+  await revokeAccessToken(api, "revoked-token");
+
+  const [request] = logoutRequests();
+
+  expect(request).toBeDefined();
+  expect(String(request.headers?.Authorization)).toContain(
+    'Token="revoked-token"',
+  );
+  expect(api.accessToken).toBe("");
+});
+
+it("skips server revocation when there is no token to revoke", async () => {
+  await revokeAccessToken(api, null);
+
+  expect(logoutRequests()).toHaveLength(0);
+  expect(api.accessToken).toBe("");
+});
+
+it("clears the token locally even when revocation fails", async () => {
+  const consoleWarnSpy = jest
+    .spyOn(console, "warn")
+    .mockImplementation(() => undefined);
+
+  sessionLogoutShouldFail = true;
+
+  await expect(
+    revokeAccessToken(api, "revoked-token"),
+  ).resolves.toBeUndefined();
+  expect(api.accessToken).toBe("");
+  expect(consoleWarnSpy).toHaveBeenCalledWith(
+    "[meercast]",
+    "jellyfin.session_revoke_failed",
+    expect.anything(),
+  );
+
+  consoleWarnSpy.mockRestore();
 });
 
 it("resolves the ranked next meercast-tagged playback source", async () => {

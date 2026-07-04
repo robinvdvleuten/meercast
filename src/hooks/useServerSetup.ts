@@ -11,6 +11,7 @@ import {
   getPublicUsers,
   getServerInfo,
   pollQuickConnect,
+  revokeAccessToken,
   startQuickConnect,
 } from "../jellyfin/client";
 import { useMedia } from "../context/media";
@@ -168,7 +169,7 @@ export function useServerSetup({
           const authResult = await authenticateQuickConnect(api, secret);
 
           if (signal.aborted) {
-            clearAccessToken(api);
+            void revokeAccessToken(api, authResult.AccessToken);
             return;
           }
 
@@ -177,7 +178,7 @@ export function useServerSetup({
           const accessToken = authResult.AccessToken;
 
           if (!authenticatedUserId || authenticatedUserId !== expectedUser.Id) {
-            clearAccessToken(api);
+            void revokeAccessToken(api, accessToken);
             clearCurrent();
             void clearActiveSession();
             log.warn("quick_connect.user_mismatch", {
@@ -214,7 +215,7 @@ export function useServerSetup({
               },
             });
           } catch (error) {
-            clearAccessToken(api);
+            void revokeAccessToken(api, accessToken);
             log.error("quick_connect.session_save_failed", {
               error: errorMessage(error),
               userId: authenticatedUserId,

@@ -22,6 +22,7 @@ import { getQuickConnectApi } from "@jellyfin/sdk/lib/utils/api/quick-connect-ap
 import { getItemsApi } from "@jellyfin/sdk/lib/utils/api/items-api";
 import { getMediaInfoApi } from "@jellyfin/sdk/lib/utils/api/media-info-api";
 import { getPlaystateApi } from "@jellyfin/sdk/lib/utils/api/playstate-api";
+import { getSessionApi } from "@jellyfin/sdk/lib/utils/api/session-api";
 import { getSystemApi } from "@jellyfin/sdk/lib/utils/api/system-api";
 import { getUserApi } from "@jellyfin/sdk/lib/utils/api/user-api";
 import Constants from "expo-constants";
@@ -31,7 +32,7 @@ import {
   rankPlaybackCandidates,
   type PlaybackCandidate,
 } from "../playback/PlaybackCandidateRanker";
-import { log } from "../logger";
+import { errorMessage, log } from "../logger";
 
 export type JellyfinApi = Api;
 export type ServerInfo = Pick<PublicSystemInfo, "ServerName" | "Version">;
@@ -281,6 +282,34 @@ export async function authenticateQuickConnect(
 
 export function clearAccessToken(api: JellyfinApi): void {
   api.accessToken = "";
+}
+
+/**
+ * Revokes an access token server-side (`/Sessions/Logout` via
+ * `reportSessionEnded`) and clears it from the api. Quick Connect
+ * authentication never sets `api.accessToken`, so the token to revoke is
+ * passed explicitly and applied just for the revocation call. Revocation is
+ * best-effort: a failure is logged, never thrown, and the local token is
+ * cleared regardless.
+ */
+export async function revokeAccessToken(
+  api: JellyfinApi,
+  accessToken?: string | null,
+): Promise<void> {
+  if (accessToken) {
+    api.accessToken = accessToken;
+
+    try {
+      await getSessionApi(api).reportSessionEnded();
+      log.info("jellyfin.session_revoked");
+    } catch (error) {
+      log.warn("jellyfin.session_revoke_failed", {
+        error: errorMessage(error),
+      });
+    }
+  }
+
+  clearAccessToken(api);
 }
 
 export function createClient(api: JellyfinApi, userId: string) {

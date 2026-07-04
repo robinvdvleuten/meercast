@@ -29,6 +29,7 @@ import {
   getPublicUsers,
   getServerInfo,
   pollQuickConnect,
+  revokeAccessToken,
   startQuickConnect,
 } from "../../jellyfin/client";
 import { getOrCreateJellyfinDeviceId } from "../../jellyfin/deviceId";
@@ -219,6 +220,7 @@ jest.mock("expo-video", () => ({
 jest.mock("../../jellyfin/client", () => ({
   authenticateQuickConnect: jest.fn(),
   clearAccessToken: jest.fn(),
+  revokeAccessToken: jest.fn(),
   createClient: jest.fn(),
   createJellyfinApi: jest.fn(),
   getPublicUsers: jest.fn(),
@@ -273,6 +275,7 @@ export const authenticateQuickConnectMock = jest.mocked(
   authenticateQuickConnect,
 );
 export const clearAccessTokenMock = jest.mocked(clearAccessToken);
+export const revokeAccessTokenMock = jest.mocked(revokeAccessToken);
 export const getOrCreateJellyfinDeviceIdMock = jest.mocked(
   getOrCreateJellyfinDeviceId,
 );

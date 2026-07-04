@@ -5,6 +5,7 @@ import {
   api,
   authenticateQuickConnectMock,
   clearAccessTokenMock,
+  revokeAccessTokenMock,
   createJellyfinApiMock,
   getOrCreateJellyfinDeviceIdMock,
   getPlaybackSourceMock,
@@ -328,7 +329,7 @@ it("rejects Quick Connect when the authorized user does not match the selected u
   expect(
     await screen.findByText("Quick Connect was authorized as Sam, not Alex."),
   ).toBeTruthy();
-  expect(clearAccessTokenMock).toHaveBeenCalledWith(api);
+  expect(revokeAccessTokenMock).toHaveBeenCalledWith(api, "other-token");
   expect(mockSecureStoreDeleteItemAsync).toHaveBeenCalledWith(
     "meercast.jellyfin.session",
   );
@@ -633,7 +634,7 @@ it("fails Quick Connect visibly when secure session storage cannot be written", 
   expect(
     await screen.findByText("Unable to securely store the Jellyfin session."),
   ).toBeTruthy();
-  expect(clearAccessTokenMock).toHaveBeenCalledWith(api);
+  expect(revokeAccessTokenMock).toHaveBeenCalledWith(api, "access-token");
   expect(mockRouter.replace).not.toHaveBeenCalledWith("/preview");
   expect(screen.getByText("No session")).toBeTruthy();
 });
