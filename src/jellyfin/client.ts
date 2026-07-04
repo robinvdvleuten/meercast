@@ -730,18 +730,16 @@ async function isTaggedPlaybackEligible(
   return Boolean(eligibleItem);
 }
 
-async function getRankedMeercastQueue(
-  api: JellyfinApi,
+function rankMeercastQueueItems(
+  items: readonly TaggedVideoItem[],
   {
     excludeItemId,
     excludeItemIds,
     excludeSeriesIds,
     recentSeriesIds,
     tag = "meercast",
-    userId,
-  }: RankedMeercastQueueOptions,
-): Promise<RankedMeercastCandidate[]> {
-  const items = await getTaggedVideoQueuePage(api, userId, tag);
+  }: Omit<RankedMeercastQueueOptions, "userId"> = {},
+): RankedMeercastCandidate[] {
   const excludedItemIds = new Set(
     [excludeItemId, ...(excludeItemIds ?? [])].filter((id): id is string =>
       Boolean(id),
@@ -759,6 +757,19 @@ async function getRankedMeercastQueue(
   );
 }
 
+async function getRankedMeercastQueue(
+  api: JellyfinApi,
+  { userId, ...options }: RankedMeercastQueueOptions,
+): Promise<RankedMeercastCandidate[]> {
+  const items = await getTaggedVideoQueuePage(
+    api,
+    userId,
+    options.tag ?? "meercast",
+  );
+
+  return rankMeercastQueueItems(items, options);
+}
+
 async function getMeercastStartupMedia(
   api: JellyfinApi,
   userId: string,
@@ -774,27 +785,43 @@ async function getMeercastStartupMedia(
     return toCurrentMedia(api, resumeItem);
   }
 
-  if (lastActiveItemId) {
-    const lastActiveItem = await getItemById(api, userId, lastActiveItemId);
+  // The last-active lookup and the ranked queue page are independent, so
+  // fetch them together: a stale hint no longer costs an extra round trip
+  // before the ranked fallback can start.
+  const [lastActiveItem, queueItems] = await Promise.all([
+    lastActiveItemId
+      ? getItemById(api, userId, lastActiveItemId)
+      : Promise.resolve(null),
+    getTaggedVideoQueuePage(api, userId, tag),
+  ]);
 
-    if (
-      lastActiveItem &&
-      isPartiallyWatched(lastActiveItem) &&
-      (await isTaggedPlaybackEligible(api, userId, lastActiveItem, tag))
-    ) {
-      log.info("jellyfin.startup_media_last_active_selected", {
-        itemId: lastActiveItem.Id,
-        userId,
-      });
-      return toCurrentMedia(api, lastActiveItem);
-    }
+  if (
+    lastActiveItem &&
+    isPartiallyWatched(lastActiveItem) &&
+    (await isTaggedPlaybackEligible(api, userId, lastActiveItem, tag))
+  ) {
+    log.info("jellyfin.startup_media_last_active_selected", {
+      itemId: lastActiveItem.Id,
+      userId,
+    });
+    return toCurrentMedia(api, lastActiveItem);
   }
 
   log.info("jellyfin.startup_media_ranked_fallback", {
     recentSeriesIds,
     userId,
   });
-  return getRankedCurrentMedia(api, userId, { recentSeriesIds, tag });
+
+  const rankedCandidate = rankMeercastQueueItems(queueItems, {
+    recentSeriesIds,
+    tag,
+  })[0];
+
+  if (!rankedCandidate) {
+    throw new Error("No meercast video found.");
+  }
+
+  return toResolvedCurrentMedia(api, userId, rankedCandidate.item, tag);
 }
 
 async function getRankedCurrentPlaybackSource(

@@ -1117,6 +1117,8 @@ it("uses a validated last active item from a tagged series", async () => {
       },
     ],
   });
+  // The ranked queue page is prefetched in parallel with the item lookup.
+  queueItems({ Items: [] });
   queueItems({
     Items: [
       {
@@ -1140,10 +1142,11 @@ it("uses a validated last active item from a tagged series", async () => {
     }),
   );
 
-  const [itemParams, seriesParams] = getAllParams("/Items");
+  const [itemParams, queuePageParams, seriesParams] = getAllParams("/Items");
 
   expect(itemParams.get("ids")).toBe("item-active");
   expect(itemParams.has("tags")).toBe(false);
+  expect(queuePageParams.get("tags")).toBe("meercast");
   expect(seriesParams.get("ids")).toBe("show-active");
   expect(seriesParams.get("tags")).toBe("meercast");
   expect(seriesParams.get("includeItemTypes")).toBe("Series");
