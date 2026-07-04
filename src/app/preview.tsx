@@ -155,16 +155,35 @@ export default function PreviewScreen() {
     });
 
     try {
-      const nextMedia = await client.getRankedNextMedia(current, {
-        excludeItemIds: excludedItemIds,
-        excludeSeriesIds: excludedSeriesIds,
+      let nextExcludedItemIds = excludedItemIds;
+      let nextExcludedSeriesIds = excludedSeriesIds;
+      let nextMedia = await client.getRankedNextMedia(current, {
+        excludeItemIds: nextExcludedItemIds,
+        excludeSeriesIds: nextExcludedSeriesIds,
         recentSeriesIds: queue.recentCompletedSeriesIds,
       });
 
       if (!nextMedia) {
+        // The exclusion history has exhausted the library. Wrap around:
+        // keep only the current item and series excluded and retry once, so
+        // Shuffle cycles through the library instead of dead-ending.
+        nextExcludedItemIds = [current.itemId];
+        nextExcludedSeriesIds = current.seriesId ? [current.seriesId] : [];
+        log.info("preview.shuffle_exclusions_reset", {
+          itemId: current.itemId,
+          seriesId: current.seriesId,
+        });
+        nextMedia = await client.getRankedNextMedia(current, {
+          excludeItemIds: nextExcludedItemIds,
+          excludeSeriesIds: nextExcludedSeriesIds,
+          recentSeriesIds: queue.recentCompletedSeriesIds,
+        });
+      }
+
+      if (!nextMedia) {
         log.info("preview.shuffle_empty", {
-          excludedItemCount: excludedItemIds.length,
-          excludedSeriesCount: excludedSeriesIds.length,
+          excludedItemCount: nextExcludedItemIds.length,
+          excludedSeriesCount: nextExcludedSeriesIds.length,
           itemId: current.itemId,
           seriesId: current.seriesId,
         });
@@ -172,8 +191,8 @@ export default function PreviewScreen() {
         return;
       }
 
-      setShuffleExcludedItemIds(excludedItemIds);
-      setShuffleExcludedSeriesIds(excludedSeriesIds);
+      setShuffleExcludedItemIds(nextExcludedItemIds);
+      setShuffleExcludedSeriesIds(nextExcludedSeriesIds);
       setCurrent(nextMedia);
       log.info("preview.shuffle_succeeded", {
         itemId: nextMedia.itemId,

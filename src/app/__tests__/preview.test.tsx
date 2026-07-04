@@ -204,10 +204,41 @@ it("excludes skipped preview items and series from repeated shuffles", async () 
   });
 });
 
+it("wraps shuffle exclusions and retries once when the queue is exhausted", async () => {
+  const user = userEvent.setup();
+
+  getRankedNextMediaMock
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce(nextMedia);
+
+  renderWithSession(<PreviewScreen />);
+
+  expect(await screen.findByText("Tagged Feature")).toBeTruthy();
+
+  await user.press(screen.getByRole("button", { name: "Shuffle" }));
+
+  expect(await screen.findByText("Next Feature")).toBeTruthy();
+  expect(getRankedNextMediaMock).toHaveBeenNthCalledWith(2, defaultMedia, {
+    excludeItemIds: ["item-1"],
+    excludeSeriesIds: ["show-1"],
+    recentSeriesIds: null,
+  });
+  expect(mockConsoleLog).toHaveBeenCalledWith(
+    "[meercast]",
+    "preview.shuffle_exclusions_reset",
+    expect.objectContaining({
+      itemId: "[redacted]",
+      seriesId: "[redacted]",
+    }),
+  );
+});
+
 it("keeps current media visible when shuffle finds no other media", async () => {
   const user = userEvent.setup();
 
-  getRankedNextMediaMock.mockResolvedValueOnce(null);
+  getRankedNextMediaMock
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce(null);
 
   renderWithSession(<PreviewScreen />);
 
@@ -219,6 +250,7 @@ it("keeps current media visible when shuffle finds no other media", async () => 
     await screen.findByText("No other meercast video found."),
   ).toBeTruthy();
   expect(screen.getByText("Tagged Feature")).toBeTruthy();
+  expect(getRankedNextMediaMock).toHaveBeenCalledTimes(2);
   expect(mockConsoleLog).toHaveBeenCalledWith(
     "[meercast]",
     "preview.shuffle_empty",
