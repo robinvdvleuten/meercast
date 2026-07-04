@@ -24,6 +24,7 @@ import { getMediaInfoApi } from "@jellyfin/sdk/lib/utils/api/media-info-api";
 import { getPlaystateApi } from "@jellyfin/sdk/lib/utils/api/playstate-api";
 import { getSessionApi } from "@jellyfin/sdk/lib/utils/api/session-api";
 import { getSystemApi } from "@jellyfin/sdk/lib/utils/api/system-api";
+import { getTvShowsApi } from "@jellyfin/sdk/lib/utils/api/tv-shows-api";
 import { getUserApi } from "@jellyfin/sdk/lib/utils/api/user-api";
 import Constants from "expo-constants";
 
@@ -335,29 +336,76 @@ export async function revokeAccessToken(
 }
 
 export function createClient(api: JellyfinApi, userId: string) {
+  // Session-scoped series episode cache: shuffle and up-next resolution hit
+  // the same series pages repeatedly, and the cache dies with the client
+  // (a new session creates a new client). The promise is cached so
+  // concurrent callers share one request; failures are evicted so the next
+  // call retries.
+  const seriesEpisodesCache = new Map<string, Promise<TaggedVideoItem[]>>();
+
+  const fetchSeriesEpisodes: SeriesEpisodesFetcher = (seriesId) => {
+    const cachedEpisodes = seriesEpisodesCache.get(seriesId);
+
+    if (cachedEpisodes) {
+      return cachedEpisodes;
+    }
+
+    const request = getSeriesEpisodesPage(api, userId, seriesId).catch(
+      (error: unknown) => {
+        seriesEpisodesCache.delete(seriesId);
+        throw error;
+      },
+    );
+
+    seriesEpisodesCache.set(seriesId, request);
+
+    return request;
+  };
+
+  // Playback changes a series' watch state, so cached episode pages for
+  // that series are stale once playback starts or stops.
+  const invalidateSeriesEpisodes = (seriesId?: string | null) => {
+    if (seriesId) {
+      seriesEpisodesCache.delete(seriesId);
+    }
+  };
+
   return {
     getStartupMedia: (options: MeercastStartupMediaOptions = {}) =>
-      getMeercastStartupMedia(api, userId, options),
+      getMeercastStartupMedia(api, userId, options, fetchSeriesEpisodes),
     getRankedQueue: (options: Omit<RankedMeercastQueueOptions, "userId">) =>
       getRankedMeercastQueue(api, { ...options, userId }),
     getRankedCurrentMedia: (options: RankedMediaOptions = {}) =>
-      getRankedCurrentMedia(api, userId, options),
+      getRankedCurrentMedia(api, userId, options, fetchSeriesEpisodes),
     getRankedCurrentPlaybackSource: (options: RankedMediaOptions = {}) =>
-      getRankedCurrentPlaybackSource(api, userId, options),
+      getRankedCurrentPlaybackSource(api, userId, options, fetchSeriesEpisodes),
     getRankedNextMedia: (
       current: CurrentRef,
       options: RankedNextMediaOptions = {},
-    ) => getRankedNextMedia(api, userId, current, options),
+    ) => getRankedNextMedia(api, userId, current, options, fetchSeriesEpisodes),
     getRankedNextPlaybackSource: (
       current: CurrentRef,
       recentSeriesIds?: readonly string[] | null,
       tag?: string,
     ) =>
-      getRankedNextPlaybackSource(api, userId, current, recentSeriesIds, tag),
+      getRankedNextPlaybackSource(
+        api,
+        userId,
+        current,
+        recentSeriesIds,
+        tag,
+        fetchSeriesEpisodes,
+      ),
     getPlaybackSource: (media: CurrentMedia) =>
       getPlaybackSource(api, media, userId),
-    reportPlaybackStarted: (media: PlaybackSource, positionSeconds?: number) =>
-      reportPlaybackStarted(api, media, positionSeconds),
+    reportPlaybackStarted: (
+      media: PlaybackSource,
+      positionSeconds?: number,
+    ) => {
+      invalidateSeriesEpisodes(media.seriesId);
+
+      return reportPlaybackStarted(api, media, positionSeconds);
+    },
     reportPlaybackProgress: (
       media: PlaybackSource,
       positionSeconds: number,
@@ -367,7 +415,11 @@ export function createClient(api: JellyfinApi, userId: string) {
       media: PlaybackSource,
       positionSeconds: number,
       failed?: boolean,
-    ) => reportPlaybackStopped(api, media, positionSeconds, failed),
+    ) => {
+      invalidateSeriesEpisodes(media.seriesId);
+
+      return reportPlaybackStopped(api, media, positionSeconds, failed);
+    },
   };
 }
 
@@ -481,16 +533,21 @@ async function getItemById(
   return item?.Id ? toTaggedVideoItem(item) : null;
 }
 
-async function getSeriesVideoPage(
+type SeriesEpisodesFetcher = (seriesId: string) => Promise<TaggedVideoItem[]>;
+
+async function getSeriesEpisodesPage(
   api: JellyfinApi,
   userId: string,
   seriesId: string,
 ): Promise<TaggedVideoItem[]> {
-  const { data } = await getItemsApi(api).getItems({
-    ...MEERCAST_ITEM_REQUEST,
+  const { data } = await getTvShowsApi(api).getEpisodes({
+    enableImages: true,
+    enableImageTypes: PREVIEW_IMAGE_TYPES,
+    enableUserData: true,
+    fields: [ItemFields.Tags],
+    imageTypeLimit: 1,
     limit: SERIES_VIDEO_LOOKUP_LIMIT,
-    parentId: seriesId,
-    recursive: true,
+    seriesId,
     userId,
   });
 
@@ -668,16 +725,15 @@ function findNextInProgressSeriesItem(
 }
 
 async function resolveSeriesPlayableItem(
-  api: JellyfinApi,
-  userId: string,
   item: TaggedVideoItem,
   tag: string,
+  fetchSeriesEpisodes: SeriesEpisodesFetcher,
 ): Promise<TaggedVideoItem> {
   if (!item.Id || !item.SeriesId) {
     return item;
   }
 
-  const seriesItems = await getSeriesVideoPage(api, userId, item.SeriesId);
+  const seriesItems = await fetchSeriesEpisodes(item.SeriesId);
 
   if (!seriesItems.some((seriesItem) => seriesItem.Id === item.Id)) {
     return item;
@@ -704,13 +760,13 @@ async function resolveSeriesPlayableItem(
 
 async function toResolvedCurrentMedia(
   api: JellyfinApi,
-  userId: string,
   item: TaggedVideoItem,
   tag: string,
+  fetchSeriesEpisodes: SeriesEpisodesFetcher,
 ): Promise<CurrentMedia> {
   return toCurrentMedia(
     api,
-    await resolveSeriesPlayableItem(api, userId, item, tag),
+    await resolveSeriesPlayableItem(item, tag, fetchSeriesEpisodes),
   );
 }
 
@@ -778,6 +834,7 @@ async function getMeercastStartupMedia(
     recentSeriesIds,
     tag = "meercast",
   }: MeercastStartupMediaOptions = {},
+  fetchSeriesEpisodes: SeriesEpisodesFetcher,
 ): Promise<CurrentMedia> {
   const resumeItem = await findFirstResumableTaggedVideo(api, userId, tag);
 
@@ -821,15 +878,26 @@ async function getMeercastStartupMedia(
     throw new Error("No meercast video found.");
   }
 
-  return toResolvedCurrentMedia(api, userId, rankedCandidate.item, tag);
+  return toResolvedCurrentMedia(
+    api,
+    rankedCandidate.item,
+    tag,
+    fetchSeriesEpisodes,
+  );
 }
 
 async function getRankedCurrentPlaybackSource(
   api: JellyfinApi,
   userId: string,
   options: RankedMediaOptions = {},
+  fetchSeriesEpisodes: SeriesEpisodesFetcher,
 ): Promise<PlaybackSource> {
-  const media = await getRankedCurrentMedia(api, userId, options);
+  const media = await getRankedCurrentMedia(
+    api,
+    userId,
+    options,
+    fetchSeriesEpisodes,
+  );
 
   return getPlaybackSource(api, media, userId);
 }
@@ -838,6 +906,7 @@ async function getRankedCurrentMedia(
   api: JellyfinApi,
   userId: string,
   { recentSeriesIds, tag = "meercast" }: RankedMediaOptions = {},
+  fetchSeriesEpisodes: SeriesEpisodesFetcher,
 ): Promise<CurrentMedia> {
   const rankedCandidates = await getRankedMeercastQueue(api, {
     recentSeriesIds,
@@ -850,20 +919,32 @@ async function getRankedCurrentMedia(
     throw new Error("No meercast video found.");
   }
 
-  return toResolvedCurrentMedia(api, userId, rankedCandidate.item, tag);
+  return toResolvedCurrentMedia(
+    api,
+    rankedCandidate.item,
+    tag,
+    fetchSeriesEpisodes,
+  );
 }
 
 async function getRankedNextPlaybackSource(
   api: JellyfinApi,
   userId: string,
   current: CurrentRef,
-  recentSeriesIds?: readonly string[] | null,
+  recentSeriesIds: readonly string[] | null | undefined,
   tag = "meercast",
+  fetchSeriesEpisodes: SeriesEpisodesFetcher,
 ): Promise<PlaybackSource | null> {
-  const media = await getRankedNextMedia(api, userId, current, {
-    recentSeriesIds,
-    tag,
-  });
+  const media = await getRankedNextMedia(
+    api,
+    userId,
+    current,
+    {
+      recentSeriesIds,
+      tag,
+    },
+    fetchSeriesEpisodes,
+  );
 
   return media ? getPlaybackSource(api, media, userId) : null;
 }
@@ -878,6 +959,7 @@ async function getRankedNextMedia(
     recentSeriesIds,
     tag = "meercast",
   }: RankedNextMediaOptions = {},
+  fetchSeriesEpisodes: SeriesEpisodesFetcher,
 ): Promise<CurrentMedia | null> {
   const rankedCandidates = await getRankedMeercastQueue(api, {
     excludeItemId: current.itemId,
@@ -893,7 +975,12 @@ async function getRankedNextMedia(
     return null;
   }
 
-  return toResolvedCurrentMedia(api, userId, rankedCandidate.item, tag);
+  return toResolvedCurrentMedia(
+    api,
+    rankedCandidate.item,
+    tag,
+    fetchSeriesEpisodes,
+  );
 }
 
 function formatRuntimeLabel(runTimeTicks?: number | null): string | null {

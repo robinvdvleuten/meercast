@@ -64,7 +64,8 @@ const DEFAULT_PLAYBACK_INFO: PlaybackInfoResponse = {
 };
 
 const api = createJellyfinApi(BASE_PATH, "test-device-id");
-const client = createClient(api, "user-1");
+// Recreated per test so the client's session-scoped series cache is empty.
+let client = createClient(api, "user-1");
 const currentMedia = {
   backdropUri:
     "https://jellyfin.example.test/Items/show-1/Images/Backdrop?tag=show-backdrop-tag",
@@ -79,6 +80,7 @@ const currentMedia = {
 };
 
 let itemsQueue: ItemsResponse[] = [];
+let episodesQueue: ItemsResponse[] = [];
 let resumeQueue: ItemsResponse[] = [];
 let playbackInfoQueue: PlaybackInfoResponse[] = [];
 let quickConnectEnabled = true;
@@ -92,6 +94,12 @@ const mock = new MockAdapter(api.axiosInstance, {
 mock
   .onGet(/\/Items\?/)
   .reply(() => [200, itemsQueue.length ? itemsQueue.shift() : DEFAULT_ITEMS]);
+mock
+  .onGet(/\/Shows\/[^/]+\/Episodes/)
+  .reply(() => [
+    200,
+    episodesQueue.length ? episodesQueue.shift() : EMPTY_ITEMS,
+  ]);
 mock
   .onGet(/\/UserItems\/Resume/)
   .reply(() => [200, resumeQueue.length ? resumeQueue.shift() : EMPTY_ITEMS]);
@@ -133,6 +141,10 @@ mock
 
 function queueItems(data: ItemsResponse) {
   itemsQueue.push(data);
+}
+
+function queueEpisodes(data: ItemsResponse) {
+  episodesQueue.push(data);
 }
 
 function queueResume(data: ItemsResponse) {
@@ -204,7 +216,9 @@ beforeEach(() => {
     .spyOn(console, "log")
     .mockImplementation(() => undefined);
   api.accessToken = "token";
+  client = createClient(api, "user-1");
   itemsQueue = [];
+  episodesQueue = [];
   resumeQueue = [];
   playbackInfoQueue = [];
   quickConnectEnabled = true;
@@ -741,7 +755,7 @@ it("resolves a ranked series candidate to that series' next playable episode", a
       },
     ],
   });
-  queueItems({
+  queueEpisodes({
     Items: [
       {
         Id: "item-1",
@@ -780,11 +794,18 @@ it("resolves a ranked series candidate to that series' next playable episode", a
     }),
   );
 
-  const [, seriesParams] = getAllParams("/Items");
+  const episodesRequest = mock.history.get.find(
+    (request) => pathnameOf(request) === "/Shows/show-progress/Episodes",
+  );
 
-  expect(seriesParams.get("parentId")).toBe("show-progress");
-  expect(seriesParams.get("recursive")).toBe("true");
-  expect(seriesParams.get("enableUserData")).toBe("true");
+  expect(episodesRequest?.url).toBeDefined();
+
+  const episodesParams = new URL(episodesRequest?.url ?? "", BASE_PATH)
+    .searchParams;
+
+  expect(episodesParams.get("seriesId")).toBeNull();
+  expect(episodesParams.get("enableUserData")).toBe("true");
+  expect(episodesParams.get("fields")?.split(",")).toContain("Tags");
 });
 
 it("resolves an in-progress series to the first unplayed episode after progress", async () => {
@@ -804,7 +825,7 @@ it("resolves an in-progress series to the first unplayed episode after progress"
       },
     ],
   });
-  queueItems({
+  queueEpisodes({
     Items: [
       {
         Id: "item-1",
@@ -856,6 +877,59 @@ it("resolves an in-progress series to the first unplayed episode after progress"
     }),
   );
 });
+
+it("caches series episode pages per client and invalidates on playback stop", async () => {
+  const rankedQueuePage: ItemsResponse = {
+    Items: [
+      {
+        Id: "item-1",
+        Name: "Episode 1",
+        SeriesId: "show-progress",
+        SeriesName: "Progress Show",
+        Type: "Episode",
+      },
+    ],
+  };
+
+  queueItems(rankedQueuePage);
+  queueItems(rankedQueuePage);
+  queueItems(rankedQueuePage);
+
+  function countEpisodesRequests() {
+    return mock.history.get.filter(
+      (request) => pathnameOf(request) === "/Shows/show-progress/Episodes",
+    ).length;
+  }
+
+  await client.getRankedNextMedia({ itemId: "other", seriesId: "other-show" });
+  await client.getRankedNextMedia({ itemId: "other", seriesId: "other-show" });
+
+  expect(countEpisodesRequests()).toBe(1);
+
+  await client.reportPlaybackStopped(
+    {
+      ...defaultPlaybackSourceForSeries("show-progress"),
+    },
+    42,
+  );
+  await client.getRankedNextMedia({ itemId: "other", seriesId: "other-show" });
+
+  expect(countEpisodesRequests()).toBe(2);
+});
+
+function defaultPlaybackSourceForSeries(seriesId: string) {
+  return {
+    ...currentMedia,
+    audioTracks: [],
+    contentType: "hls" as const,
+    mediaSourceId: "media-source-1",
+    playMethod: "Transcode" as const,
+    playSessionId: "play-session-1",
+    seriesId,
+    subtitleTracks: [],
+    uri: "https://jellyfin.example.test/videos/item-1/master.m3u8",
+  };
+}
 
 it("ranks next candidates even when the current item is not in the queue page", async () => {
   queueItems({
