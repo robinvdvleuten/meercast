@@ -133,7 +133,6 @@ function PlaybackPlayer({
     itemId: media.itemId,
     status: "loading",
   });
-  const [focusedControl, setFocusedControl] = useState<string | null>(null);
   const [nextMediaState, setNextMediaState] = useState<NextMediaState>({
     sourceItemId: media.itemId,
     status: "empty",
@@ -361,14 +360,6 @@ function PlaybackPlayer({
           accessibilityRole="button"
           focusable
           hasTVPreferredFocus
-          onBlur={() => {
-            setFocusedControl(
-              focusedControl === "up-next" ? null : focusedControl,
-            );
-          }}
-          onFocus={() => {
-            setFocusedControl("up-next");
-          }}
           onPress={() => {
             log.info("play.up_next_pressed", {
               itemId: nextMedia.itemId,
@@ -377,9 +368,9 @@ function PlaybackPlayer({
             });
             playNext(nextMedia);
           }}
-          style={({ pressed }) => [
+          style={({ focused, pressed }) => [
             styles.upNextTile,
-            focusedControl === "up-next" ? styles.focusedControl : null,
+            focused ? styles.focusedControl : null,
             pressed ? styles.pressed : null,
           ]}
         >

@@ -5,12 +5,12 @@ import {
   ActivityIndicator,
   Image,
   ImageBackground,
-  Pressable,
   Text,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { FocusableButton } from "../components/FocusableButton";
 import { useMedia } from "../context/media";
 import { useSession } from "../context/session";
 import { useJellyfinClient } from "../hooks/useJellyfinClient";
@@ -36,7 +36,6 @@ export default function PreviewScreen() {
   } = useSession();
   const client = useJellyfinClient();
   const currentItemId = current?.itemId;
-  const [focusedControl, setFocusedControl] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [shuffleExcludedItemIds, setShuffleExcludedItemIds] = useState<
     string[]
@@ -246,18 +245,9 @@ export default function PreviewScreen() {
 
       <View style={styles.actions}>
         {current ? (
-          <Pressable
-            accessibilityRole="button"
-            focusable
+          <FocusableButton
             hasTVPreferredFocus
-            onBlur={() => {
-              setFocusedControl((currentFocus) =>
-                currentFocus === "play" ? null : currentFocus,
-              );
-            }}
-            onFocus={() => {
-              setFocusedControl("play");
-            }}
+            label={playButtonLabel}
             onPress={() => {
               log.info("preview.play_pressed", {
                 itemId: current.itemId,
@@ -265,82 +255,30 @@ export default function PreviewScreen() {
               });
               router.push(PLAY_ROUTE);
             }}
-            style={({ pressed }) => [
-              styles.primaryButton,
-              focusedControl === "play" ? styles.focusedControl : null,
-              pressed ? styles.pressed : null,
-            ]}
-          >
-            <Text style={styles.primaryButtonText}>{playButtonLabel}</Text>
-          </Pressable>
+          />
         ) : null}
 
         {current && client ? (
-          <Pressable
-            accessibilityRole="button"
+          <FocusableButton
             accessibilityState={{ disabled: isShuffling }}
             disabled={isShuffling}
-            focusable
-            onBlur={() => {
-              setFocusedControl((currentFocus) =>
-                currentFocus === "shuffle" ? null : currentFocus,
-              );
-            }}
-            onFocus={() => {
-              setFocusedControl("shuffle");
-            }}
+            label={shuffleButtonLabel}
             onPress={shuffleMedia}
-            style={({ pressed }) => [
-              styles.secondaryButton,
-              focusedControl === "shuffle" ? styles.focusedControl : null,
-              pressed ? styles.pressed : null,
-            ]}
-          >
-            <Text style={styles.secondaryButtonText}>{shuffleButtonLabel}</Text>
-          </Pressable>
+            variant="secondary"
+          />
         ) : null}
 
-        <Pressable
-          accessibilityRole="button"
-          focusable
-          onBlur={() => {
-            setFocusedControl((currentFocus) =>
-              currentFocus === "switch-user" ? null : currentFocus,
-            );
-          }}
-          onFocus={() => {
-            setFocusedControl("switch-user");
-          }}
+        <FocusableButton
+          label="Switch user"
           onPress={switchUser}
-          style={({ pressed }) => [
-            styles.secondaryButton,
-            focusedControl === "switch-user" ? styles.focusedControl : null,
-            pressed ? styles.pressed : null,
-          ]}
-        >
-          <Text style={styles.secondaryButtonText}>Switch user</Text>
-        </Pressable>
+          variant="secondary"
+        />
 
-        <Pressable
-          accessibilityRole="button"
-          focusable
-          onBlur={() => {
-            setFocusedControl((currentFocus) =>
-              currentFocus === "change-server" ? null : currentFocus,
-            );
-          }}
-          onFocus={() => {
-            setFocusedControl("change-server");
-          }}
+        <FocusableButton
+          label="Change server"
           onPress={changeServer}
-          style={({ pressed }) => [
-            styles.secondaryButton,
-            focusedControl === "change-server" ? styles.focusedControl : null,
-            pressed ? styles.pressed : null,
-          ]}
-        >
-          <Text style={styles.secondaryButtonText}>Change server</Text>
-        </Pressable>
+          variant="secondary"
+        />
       </View>
       <StatusBar style="light" />
     </View>

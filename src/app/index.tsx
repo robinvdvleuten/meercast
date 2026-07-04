@@ -1,6 +1,6 @@
 import { StatusBar } from "expo-status-bar";
 import { Redirect, useRouter } from "expo-router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -10,6 +10,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { FocusableButton } from "../components/FocusableButton";
 import { ServerUrlInput } from "../components/ServerUrlInput";
 import { useSession } from "../context/session";
 import { useStyles } from "../styles";
@@ -37,7 +38,6 @@ export default function HomeScreen() {
     onAuthenticated: showPreview,
   });
   const { connectToServer: connectToServerAction } = actions;
-  const [focusedControl, setFocusedControl] = useState<string | null>(null);
   const canEditServer =
     state.status === "editingServer" || state.status === "failed";
   const serverUrlDraftRef = useRef(state.serverUrl);
@@ -138,8 +138,6 @@ export default function HomeScreen() {
                 <View style={styles.userList}>
                   {state.connectedServer.users.map((user, index) => {
                     const isSelected = state.selectedUser?.Id === user.Id;
-                    const focusId = `user-${user.Id ?? user.Name ?? index}`;
-                    const isFocused = focusedControl === focusId;
                     const isSavedUser = savedUsers.some(
                       (savedUser) => savedUser.Id === user.Id,
                     );
@@ -154,21 +152,13 @@ export default function HomeScreen() {
                           state.status === "serverReady" && index === 0
                         }
                         key={user.Id ?? user.Name}
-                        onBlur={() => {
-                          setFocusedControl((currentFocus) =>
-                            currentFocus === focusId ? null : currentFocus,
-                          );
-                        }}
-                        onFocus={() => {
-                          setFocusedControl(focusId);
-                        }}
                         onPress={() => {
                           actions.selectUser(user);
                         }}
-                        style={({ pressed }) => [
+                        style={({ focused, pressed }) => [
                           styles.userRow,
                           isSelected ? styles.selectedUserRow : null,
-                          isFocused ? styles.focusedControl : null,
+                          focused ? styles.focusedControl : null,
                           pressed ? styles.pressed : null,
                         ]}
                       >
@@ -246,78 +236,30 @@ export default function HomeScreen() {
 
           <View style={styles.actions}>
             {state.status === "editingServer" || state.status === "failed" ? (
-              <Pressable
-                accessibilityRole="button"
-                focusable
+              <FocusableButton
                 hasTVPreferredFocus
-                onBlur={() => {
-                  setFocusedControl((currentFocus) =>
-                    currentFocus === "connect" ? null : currentFocus,
-                  );
-                }}
-                onFocus={() => {
-                  setFocusedControl("connect");
-                }}
+                label="Connect"
                 onPress={connectToServer}
-                style={({ pressed }) => [
-                  styles.primaryButton,
-                  focusedControl === "connect" ? styles.focusedControl : null,
-                  pressed ? styles.pressed : null,
-                ]}
-              >
-                <Text style={styles.primaryButtonText}>Connect</Text>
-              </Pressable>
+              />
             ) : null}
 
             {state.status === "quickConnectPending" ? (
-              <Pressable
-                accessibilityRole="button"
-                focusable
+              <FocusableButton
                 hasTVPreferredFocus
-                onBlur={() => {
-                  setFocusedControl((currentFocus) =>
-                    currentFocus === "cancel" ? null : currentFocus,
-                  );
-                }}
-                onFocus={() => {
-                  setFocusedControl("cancel");
-                }}
+                label="Cancel"
                 onPress={actions.cancelQuickConnect}
-                style={({ pressed }) => [
-                  styles.secondaryButton,
-                  focusedControl === "cancel" ? styles.focusedControl : null,
-                  pressed ? styles.pressed : null,
-                ]}
-              >
-                <Text style={styles.secondaryButtonText}>Cancel</Text>
-              </Pressable>
+                variant="secondary"
+              />
             ) : null}
 
             {state.status === "serverReady" ||
             state.status === "authenticated" ||
             state.status === "failed" ? (
-              <Pressable
-                accessibilityRole="button"
-                focusable
-                onBlur={() => {
-                  setFocusedControl((currentFocus) =>
-                    currentFocus === "change-server" ? null : currentFocus,
-                  );
-                }}
-                onFocus={() => {
-                  setFocusedControl("change-server");
-                }}
+              <FocusableButton
+                label="Change server"
                 onPress={actions.editServer}
-                style={({ pressed }) => [
-                  styles.secondaryButton,
-                  focusedControl === "change-server"
-                    ? styles.focusedControl
-                    : null,
-                  pressed ? styles.pressed : null,
-                ]}
-              >
-                <Text style={styles.secondaryButtonText}>Change server</Text>
-              </Pressable>
+                variant="secondary"
+              />
             ) : null}
           </View>
         </View>
