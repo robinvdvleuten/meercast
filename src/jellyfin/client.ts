@@ -358,6 +358,7 @@ function toPlaybackCandidate(
     episodeIndex: item.IndexNumber,
     lastPlayedDate: userData?.LastPlayedDate,
     playbackPositionTicks: userData?.PlaybackPositionTicks,
+    played: userData?.Played,
     seasonIndex: item.ParentIndexNumber,
     seriesId: item.SeriesId,
     sequenceTags: (item.Tags ?? []).filter(
