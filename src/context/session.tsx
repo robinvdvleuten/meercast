@@ -8,53 +8,38 @@ import {
   useRef,
   useState,
 } from "react";
-import * as SecureStore from "expo-secure-store";
-import * as v from "valibot";
 
 import { createJellyfinApi, type JellyfinApi } from "../jellyfin/client";
 import { getOrCreateJellyfinDeviceId } from "../jellyfin/deviceId";
 import { errorMessage, log } from "../logger";
+import {
+  createSessionStorage,
+  EMPTY_QUEUE,
+  type JellyfinQueue,
+  type JellyfinSessionUser,
+  normalizeQueue,
+  PERSISTED_SESSION_SCHEMA_VERSION,
+  type PersistedJellyfinSessionStore,
+  type PersistedJellyfinUserSession,
+  SECURE_STORE_UNAVAILABLE_MESSAGE,
+} from "./sessionStore";
 
-const SESSION_STORAGE_KEY = "meercast.jellyfin.session";
-const SECURE_STORE_UNAVAILABLE_MESSAGE =
-  "Secure session storage is not available on this device.";
+export {
+  PERSISTED_SESSION_SCHEMA_VERSION,
+  type JellyfinQueue,
+  type JellyfinSessionUser,
+  type PersistedJellyfinSessionStore,
+  type PersistedJellyfinUserSession,
+} from "./sessionStore";
+
 const SESSION_RESTORE_ERROR_MESSAGE =
   "Unable to restore the saved Jellyfin session.";
 const SESSION_SAVE_ERROR_MESSAGE =
   "Unable to securely store the Jellyfin session.";
-export const PERSISTED_SESSION_SCHEMA_VERSION = 1;
-
-export type JellyfinSessionUser = {
-  Id: string;
-  Name?: string | null;
-};
 
 export type JellyfinSession = {
   api: JellyfinApi;
   user: JellyfinSessionUser;
-};
-
-export type JellyfinQueue = {
-  lastActiveItemId?: string | null;
-  lastActiveSeriesId?: string | null;
-  lastActiveUpdatedAt?: string | null;
-  lastCompletedItemId?: string | null;
-  lastCompletedSeriesId?: string | null;
-  recentCompletedSeriesIds?: string[] | null;
-  updatedAt?: string | null;
-};
-
-export type PersistedJellyfinUserSession = {
-  accessToken: string;
-  queue: JellyfinQueue;
-  user: JellyfinSessionUser;
-};
-
-export type PersistedJellyfinSessionStore = {
-  activeUserId: string | null;
-  schemaVersion: number;
-  serverUrl: string;
-  users: Record<string, PersistedJellyfinUserSession>;
 };
 
 type SessionStatus = "loading" | "ready";
@@ -92,183 +77,6 @@ type SessionProviderProps = PropsWithChildren<{
 }>;
 
 const SessionContext = createContext<SessionContextValue | null>(null);
-const EMPTY_QUEUE: JellyfinQueue = {
-  lastActiveItemId: null,
-  lastActiveSeriesId: null,
-  lastActiveUpdatedAt: null,
-  lastCompletedItemId: null,
-  lastCompletedSeriesId: null,
-  recentCompletedSeriesIds: null,
-  updatedAt: null,
-};
-
-function normalizeRecentCompletedSeriesIds(
-  queue: JellyfinQueue,
-): string[] | null {
-  if (queue.recentCompletedSeriesIds) {
-    return queue.recentCompletedSeriesIds;
-  }
-
-  // Seed the history from the legacy single-series field so existing users
-  // start with a one-deep window instead of none after upgrading.
-  return queue.lastCompletedSeriesId ? [queue.lastCompletedSeriesId] : null;
-}
-
-function normalizeQueue(queue: JellyfinQueue): JellyfinQueue {
-  return {
-    lastActiveItemId: queue.lastActiveItemId ?? null,
-    lastActiveSeriesId: queue.lastActiveSeriesId ?? null,
-    lastActiveUpdatedAt: queue.lastActiveUpdatedAt ?? null,
-    lastCompletedItemId: queue.lastCompletedItemId ?? null,
-    lastCompletedSeriesId: queue.lastCompletedSeriesId ?? null,
-    recentCompletedSeriesIds: normalizeRecentCompletedSeriesIds(queue),
-    updatedAt: queue.updatedAt ?? null,
-  };
-}
-
-const NonEmptyStringSchema = v.pipe(v.string(), v.minLength(1));
-const NullableStringSchema = v.optional(v.nullable(v.string()));
-
-const JellyfinSessionUserSchema = v.object({
-  Id: NonEmptyStringSchema,
-  Name: NullableStringSchema,
-});
-
-const JellyfinQueueSchema = v.object({
-  lastActiveItemId: NullableStringSchema,
-  lastActiveSeriesId: NullableStringSchema,
-  lastActiveUpdatedAt: NullableStringSchema,
-  lastCompletedItemId: NullableStringSchema,
-  lastCompletedSeriesId: NullableStringSchema,
-  recentCompletedSeriesIds: v.optional(v.nullable(v.array(v.string()))),
-  updatedAt: NullableStringSchema,
-});
-
-const PersistedJellyfinUserSessionSchema = v.object({
-  accessToken: NonEmptyStringSchema,
-  queue: JellyfinQueueSchema,
-  user: JellyfinSessionUserSchema,
-});
-
-const PersistedJellyfinSessionStorePayloadSchema = v.pipe(
-  v.object({
-    activeUserId: v.nullable(v.string()),
-    schemaVersion: v.optional(v.number()),
-    serverUrl: NonEmptyStringSchema,
-    users: v.record(NonEmptyStringSchema, PersistedJellyfinUserSessionSchema),
-  }),
-  v.check(
-    (store) =>
-      Object.entries(store.users).every(
-        ([userId, userSession]) => userSession.user.Id === userId,
-      ),
-    "Persisted user map key must match the user id.",
-  ),
-);
-type PersistedJellyfinSessionStorePayload = v.InferOutput<
-  typeof PersistedJellyfinSessionStorePayloadSchema
->;
-
-type MigrationResult = {
-  fromVersion: number;
-  migrated: boolean;
-  store: PersistedJellyfinSessionStore;
-};
-type SessionStoreMigration = (
-  store: PersistedJellyfinSessionStorePayload,
-) => PersistedJellyfinSessionStorePayload;
-
-function emptyPersistedQueue(): JellyfinQueue {
-  return { ...EMPTY_QUEUE };
-}
-
-function storeSchemaVersion(
-  store: PersistedJellyfinSessionStorePayload,
-): number | null {
-  if (store.schemaVersion === undefined) {
-    return 0;
-  }
-
-  if (
-    !Number.isInteger(store.schemaVersion) ||
-    store.schemaVersion < 0 ||
-    store.schemaVersion > PERSISTED_SESSION_SCHEMA_VERSION
-  ) {
-    return null;
-  }
-
-  return store.schemaVersion;
-}
-
-const PERSISTED_SESSION_MIGRATIONS: Record<number, SessionStoreMigration> = {
-  0: (store) => ({
-    ...store,
-    schemaVersion: 1,
-    users: Object.fromEntries(
-      Object.entries(store.users).map(([userId, userSession]) => [
-        userId,
-        {
-          ...userSession,
-          queue: emptyPersistedQueue(),
-        },
-      ]),
-    ),
-  }),
-};
-
-function migrateSessionStore(
-  store: PersistedJellyfinSessionStorePayload,
-): MigrationResult | null {
-  const fromVersion = storeSchemaVersion(store);
-
-  if (fromVersion === null) {
-    return null;
-  }
-
-  let currentVersion = fromVersion;
-  let migrated = false;
-  let migratedStore = store;
-
-  while (currentVersion < PERSISTED_SESSION_SCHEMA_VERSION) {
-    const migration = PERSISTED_SESSION_MIGRATIONS[currentVersion];
-
-    if (!migration) {
-      return null;
-    }
-
-    migratedStore = migration(migratedStore);
-
-    const nextVersion = storeSchemaVersion(migratedStore);
-
-    if (nextVersion === null || nextVersion <= currentVersion) {
-      return null;
-    }
-
-    currentVersion = nextVersion;
-    migrated = true;
-  }
-
-  return {
-    fromVersion,
-    migrated,
-    store: migratedStore as PersistedJellyfinSessionStore,
-  };
-}
-
-function parsePersistedSessionStore(
-  parsedSession: unknown,
-): MigrationResult | null {
-  const validation = v.safeParse(
-    PersistedJellyfinSessionStorePayloadSchema,
-    parsedSession,
-  );
-
-  if (!validation.success) {
-    return null;
-  }
-
-  return migrateSessionStore(validation.output);
-}
 
 function createSession(
   serverUrl: string,
@@ -291,16 +99,13 @@ function getActiveUserSession(
   return store.activeUserId ? (store.users[store.activeUserId] ?? null) : null;
 }
 
-async function isSecureStoreAvailable(): Promise<boolean> {
-  return SecureStore.isAvailableAsync();
-}
-
 export function SessionProvider({
   children,
   initialQueue = EMPTY_QUEUE,
   initialSession = null,
   initialStatus = "loading",
 }: SessionProviderProps) {
+  const [storage] = useState(createSessionStorage);
   const [session, setSessionState] = useState<JellyfinSession | null>(
     initialSession,
   );
@@ -313,7 +118,6 @@ export function SessionProvider({
   const [restoreError, setRestoreError] = useState<string | null>(null);
   const [savedServerUrl, setSavedServerUrl] = useState<string | null>(null);
   const [savedUsers, setSavedUsers] = useState<SavedUser[]>([]);
-  const isSecureStoreAvailableRef = useRef(false);
   const persistedStoreRef = useRef<PersistedJellyfinSessionStore | null>(null);
 
   const publishPersistedStore = useCallback(
@@ -335,10 +139,7 @@ export function SessionProvider({
   const writePersistedStore = useCallback(
     async (store: PersistedJellyfinSessionStore) => {
       try {
-        await SecureStore.setItemAsync(
-          SESSION_STORAGE_KEY,
-          JSON.stringify(store),
-        );
+        await storage.save(store);
       } catch (error) {
         setRestoreError(SESSION_SAVE_ERROR_MESSAGE);
         log.error("session.store_write_failed", {
@@ -351,36 +152,28 @@ export function SessionProvider({
       setRestoreError(null);
       publishPersistedStore(store);
     },
-    [publishPersistedStore],
+    [publishPersistedStore, storage],
   );
 
   const requireSecureStore = useCallback(async () => {
-    if (isSecureStoreAvailableRef.current) {
-      return;
-    }
-
-    const isAvailable = await isSecureStoreAvailable();
-
-    isSecureStoreAvailableRef.current = isAvailable;
-
-    if (!isAvailable) {
+    try {
+      await storage.require();
+    } catch (error) {
       setRestoreError(SECURE_STORE_UNAVAILABLE_MESSAGE);
-      throw new Error(SECURE_STORE_UNAVAILABLE_MESSAGE);
+      throw error;
     }
-  }, []);
+  }, [storage]);
 
   useEffect(() => {
     let isCurrent = true;
 
     async function restoreSession() {
       try {
-        const isAvailable = await isSecureStoreAvailable();
+        const isAvailable = await storage.isAvailable();
 
         if (!isCurrent) {
           return;
         }
-
-        isSecureStoreAvailableRef.current = isAvailable;
 
         if (!isAvailable) {
           log.warn("session.secure_store_unavailable");
@@ -389,58 +182,24 @@ export function SessionProvider({
           return;
         }
 
-        const storedSession =
-          await SecureStore.getItemAsync(SESSION_STORAGE_KEY);
+        const loadResult = await storage.load();
 
         if (!isCurrent) {
           return;
         }
 
-        if (!storedSession) {
+        if (loadResult.status === "empty") {
           log.info("session.restore_empty");
           setStatus("ready");
           return;
         }
 
-        let parsedSession: unknown;
-
-        try {
-          parsedSession = JSON.parse(storedSession);
-        } catch {
-          await SecureStore.deleteItemAsync(SESSION_STORAGE_KEY);
-          log.warn("session.restore_invalid_json_deleted");
-
-          if (isCurrent) {
-            setStatus("ready");
-          }
+        if (loadResult.status === "invalid") {
+          setStatus("ready");
           return;
         }
 
-        const migration = parsePersistedSessionStore(parsedSession);
-
-        if (!migration) {
-          await SecureStore.deleteItemAsync(SESSION_STORAGE_KEY);
-          log.warn("session.restore_invalid_store_deleted");
-
-          if (isCurrent) {
-            setStatus("ready");
-          }
-          return;
-        }
-
-        const { fromVersion, migrated, store } = migration;
-
-        if (migrated) {
-          await SecureStore.setItemAsync(
-            SESSION_STORAGE_KEY,
-            JSON.stringify(store),
-          );
-          log.info("session.store_migrated", {
-            fromVersion,
-            savedUserCount: Object.keys(store.users).length,
-            toVersion: PERSISTED_SESSION_SCHEMA_VERSION,
-          });
-        }
+        const { store } = loadResult;
 
         publishPersistedStore(store);
 
@@ -479,7 +238,7 @@ export function SessionProvider({
     }
 
     if (initialSession) {
-      isSecureStoreAvailableRef.current = true;
+      storage.assumeAvailable();
       return () => {
         isCurrent = false;
       };
@@ -490,7 +249,7 @@ export function SessionProvider({
     return () => {
       isCurrent = false;
     };
-  }, [initialSession, publishPersistedStore]);
+  }, [initialSession, publishPersistedStore, storage]);
 
   const saveAuthenticatedSession = useCallback(
     async ({ accessToken, serverUrl, user }: SaveAuthenticatedSessionInput) => {
@@ -565,16 +324,10 @@ export function SessionProvider({
       return;
     }
 
-    if (!isSecureStoreAvailableRef.current) {
-      const isAvailable = await isSecureStoreAvailable();
-
-      isSecureStoreAvailableRef.current = isAvailable;
-
-      if (!isAvailable) {
-        setRestoreError(SECURE_STORE_UNAVAILABLE_MESSAGE);
-        log.warn("session.clear_active_secure_store_unavailable");
-        return;
-      }
+    if (!(await storage.isAvailable())) {
+      setRestoreError(SECURE_STORE_UNAVAILABLE_MESSAGE);
+      log.warn("session.clear_active_secure_store_unavailable");
+      return;
     }
 
     await writePersistedStore({
@@ -584,32 +337,26 @@ export function SessionProvider({
     log.info("session.cleared_active", {
       savedUserCount: Object.keys(store.users).length,
     });
-  }, [writePersistedStore]);
+  }, [storage, writePersistedStore]);
 
   const clearAllSessions = useCallback(async () => {
     setSessionState(null);
     setQueueState(EMPTY_QUEUE);
     publishPersistedStore(null);
 
-    if (!isSecureStoreAvailableRef.current) {
-      const isAvailable = await isSecureStoreAvailable();
-
-      isSecureStoreAvailableRef.current = isAvailable;
-
-      if (!isAvailable) {
-        log.warn("session.clear_all_secure_store_unavailable");
-        return;
-      }
+    if (!(await storage.isAvailable())) {
+      log.warn("session.clear_all_secure_store_unavailable");
+      return;
     }
 
     try {
-      await SecureStore.deleteItemAsync(SESSION_STORAGE_KEY);
+      await storage.clear();
       log.info("session.cleared_all");
     } catch {
       setRestoreError(SESSION_RESTORE_ERROR_MESSAGE);
       log.error("session.clear_all_failed");
     }
-  }, [publishPersistedStore]);
+  }, [publishPersistedStore, storage]);
 
   const updateQueue = useCallback(
     async (nextQueue: JellyfinQueue) => {

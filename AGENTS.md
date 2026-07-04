@@ -40,7 +40,7 @@ This is a small Expo Router React Native app using Expo SDK 56, React 19.2, and 
 - `src/app/` contains Expo Router route files only. Do not put shared components, context, styles, helpers, or other non-route modules under `src/app`; Expo Router will treat them as routes and warn if they lack a default screen export.
 - `src/app/__tests__/` contains tests for app route components. Keep tests in a sibling `__tests__` directory next to the code they exercise.
 - `src/components/` contains shared React components.
-- `src/context/` contains shared React context providers and hooks.
+- `src/context/` contains shared React context providers and hooks. `src/context/sessionStore.ts` is the React-free session persistence module: it owns the persisted-store types, `valibot` schemas, versioned migrations, and all SecureStore IO behind a `createSessionStorage()` instance (availability probing caches only positive results). `src/context/session.tsx` consumes it and keeps only React state and orchestration; it re-exports the persisted types for consumers.
 - `src/theme.ts` owns the responsive design system. `useTheme()` classifies the device as `phone`/`tablet`/`tv` from `useWindowDimensions()` (by the smaller edge so the class is stable across rotation) plus `Platform.isTV`, then returns scaled `colors`/`space`/`radius`/`font` tokens and layout metrics. It also exports `avatarColor`/`avatarInitials` helpers. Device-dependent layout (font sizes, spacing, max widths, `previewCard` direction) is derived from these tokens; do not hard-code raw pixel sizes in screens.
 - `src/styles.ts` exposes shared route styles through the `useStyles()` hook (memoised per device class), not a static export. It builds the `StyleSheet` from the current `useTheme()` tokens, so components must call `const styles = useStyles()` during render rather than importing a module-level `styles` object.
 - `src/hooks/` contains shared React hooks. `src/hooks/useServerSetup.ts` owns the server setup state machine and Quick Connect polling.
@@ -73,7 +73,7 @@ Authentication is persisted with Expo SecureStore as a server-scoped multi-user 
 4. Keep runtime `session` auth-only for the active user: `{ api, user }`.
 5. Store lightweight queue context per saved user.
 6. Do not persist current media, full queues, playback URLs, or playback state.
-7. Do not add backwards compatibility or migrations for old persisted session shapes unless explicitly requested. Versioned migrations in `src/context/session.tsx` are the explicit exception for invalidating stale lightweight queue context while preserving auth.
+7. Do not add backwards compatibility or migrations for old persisted session shapes unless explicitly requested. Versioned migrations in `src/context/sessionStore.ts` are the explicit exception for invalidating stale lightweight queue context while preserving auth.
 
 The restored payload is validated with a `valibot` schema (`PersistedJellyfinSessionStorePayloadSchema`) rather than hand-rolled type guards. The schema enforces a non-empty `serverUrl` and `accessToken`, nullable `activeUserId`, lightweight nullable queue fields, and the cross-field invariant that each `users` map key equals its `userSession.user.Id`. On corrupt JSON, invalid shape, impossible user-map invariants, or unsupported future `schemaVersion`, the stored key is deleted and the app lands on "No session". Valid legacy unversioned stores are treated as schema version 0 and migrated to `PERSISTED_SESSION_SCHEMA_VERSION` 1. The 0 -> 1 migration preserves server URL, active user id, saved users, user access tokens, and user identities, but resets every saved user's lightweight queue context to `EMPTY_QUEUE` so stale suggestions are recomputed after the queue-ranking fix. Successful migrations are written back to SecureStore immediately before hydration and log `session.store_migrated`.
 
@@ -240,7 +240,7 @@ For Jest on Expo SDK 56, keep versions aligned with the current setup:
 
 Do not upgrade Jest to 30 without checking `jest-expo` and React Native preset compatibility first.
 
-`valibot` is the only added runtime dependency. It validates the persisted session store on restore (`src/context/session.tsx`). It is small and tree-shakeable; keep persisted-data validation behind its schema rather than reintroducing hand-rolled type guards.
+`valibot` is the only added runtime dependency. It validates the persisted session store on restore (`src/context/sessionStore.ts`). It is small and tree-shakeable; keep persisted-data validation behind its schema rather than reintroducing hand-rolled type guards.
 
 ## Editing Guidance
 
