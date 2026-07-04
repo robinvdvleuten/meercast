@@ -37,23 +37,27 @@ import { errorMessage, log } from "../logger";
 export type JellyfinApi = Api;
 export type ServerInfo = Pick<PublicSystemInfo, "ServerName" | "Version">;
 export type PublicUser = Pick<UserDto, "Id" | "Name">;
+const TAGGED_VIDEO_ITEM_KEYS = [
+  "BackdropImageTags",
+  "Id",
+  "ImageTags",
+  "IndexNumber",
+  "Name",
+  "ParentBackdropImageTags",
+  "ParentBackdropItemId",
+  "ParentIndexNumber",
+  "PremiereDate",
+  "RunTimeTicks",
+  "SeriesId",
+  "SeriesName",
+  "Tags",
+  "Type",
+  "UserData",
+] as const satisfies readonly (keyof BaseItemDto)[];
+
 export type TaggedVideoItem = Pick<
   BaseItemDto,
-  | "BackdropImageTags"
-  | "Id"
-  | "ImageTags"
-  | "IndexNumber"
-  | "Name"
-  | "ParentBackdropImageTags"
-  | "ParentBackdropItemId"
-  | "ParentIndexNumber"
-  | "PremiereDate"
-  | "RunTimeTicks"
-  | "SeriesId"
-  | "SeriesName"
-  | "Tags"
-  | "Type"
-  | "UserData"
+  (typeof TAGGED_VIDEO_ITEM_KEYS)[number]
 >;
 export type QuickConnectSession = {
   code: string;
@@ -349,24 +353,18 @@ export function createClient(api: JellyfinApi, userId: string) {
   };
 }
 
+function pick<TSource, TKey extends keyof TSource>(
+  source: TSource,
+  keys: readonly TKey[],
+): Pick<TSource, TKey> {
+  return Object.fromEntries(keys.map((key) => [key, source[key]])) as Pick<
+    TSource,
+    TKey
+  >;
+}
+
 function toTaggedVideoItem(item: BaseItemDto): TaggedVideoItem {
-  return {
-    BackdropImageTags: item.BackdropImageTags,
-    Id: item.Id,
-    ImageTags: item.ImageTags,
-    IndexNumber: item.IndexNumber,
-    Name: item.Name,
-    ParentBackdropImageTags: item.ParentBackdropImageTags,
-    ParentBackdropItemId: item.ParentBackdropItemId,
-    ParentIndexNumber: item.ParentIndexNumber,
-    PremiereDate: item.PremiereDate,
-    RunTimeTicks: item.RunTimeTicks,
-    SeriesId: item.SeriesId,
-    SeriesName: item.SeriesName,
-    Tags: item.Tags,
-    Type: item.Type,
-    UserData: item.UserData,
-  };
+  return pick(item, TAGGED_VIDEO_ITEM_KEYS);
 }
 
 function toPlaybackCandidate(
