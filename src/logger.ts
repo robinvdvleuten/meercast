@@ -33,10 +33,53 @@ export function redactId(id: string | null | undefined): string | null {
   return `${id.slice(0, 4)}...${id.slice(-2)}`;
 }
 
+const HTTP_STATUS_MESSAGES: Record<number, string> = {
+  401: "The Jellyfin session is no longer valid. Sign in again.",
+  403: "The Jellyfin server refused this request.",
+  404: "The Jellyfin server could not find the requested item.",
+};
+
+/** Reads `error.response.status` from axios-shaped errors, if present. */
+function httpStatusOf(error: unknown): number | null {
+  if (typeof error !== "object" || error === null || !("response" in error)) {
+    return null;
+  }
+
+  const response = (error as { response?: unknown }).response;
+
+  if (
+    typeof response !== "object" ||
+    response === null ||
+    !("status" in response)
+  ) {
+    return null;
+  }
+
+  const status = (response as { status?: unknown }).status;
+
+  return typeof status === "number" ? status : null;
+}
+
 export function errorMessage(
   error: unknown,
   fallback = "Unknown error",
 ): string {
+  const status = httpStatusOf(error);
+
+  if (status !== null) {
+    if (HTTP_STATUS_MESSAGES[status]) {
+      return HTTP_STATUS_MESSAGES[status];
+    }
+
+    return status >= 500
+      ? `The Jellyfin server returned an error (${status}).`
+      : `The Jellyfin server rejected the request (${status}).`;
+  }
+
+  if (typeof error === "string" && error) {
+    return error;
+  }
+
   return error instanceof Error ? error.message : fallback;
 }
 

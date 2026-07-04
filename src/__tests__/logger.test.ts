@@ -66,7 +66,7 @@ it("redacts ids, URLs, tokens, and secrets from structured details", () => {
 
 it("normalizes errors and short ids safely", () => {
   expect(errorMessage(new Error("Network down"))).toBe("Network down");
-  expect(errorMessage("plain string")).toBe("Unknown error");
+  expect(errorMessage("plain string")).toBe("plain string");
   expect(redactId("abc")).toBe("[redacted]");
   expect(redactId(null)).toBeNull();
 });
@@ -74,4 +74,35 @@ it("normalizes errors and short ids safely", () => {
 it("uses the provided fallback for non-Error values", () => {
   expect(errorMessage(new Error("Boom"), "Custom fallback")).toBe("Boom");
   expect(errorMessage(undefined, "Custom fallback")).toBe("Custom fallback");
+  expect(errorMessage("", "Custom fallback")).toBe("Custom fallback");
+});
+
+it("maps http response statuses to human-readable messages", () => {
+  function httpError(status: number) {
+    return Object.assign(new Error(`Request failed with status ${status}`), {
+      response: { status },
+    });
+  }
+
+  expect(errorMessage(httpError(401))).toBe(
+    "The Jellyfin session is no longer valid. Sign in again.",
+  );
+  expect(errorMessage(httpError(403))).toBe(
+    "The Jellyfin server refused this request.",
+  );
+  expect(errorMessage(httpError(404))).toBe(
+    "The Jellyfin server could not find the requested item.",
+  );
+  expect(errorMessage(httpError(400))).toBe(
+    "The Jellyfin server rejected the request (400).",
+  );
+  expect(errorMessage(httpError(503))).toBe(
+    "The Jellyfin server returned an error (503).",
+  );
+});
+
+it("falls through to the error message when the response has no status", () => {
+  const error = Object.assign(new Error("Network Error"), { response: {} });
+
+  expect(errorMessage(error)).toBe("Network Error");
 });
