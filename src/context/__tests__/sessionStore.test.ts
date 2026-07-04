@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as SecureStore from "expo-secure-store";
 
 import {
@@ -18,13 +19,27 @@ jest.mock("expo-secure-store", () => ({
   setItemAsync: jest.fn(),
 }));
 
+jest.mock("@react-native-async-storage/async-storage", () => ({
+  __esModule: true,
+  default: {
+    getItem: jest.fn(),
+    removeItem: jest.fn(),
+    setItem: jest.fn(),
+  },
+}));
+
 const mockDeleteItemAsync = jest.mocked(SecureStore.deleteItemAsync);
 const mockGetItemAsync = jest.mocked(SecureStore.getItemAsync);
 const mockIsAvailableAsync = jest.mocked(SecureStore.isAvailableAsync);
 const mockSetItemAsync = jest.mocked(SecureStore.setItemAsync);
+const mockAsyncGetItem = jest.mocked(AsyncStorage.getItem);
+const mockAsyncRemoveItem = jest.mocked(AsyncStorage.removeItem);
+const mockAsyncSetItem = jest.mocked(AsyncStorage.setItem);
 
 jest.spyOn(console, "log").mockImplementation(() => undefined);
 jest.spyOn(console, "warn").mockImplementation(() => undefined);
+
+const TEST_SERVER_URL = "http://jellyfin.local:8096";
 
 function persistedStore(
   overrides: Partial<PersistedJellyfinSessionStore> = {},
@@ -32,11 +47,10 @@ function persistedStore(
   return {
     activeUserId: "user-1",
     schemaVersion: PERSISTED_SESSION_SCHEMA_VERSION,
-    serverUrl: "http://jellyfin.local:8096",
+    serverUrl: TEST_SERVER_URL,
     users: {
       "user-1": {
         accessToken: "stored-token",
-        queue: { ...EMPTY_QUEUE },
         user: { Id: "user-1", Name: "Alex" },
       },
     },
@@ -50,6 +64,9 @@ beforeEach(() => {
   mockGetItemAsync.mockResolvedValue(null);
   mockIsAvailableAsync.mockResolvedValue(true);
   mockSetItemAsync.mockResolvedValue(undefined);
+  mockAsyncGetItem.mockResolvedValue(null);
+  mockAsyncRemoveItem.mockResolvedValue(undefined);
+  mockAsyncSetItem.mockResolvedValue(undefined);
 });
 
 describe("normalizeQueue", () => {
@@ -155,12 +172,52 @@ describe("createSessionStorage load", () => {
       store,
     });
     expect(mockSetItemAsync).not.toHaveBeenCalled();
+    expect(mockAsyncSetItem).not.toHaveBeenCalled();
   });
 
-  it("migrates a legacy versionless store and persists the result", async () => {
+  it("migrates a version 1 store and seeds the queue store", async () => {
+    const versionOneStore = {
+      activeUserId: "user-1",
+      schemaVersion: 1,
+      serverUrl: TEST_SERVER_URL,
+      users: {
+        "user-1": {
+          accessToken: "stored-token",
+          queue: { lastCompletedSeriesId: "show-previous" },
+          user: { Id: "user-1", Name: "Alex" },
+        },
+      },
+    };
+
+    mockGetItemAsync.mockResolvedValue(JSON.stringify(versionOneStore));
+
+    const result = await createSessionStorage().load();
+
+    expect(result).toEqual({ status: "ok", store: persistedStore() });
+    expect(mockSetItemAsync).toHaveBeenCalledTimes(1);
+
+    const [storageKey, persistedPayload] = mockSetItemAsync.mock.calls[0];
+
+    expect(storageKey).toBe("meercast.jellyfin.session");
+    expect(JSON.parse(persistedPayload)).toEqual(persistedStore());
+
+    expect(mockAsyncSetItem).toHaveBeenCalledTimes(1);
+
+    const [queueKey, queuePayload] = mockAsyncSetItem.mock.calls[0];
+
+    expect(queueKey).toBe("meercast.jellyfin.queues");
+    expect(JSON.parse(queuePayload)).toEqual({
+      queues: {
+        "user-1": normalizeQueue({ lastCompletedSeriesId: "show-previous" }),
+      },
+      serverUrl: TEST_SERVER_URL,
+    });
+  });
+
+  it("migrates a legacy versionless store without seeding queues", async () => {
     const legacyStore = {
       activeUserId: "user-1",
-      serverUrl: "http://jellyfin.local:8096",
+      serverUrl: TEST_SERVER_URL,
       users: {
         "user-1": {
           accessToken: "stored-token",
@@ -174,18 +231,8 @@ describe("createSessionStorage load", () => {
 
     const result = await createSessionStorage().load();
 
-    expect(result).toEqual({
-      status: "ok",
-      store: persistedStore({ schemaVersion: 1 }),
-    });
-    expect(mockSetItemAsync).toHaveBeenCalledTimes(1);
-
-    const [storageKey, persistedPayload] = mockSetItemAsync.mock.calls[0];
-
-    expect(storageKey).toBe("meercast.jellyfin.session");
-    expect(JSON.parse(persistedPayload)).toEqual(
-      persistedStore({ schemaVersion: 1 }),
-    );
+    expect(result).toEqual({ status: "ok", store: persistedStore() });
+    expect(mockAsyncSetItem).not.toHaveBeenCalled();
   });
 
   it("rejects stores claiming a future schema version", async () => {
@@ -206,6 +253,77 @@ describe("createSessionStorage load", () => {
   });
 });
 
+describe("createSessionStorage queues", () => {
+  it("returns an empty map when nothing is stored", async () => {
+    await expect(
+      createSessionStorage().loadQueues(TEST_SERVER_URL),
+    ).resolves.toEqual({});
+  });
+
+  it("returns normalized queues for the matching server", async () => {
+    mockAsyncGetItem.mockResolvedValue(
+      JSON.stringify({
+        queues: { "user-1": { lastCompletedSeriesId: "show-previous" } },
+        serverUrl: TEST_SERVER_URL,
+      }),
+    );
+
+    await expect(
+      createSessionStorage().loadQueues(TEST_SERVER_URL),
+    ).resolves.toEqual({
+      "user-1": normalizeQueue({ lastCompletedSeriesId: "show-previous" }),
+    });
+  });
+
+  it("ignores queues persisted for a different server", async () => {
+    mockAsyncGetItem.mockResolvedValue(
+      JSON.stringify({
+        queues: { "user-1": { lastCompletedSeriesId: "show-previous" } },
+        serverUrl: "http://other.local:8096",
+      }),
+    );
+
+    await expect(
+      createSessionStorage().loadQueues(TEST_SERVER_URL),
+    ).resolves.toEqual({});
+  });
+
+  it("deletes an invalid queue store and returns an empty map", async () => {
+    mockAsyncGetItem.mockResolvedValue("{not json");
+
+    await expect(
+      createSessionStorage().loadQueues(TEST_SERVER_URL),
+    ).resolves.toEqual({});
+    expect(mockAsyncRemoveItem).toHaveBeenCalledWith(
+      "meercast.jellyfin.queues",
+    );
+  });
+
+  it("persists queues under the queue storage key", async () => {
+    await createSessionStorage().saveQueues(TEST_SERVER_URL, {
+      "user-1": { ...EMPTY_QUEUE },
+    });
+
+    expect(mockAsyncSetItem).toHaveBeenCalledTimes(1);
+
+    const [queueKey, queuePayload] = mockAsyncSetItem.mock.calls[0];
+
+    expect(queueKey).toBe("meercast.jellyfin.queues");
+    expect(JSON.parse(queuePayload)).toEqual({
+      queues: { "user-1": { ...EMPTY_QUEUE } },
+      serverUrl: TEST_SERVER_URL,
+    });
+  });
+
+  it("swallows and logs queue write failures", async () => {
+    mockAsyncSetItem.mockRejectedValue(new Error("disk full"));
+
+    await expect(
+      createSessionStorage().saveQueues(TEST_SERVER_URL, {}),
+    ).resolves.toBeUndefined();
+  });
+});
+
 describe("createSessionStorage save and clear", () => {
   it("persists the serialized store", async () => {
     const store = persistedStore();
@@ -218,11 +336,14 @@ describe("createSessionStorage save and clear", () => {
     );
   });
 
-  it("clear deletes the persisted store", async () => {
+  it("clear deletes both the persisted store and queue context", async () => {
     await createSessionStorage().clear();
 
     expect(mockDeleteItemAsync).toHaveBeenCalledWith(
       "meercast.jellyfin.session",
+    );
+    expect(mockAsyncRemoveItem).toHaveBeenCalledWith(
+      "meercast.jellyfin.queues",
     );
   });
 });

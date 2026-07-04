@@ -1,12 +1,14 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as SecureStore from "expo-secure-store";
 import * as v from "valibot";
 
-import { log } from "../logger";
+import { errorMessage, log } from "../logger";
 
 const SESSION_STORAGE_KEY = "meercast.jellyfin.session";
+const QUEUE_STORAGE_KEY = "meercast.jellyfin.queues";
 export const SECURE_STORE_UNAVAILABLE_MESSAGE =
   "Secure session storage is not available on this device.";
-export const PERSISTED_SESSION_SCHEMA_VERSION = 1;
+export const PERSISTED_SESSION_SCHEMA_VERSION = 2;
 
 export type JellyfinSessionUser = {
   Id: string;
@@ -25,7 +27,6 @@ export type JellyfinQueue = {
 
 export type PersistedJellyfinUserSession = {
   accessToken: string;
-  queue: JellyfinQueue;
   user: JellyfinSessionUser;
 };
 
@@ -35,6 +36,8 @@ export type PersistedJellyfinSessionStore = {
   serverUrl: string;
   users: Record<string, PersistedJellyfinUserSession>;
 };
+
+export type PersistedQueueMap = Record<string, JellyfinQueue>;
 
 export type SessionStoreLoadResult =
   | { status: "empty" }
@@ -93,9 +96,11 @@ const JellyfinQueueSchema = v.object({
   updatedAt: NullableStringSchema,
 });
 
+// `queue` only appears in schema version <= 1 payloads; migration 1 -> 2
+// moves it to the queue store and strips it from the secure payload.
 const PersistedJellyfinUserSessionSchema = v.object({
   accessToken: NonEmptyStringSchema,
-  queue: JellyfinQueueSchema,
+  queue: v.optional(JellyfinQueueSchema),
   user: JellyfinSessionUserSchema,
 });
 
@@ -118,6 +123,11 @@ type PersistedJellyfinSessionStorePayload = v.InferOutput<
   typeof PersistedJellyfinSessionStorePayloadSchema
 >;
 
+const PersistedQueueStoreSchema = v.object({
+  queues: v.record(NonEmptyStringSchema, JellyfinQueueSchema),
+  serverUrl: NonEmptyStringSchema,
+});
+
 type MigrationResult = {
   fromVersion: number;
   migrated: boolean;
@@ -126,10 +136,6 @@ type MigrationResult = {
 type SessionStoreMigration = (
   store: PersistedJellyfinSessionStorePayload,
 ) => PersistedJellyfinSessionStorePayload;
-
-function emptyPersistedQueue(): JellyfinQueue {
-  return { ...EMPTY_QUEUE };
-}
 
 function storeSchemaVersion(
   store: PersistedJellyfinSessionStorePayload,
@@ -150,6 +156,8 @@ function storeSchemaVersion(
 }
 
 const PERSISTED_SESSION_MIGRATIONS: Record<number, SessionStoreMigration> = {
+  // 0 -> 1 dropped stale queue suggestions so they are recomputed after the
+  // queue-ranking fix; the queues are reset rather than carried forward.
   0: (store) => ({
     ...store,
     schemaVersion: 1,
@@ -158,8 +166,20 @@ const PERSISTED_SESSION_MIGRATIONS: Record<number, SessionStoreMigration> = {
         userId,
         {
           ...userSession,
-          queue: emptyPersistedQueue(),
+          queue: { ...EMPTY_QUEUE },
         },
+      ]),
+    ),
+  }),
+  // 1 -> 2 moves queue context out of the secure payload; `load()` seeds the
+  // queue store from the version 1 payload before this strips it.
+  1: (store) => ({
+    ...store,
+    schemaVersion: 2,
+    users: Object.fromEntries(
+      Object.entries(store.users).map(([userId, { accessToken, user }]) => [
+        userId,
+        { accessToken, user },
       ]),
     ),
   }),
@@ -204,34 +224,45 @@ function migrateSessionStore(
   };
 }
 
-export function parsePersistedSessionStore(
-  parsedSession: unknown,
-): MigrationResult | null {
-  const validation = v.safeParse(
-    PersistedJellyfinSessionStorePayloadSchema,
-    parsedSession,
-  );
-
-  if (!validation.success) {
+/**
+ * Queue context carried by a schema version 1 payload, to seed the queue
+ * store when migrating to version 2. Version 0 payloads intentionally seed
+ * nothing: their queues are reset by the 0 -> 1 migration.
+ */
+function queueSeedFromPayload(
+  payload: PersistedJellyfinSessionStorePayload,
+): PersistedQueueMap | null {
+  if (payload.schemaVersion !== 1) {
     return null;
   }
 
-  return migrateSessionStore(validation.output);
+  const entries = Object.entries(payload.users)
+    .filter(([, userSession]) => userSession.queue !== undefined)
+    .map(([userId, userSession]) => [
+      userId,
+      normalizeQueue(userSession.queue ?? {}),
+    ]);
+
+  return entries.length > 0 ? Object.fromEntries(entries) : null;
 }
 
 export type SessionStorage = {
   /** Skip the first availability probe, e.g. when a session is injected. */
   assumeAvailable: () => void;
-  /** Delete the persisted store. */
+  /** Delete the persisted session store and all queue context. */
   clear: () => Promise<void>;
   /** Availability is probed once and cached only when positive. */
   isAvailable: () => Promise<boolean>;
   /** Load, validate, migrate, and re-persist a migrated store. */
   load: () => Promise<SessionStoreLoadResult>;
+  /** Per-user queue context for the server; `{}` when absent or stale. */
+  loadQueues: (serverUrl: string) => Promise<PersistedQueueMap>;
   /** Throw `SECURE_STORE_UNAVAILABLE_MESSAGE` when the store is unusable. */
   require: () => Promise<void>;
   /** Persist the store; rejects with the raw storage error. */
   save: (store: PersistedJellyfinSessionStore) => Promise<void>;
+  /** Persist queue context; failures are logged, never thrown. */
+  saveQueues: (serverUrl: string, queues: PersistedQueueMap) => Promise<void>;
 };
 
 export function createSessionStorage(): SessionStorage {
@@ -255,6 +286,70 @@ export function createSessionStorage(): SessionStorage {
     await SecureStore.setItemAsync(SESSION_STORAGE_KEY, JSON.stringify(store));
   }
 
+  async function saveQueues(
+    serverUrl: string,
+    queues: PersistedQueueMap,
+  ): Promise<void> {
+    try {
+      await AsyncStorage.setItem(
+        QUEUE_STORAGE_KEY,
+        JSON.stringify({ queues, serverUrl }),
+      );
+    } catch (error) {
+      // Queue context is a lightweight hint; losing a write must never
+      // break authentication or playback.
+      log.warn("session.queue_store_write_failed", {
+        error: errorMessage(error),
+      });
+    }
+  }
+
+  async function loadQueues(serverUrl: string): Promise<PersistedQueueMap> {
+    let storedQueues: string | null = null;
+
+    try {
+      storedQueues = await AsyncStorage.getItem(QUEUE_STORAGE_KEY);
+    } catch (error) {
+      log.warn("session.queue_store_read_failed", {
+        error: errorMessage(error),
+      });
+      return {};
+    }
+
+    if (!storedQueues) {
+      return {};
+    }
+
+    let parsedQueues: unknown;
+
+    try {
+      parsedQueues = JSON.parse(storedQueues);
+    } catch {
+      await AsyncStorage.removeItem(QUEUE_STORAGE_KEY);
+      log.warn("session.queue_store_invalid_deleted");
+      return {};
+    }
+
+    const validation = v.safeParse(PersistedQueueStoreSchema, parsedQueues);
+
+    if (!validation.success) {
+      await AsyncStorage.removeItem(QUEUE_STORAGE_KEY);
+      log.warn("session.queue_store_invalid_deleted");
+      return {};
+    }
+
+    if (validation.output.serverUrl !== serverUrl) {
+      return {};
+    }
+
+    return Object.fromEntries(
+      Object.entries(validation.output.queues).map(([userId, queue]) => [
+        userId,
+        normalizeQueue(queue),
+      ]),
+    );
+  }
+
   async function load(): Promise<SessionStoreLoadResult> {
     const storedSession = await SecureStore.getItemAsync(SESSION_STORAGE_KEY);
 
@@ -272,7 +367,18 @@ export function createSessionStorage(): SessionStorage {
       return { status: "invalid" };
     }
 
-    const migration = parsePersistedSessionStore(parsedSession);
+    const validation = v.safeParse(
+      PersistedJellyfinSessionStorePayloadSchema,
+      parsedSession,
+    );
+
+    if (!validation.success) {
+      await SecureStore.deleteItemAsync(SESSION_STORAGE_KEY);
+      log.warn("session.restore_invalid_store_deleted");
+      return { status: "invalid" };
+    }
+
+    const migration = migrateSessionStore(validation.output);
 
     if (!migration) {
       await SecureStore.deleteItemAsync(SESSION_STORAGE_KEY);
@@ -281,6 +387,12 @@ export function createSessionStorage(): SessionStorage {
     }
 
     if (migration.migrated) {
+      const queueSeed = queueSeedFromPayload(validation.output);
+
+      if (queueSeed) {
+        await saveQueues(migration.store.serverUrl, queueSeed);
+      }
+
       await save(migration.store);
       log.info("session.store_migrated", {
         fromVersion: migration.fromVersion,
@@ -294,6 +406,14 @@ export function createSessionStorage(): SessionStorage {
 
   async function clear(): Promise<void> {
     await SecureStore.deleteItemAsync(SESSION_STORAGE_KEY);
+
+    try {
+      await AsyncStorage.removeItem(QUEUE_STORAGE_KEY);
+    } catch (error) {
+      log.warn("session.queue_store_clear_failed", {
+        error: errorMessage(error),
+      });
+    }
   }
 
   return {
@@ -303,7 +423,9 @@ export function createSessionStorage(): SessionStorage {
     clear,
     isAvailable,
     load,
+    loadQueues,
     require,
     save,
+    saveQueues,
   };
 }

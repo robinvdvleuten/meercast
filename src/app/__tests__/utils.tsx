@@ -1,5 +1,6 @@
 import { jest } from "@jest/globals";
 import { act, render } from "@testing-library/react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as SecureStore from "expo-secure-store";
 import { type ReactElement, type ReactNode, useEffect } from "react";
 import { Text } from "react-native";
@@ -153,6 +154,15 @@ jest.mock("expo-secure-store", () => ({
   setItemAsync: jest.fn(),
 }));
 
+jest.mock("@react-native-async-storage/async-storage", () => ({
+  __esModule: true,
+  default: {
+    getItem: jest.fn(),
+    removeItem: jest.fn(),
+    setItem: jest.fn(),
+  },
+}));
+
 jest.mock("expo-keep-awake", () => ({
   __esModule: true,
   useKeepAwake: mockUseKeepAwake,
@@ -278,6 +288,9 @@ export const mockSecureStoreIsAvailableAsync = jest.mocked(
 export const mockSecureStoreSetItemAsync = jest.mocked(
   SecureStore.setItemAsync,
 );
+export const mockAsyncStorageGetItem = jest.mocked(AsyncStorage.getItem);
+export const mockAsyncStorageRemoveItem = jest.mocked(AsyncStorage.removeItem);
+export const mockAsyncStorageSetItem = jest.mocked(AsyncStorage.setItem);
 
 export const defaultMedia: CurrentMedia = {
   backdropUri:
@@ -321,8 +334,11 @@ export const TEST_QUEUE_TIMESTAMP = "2026-06-05T12:00:00.000Z";
 
 type PersistedUserSessionOverrides = {
   accessToken?: string;
-  queue?: JellyfinQueue;
   user?: JellyfinSessionUser;
+};
+
+type LegacyPersistedUserSessionOverrides = PersistedUserSessionOverrides & {
+  queue?: JellyfinQueue;
 };
 
 type PersistedSessionStoreOverrides = {
@@ -351,14 +367,41 @@ export function persistedQueue(overrides: JellyfinQueue = {}): JellyfinQueue {
 
 export function persistedUserSession({
   accessToken = "stored-token",
-  queue,
   user = { Id: "user-1", Name: "Alex" },
 }: PersistedUserSessionOverrides = {}): PersistedJellyfinUserSession {
+  return {
+    accessToken,
+    user,
+  };
+}
+
+export function legacyPersistedUserSession({
+  accessToken = "stored-token",
+  queue,
+  user = { Id: "user-1", Name: "Alex" },
+}: LegacyPersistedUserSessionOverrides = {}): PersistedJellyfinUserSession & {
+  queue: JellyfinQueue;
+} {
   return {
     accessToken,
     queue: persistedQueue(queue),
     user,
   };
+}
+
+export function storedQueueStore(
+  queues: Record<string, JellyfinQueue>,
+  serverUrl: string = TEST_SERVER_URL,
+): string {
+  return JSON.stringify({
+    queues: Object.fromEntries(
+      Object.entries(queues).map(([userId, queue]) => [
+        userId,
+        persistedQueue(queue),
+      ]),
+    ),
+    serverUrl,
+  });
 }
 
 export function persistedSessionStore({
@@ -389,8 +432,12 @@ export function storedLegacyPersistedSession({
   activeUserId = "user-1",
   serverUrl = TEST_SERVER_URL,
   users,
-}: Omit<PersistedSessionStoreOverrides, "schemaVersion"> = {}): string {
-  const defaultUserSession = persistedUserSession();
+}: {
+  activeUserId?: string | null;
+  serverUrl?: string;
+  users?: Record<string, PersistedJellyfinUserSession>;
+} = {}): string {
+  const defaultUserSession = legacyPersistedUserSession();
 
   return JSON.stringify({
     activeUserId,
@@ -481,6 +528,9 @@ export function resetAppRouteMocks() {
   mockSecureStoreGetItemAsync.mockResolvedValue(null);
   mockSecureStoreIsAvailableAsync.mockResolvedValue(true);
   mockSecureStoreSetItemAsync.mockResolvedValue(undefined);
+  mockAsyncStorageGetItem.mockResolvedValue(null);
+  mockAsyncStorageRemoveItem.mockResolvedValue(undefined);
+  mockAsyncStorageSetItem.mockResolvedValue(undefined);
 }
 
 export function emitVideoEvent<TEventName extends MockVideoEventName>(

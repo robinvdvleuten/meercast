@@ -10,7 +10,9 @@ import {
   getPlaybackSourceMock,
   getPublicUsersMock,
   getServerInfoMock,
+  legacyPersistedUserSession,
   MediaProbe,
+  mockAsyncStorageGetItem,
   mockConsoleError,
   mockConsoleLog,
   mockConsoleWarn,
@@ -30,6 +32,7 @@ import {
   startQuickConnectMock,
   storedLegacyPersistedSession,
   storedPersistedSession,
+  storedQueueStore,
   TEST_QUEUE_TIMESTAMP,
   TEST_SERVER_URL,
 } from "./utils";
@@ -224,20 +227,11 @@ it("starts Quick Connect when selecting a user and completes after polling", asy
   expect(storageKey).toBe("meercast.jellyfin.session");
   expect(JSON.parse(storedSession)).toEqual({
     activeUserId: "user-1",
-    schemaVersion: 1,
+    schemaVersion: 2,
     serverUrl: "",
     users: {
       "user-1": {
         accessToken: "access-token",
-        queue: {
-          lastActiveItemId: null,
-          lastActiveSeriesId: null,
-          lastActiveUpdatedAt: null,
-          lastCompletedItemId: null,
-          lastCompletedSeriesId: null,
-          recentCompletedSeriesIds: null,
-          updatedAt: null,
-        },
         user: { Id: "user-1", Name: "Alex" },
       },
     },
@@ -350,16 +344,13 @@ it("rejects Quick Connect when the authorized user does not match the selected u
 });
 
 it("restores a saved session and redirects to preview", async () => {
-  mockSecureStoreGetItemAsync.mockResolvedValueOnce(
-    storedPersistedSession({
-      users: {
-        "user-1": persistedUserSession({
-          queue: {
-            lastCompletedItemId: "item-previous",
-            lastCompletedSeriesId: "show-previous",
-            updatedAt: TEST_QUEUE_TIMESTAMP,
-          },
-        }),
+  mockSecureStoreGetItemAsync.mockResolvedValueOnce(storedPersistedSession());
+  mockAsyncStorageGetItem.mockResolvedValueOnce(
+    storedQueueStore({
+      "user-1": {
+        lastCompletedItemId: "item-previous",
+        lastCompletedSeriesId: "show-previous",
+        updatedAt: TEST_QUEUE_TIMESTAMP,
       },
     }),
   );
@@ -397,7 +388,7 @@ it("migrates a legacy saved session and resets stale queue suggestions", async (
   mockSecureStoreGetItemAsync.mockResolvedValueOnce(
     storedLegacyPersistedSession({
       users: {
-        "user-1": persistedUserSession({
+        "user-1": legacyPersistedUserSession({
           queue: {
             lastActiveItemId: "item-active",
             lastActiveSeriesId: "show-active",
@@ -408,7 +399,7 @@ it("migrates a legacy saved session and resets stale queue suggestions", async (
             updatedAt: TEST_QUEUE_TIMESTAMP,
           },
         }),
-        "user-2": persistedUserSession({
+        "user-2": legacyPersistedUserSession({
           accessToken: "sam-token",
           queue: {
             lastCompletedItemId: "sam-item",
@@ -461,22 +452,19 @@ it("migrates a legacy saved session and resets stale queue suggestions", async (
     expect.objectContaining({
       fromVersion: 0,
       savedUserCount: 2,
-      toVersion: 1,
+      toVersion: 2,
     }),
   );
 });
 
 it("preserves current-version queue context without migration", async () => {
-  mockSecureStoreGetItemAsync.mockResolvedValueOnce(
-    storedPersistedSession({
-      users: {
-        "user-1": persistedUserSession({
-          queue: {
-            lastCompletedItemId: "item-previous",
-            lastCompletedSeriesId: "show-previous",
-            updatedAt: TEST_QUEUE_TIMESTAMP,
-          },
-        }),
+  mockSecureStoreGetItemAsync.mockResolvedValueOnce(storedPersistedSession());
+  mockAsyncStorageGetItem.mockResolvedValueOnce(
+    storedQueueStore({
+      "user-1": {
+        lastCompletedItemId: "item-previous",
+        lastCompletedSeriesId: "show-previous",
+        updatedAt: TEST_QUEUE_TIMESTAMP,
       },
     }),
   );
@@ -518,14 +506,14 @@ it("activates a saved user without Quick Connect", async () => {
   mockSecureStoreGetItemAsync.mockResolvedValueOnce(
     storedPersistedSession({
       activeUserId: null,
-      users: {
-        "user-1": persistedUserSession({
-          queue: {
-            lastCompletedItemId: "item-previous",
-            lastCompletedSeriesId: "show-previous",
-            updatedAt: TEST_QUEUE_TIMESTAMP,
-          },
-        }),
+    }),
+  );
+  mockAsyncStorageGetItem.mockResolvedValueOnce(
+    storedQueueStore({
+      "user-1": {
+        lastCompletedItemId: "item-previous",
+        lastCompletedSeriesId: "show-previous",
+        updatedAt: TEST_QUEUE_TIMESTAMP,
       },
     }),
   );
@@ -577,11 +565,6 @@ it("adds a Quick Connect user without deleting existing saved users", async () =
       users: {
         "user-2": persistedUserSession({
           accessToken: "sam-token",
-          queue: {
-            lastCompletedItemId: "sam-item",
-            lastCompletedSeriesId: "sam-show",
-            updatedAt: TEST_QUEUE_TIMESTAMP,
-          },
           user: { Id: "user-2", Name: "Sam" },
         }),
       },
@@ -608,11 +591,6 @@ it("adds a Quick Connect user without deleting existing saved users", async () =
       users: {
         "user-2": persistedUserSession({
           accessToken: "sam-token",
-          queue: {
-            lastCompletedItemId: "sam-item",
-            lastCompletedSeriesId: "sam-show",
-            updatedAt: TEST_QUEUE_TIMESTAMP,
-          },
           user: { Id: "user-2", Name: "Sam" },
         }),
         "user-1": persistedUserSession({
@@ -779,7 +757,7 @@ it("surfaces a saved-user activation failure", async () => {
 
 it("clears a stored session with an unsupported future schema version", async () => {
   mockSecureStoreGetItemAsync.mockResolvedValueOnce(
-    storedPersistedSession({ schemaVersion: 2 }),
+    storedPersistedSession({ schemaVersion: 3 }),
   );
 
   renderWithSessionRestore(

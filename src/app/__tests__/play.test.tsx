@@ -8,6 +8,8 @@ import {
   getPlaybackSourceMock,
   getRankedNextMediaMock,
   isKeepAwakeActive,
+  mockAsyncStorageGetItem,
+  mockAsyncStorageSetItem,
   mockConsoleError,
   mockConsoleLog,
   mockRouter,
@@ -30,6 +32,7 @@ import {
   renderWithSessionRestore,
   resetAppRouteMocks,
   storedPersistedSession,
+  storedQueueStore,
   TEST_QUEUE_TIMESTAMP,
 } from "./utils";
 import PlayScreen from "../play";
@@ -392,22 +395,25 @@ it("persists last completed queue context when the video ends naturally", async 
   mockSecureStoreGetItemAsync.mockResolvedValueOnce(
     storedPersistedSession({
       users: {
-        "user-1": persistedUserSession({
-          queue: {
-            lastActiveItemId: "item-1",
-            lastActiveSeriesId: "show-1",
-            lastActiveUpdatedAt: TEST_QUEUE_TIMESTAMP,
-          },
-        }),
+        "user-1": persistedUserSession(),
         "user-2": persistedUserSession({
           accessToken: "sam-token",
-          queue: {
-            lastCompletedItemId: "sam-item",
-            lastCompletedSeriesId: "sam-show",
-            updatedAt: TEST_QUEUE_TIMESTAMP,
-          },
           user: { Id: "user-2", Name: "Sam" },
         }),
+      },
+    }),
+  );
+  mockAsyncStorageGetItem.mockResolvedValueOnce(
+    storedQueueStore({
+      "user-1": {
+        lastActiveItemId: "item-1",
+        lastActiveSeriesId: "show-1",
+        lastActiveUpdatedAt: TEST_QUEUE_TIMESTAMP,
+      },
+      "user-2": {
+        lastCompletedItemId: "sam-item",
+        lastCompletedSeriesId: "sam-show",
+        updatedAt: TEST_QUEUE_TIMESTAMP,
       },
     }),
   );
@@ -418,19 +424,19 @@ it("persists last completed queue context when the video ends naturally", async 
   emitVideoEvent("playToEnd", undefined);
 
   await waitFor(() => {
-    expect(mockSecureStoreSetItemAsync).toHaveBeenCalledWith(
-      "meercast.jellyfin.session",
+    expect(mockAsyncStorageSetItem).toHaveBeenCalledWith(
+      "meercast.jellyfin.queues",
       expect.stringContaining('"lastCompletedItemId":"item-1"'),
     );
   });
 
-  const [, storedSession] =
-    mockSecureStoreSetItemAsync.mock.calls[
-      mockSecureStoreSetItemAsync.mock.calls.length - 1
+  const [, storedQueues] =
+    mockAsyncStorageSetItem.mock.calls[
+      mockAsyncStorageSetItem.mock.calls.length - 1
     ];
-  const parsedSession = JSON.parse(storedSession);
+  const parsedQueues = JSON.parse(storedQueues);
 
-  expect(parsedSession.users["user-1"].queue).toEqual(
+  expect(parsedQueues.queues["user-1"]).toEqual(
     expect.objectContaining({
       lastActiveItemId: null,
       lastActiveSeriesId: null,
@@ -440,30 +446,23 @@ it("persists last completed queue context when the video ends naturally", async 
       recentCompletedSeriesIds: ["show-1"],
     }),
   );
-  expect(parsedSession.users["user-2"].queue).toEqual(
-    persistedUserSession({
-      accessToken: "sam-token",
-      queue: {
-        lastCompletedItemId: "sam-item",
-        lastCompletedSeriesId: "sam-show",
-        updatedAt: TEST_QUEUE_TIMESTAMP,
-      },
-      user: { Id: "user-2", Name: "Sam" },
-    }).queue,
+  expect(parsedQueues.queues["user-2"]).toEqual(
+    expect.objectContaining({
+      lastCompletedItemId: "sam-item",
+      lastCompletedSeriesId: "sam-show",
+      updatedAt: TEST_QUEUE_TIMESTAMP,
+    }),
   );
 });
 
 it("persists last active queue context while playback is partially watched", async () => {
-  mockSecureStoreGetItemAsync.mockResolvedValueOnce(
-    storedPersistedSession({
-      users: {
-        "user-1": persistedUserSession({
-          queue: {
-            lastCompletedItemId: "completed-item",
-            lastCompletedSeriesId: "completed-show",
-            updatedAt: TEST_QUEUE_TIMESTAMP,
-          },
-        }),
+  mockSecureStoreGetItemAsync.mockResolvedValueOnce(storedPersistedSession());
+  mockAsyncStorageGetItem.mockResolvedValueOnce(
+    storedQueueStore({
+      "user-1": {
+        lastCompletedItemId: "completed-item",
+        lastCompletedSeriesId: "completed-show",
+        updatedAt: TEST_QUEUE_TIMESTAMP,
       },
     }),
   );
@@ -476,24 +475,26 @@ it("persists last active queue context while playback is partially watched", asy
   emitVideoEvent("timeUpdate", { currentTime: 30 });
   emitVideoEvent("timeUpdate", { currentTime: 42 });
 
+  expect(mockAsyncStorageSetItem).not.toHaveBeenCalled();
   expect(mockSecureStoreSetItemAsync).not.toHaveBeenCalled();
 
   emitVideoEvent("playingChange", { isPlaying: false });
 
   await waitFor(() => {
-    expect(mockSecureStoreSetItemAsync).toHaveBeenCalledWith(
-      "meercast.jellyfin.session",
+    expect(mockAsyncStorageSetItem).toHaveBeenCalledWith(
+      "meercast.jellyfin.queues",
       expect.stringContaining('"lastActiveItemId":"item-1"'),
     );
   });
+  expect(mockSecureStoreSetItemAsync).not.toHaveBeenCalled();
 
-  const [, storedSession] =
-    mockSecureStoreSetItemAsync.mock.calls[
-      mockSecureStoreSetItemAsync.mock.calls.length - 1
+  const [, storedQueues] =
+    mockAsyncStorageSetItem.mock.calls[
+      mockAsyncStorageSetItem.mock.calls.length - 1
     ];
-  const parsedSession = JSON.parse(storedSession);
+  const parsedQueues = JSON.parse(storedQueues);
 
-  expect(parsedSession.users["user-1"].queue).toEqual(
+  expect(parsedQueues.queues["user-1"]).toEqual(
     expect.objectContaining({
       lastActiveItemId: "item-1",
       lastActiveSeriesId: "show-1",

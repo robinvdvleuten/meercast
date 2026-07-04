@@ -21,6 +21,7 @@ import {
   PERSISTED_SESSION_SCHEMA_VERSION,
   type PersistedJellyfinSessionStore,
   type PersistedJellyfinUserSession,
+  type PersistedQueueMap,
   SECURE_STORE_UNAVAILABLE_MESSAGE,
 } from "./sessionStore";
 
@@ -119,6 +120,7 @@ export function SessionProvider({
   const [savedServerUrl, setSavedServerUrl] = useState<string | null>(null);
   const [savedUsers, setSavedUsers] = useState<SavedUser[]>([]);
   const persistedStoreRef = useRef<PersistedJellyfinSessionStore | null>(null);
+  const persistedQueuesRef = useRef<PersistedQueueMap>({});
 
   const publishPersistedStore = useCallback(
     (store: PersistedJellyfinSessionStore | null) => {
@@ -200,7 +202,13 @@ export function SessionProvider({
         }
 
         const { store } = loadResult;
+        const queues = await storage.loadQueues(store.serverUrl);
 
+        if (!isCurrent) {
+          return;
+        }
+
+        persistedQueuesRef.current = queues;
         publishPersistedStore(store);
 
         const activeUserSession = getActiveUserSession(store);
@@ -208,7 +216,9 @@ export function SessionProvider({
         if (activeUserSession) {
           const deviceId = await getOrCreateJellyfinDeviceId();
 
-          setQueueState(normalizeQueue(activeUserSession.queue));
+          setQueueState(
+            normalizeQueue(queues[activeUserSession.user.Id] ?? EMPTY_QUEUE),
+          );
           setSessionState(
             createSession(store.serverUrl, activeUserSession, deviceId),
           );
@@ -228,6 +238,7 @@ export function SessionProvider({
           setSessionState(null);
           setQueueState(EMPTY_QUEUE);
           publishPersistedStore(null);
+          persistedQueuesRef.current = {};
           setRestoreError(SESSION_RESTORE_ERROR_MESSAGE);
           setStatus("ready");
           log.error("session.restore_failed", {
@@ -257,11 +268,15 @@ export function SessionProvider({
       const deviceId = await getOrCreateJellyfinDeviceId();
 
       const existingStore = persistedStoreRef.current;
-      const existingUsers =
-        existingStore?.serverUrl === serverUrl ? existingStore.users : {};
+      const isSameServer = existingStore?.serverUrl === serverUrl;
+      const existingUsers = isSameServer ? existingStore.users : {};
+
+      if (!isSameServer) {
+        persistedQueuesRef.current = {};
+      }
+
       const nextUserSession: PersistedJellyfinUserSession = {
         accessToken,
-        queue: normalizeQueue(existingUsers[user.Id]?.queue ?? EMPTY_QUEUE),
         user,
       };
       const nextStore: PersistedJellyfinSessionStore = {
@@ -273,9 +288,12 @@ export function SessionProvider({
           [user.Id]: nextUserSession,
         },
       };
+      const nextQueue = normalizeQueue(
+        persistedQueuesRef.current[user.Id] ?? EMPTY_QUEUE,
+      );
 
       await writePersistedStore(nextStore);
-      setQueueState(nextUserSession.queue);
+      setQueueState(nextQueue);
       setSessionState(createSession(serverUrl, nextUserSession, deviceId));
       log.info("session.saved_authenticated_user", {
         savedUserCount: Object.keys(nextStore.users).length,
@@ -303,7 +321,9 @@ export function SessionProvider({
       };
 
       await writePersistedStore(nextStore);
-      setQueueState(normalizeQueue(userSession.queue));
+      setQueueState(
+        normalizeQueue(persistedQueuesRef.current[userId] ?? EMPTY_QUEUE),
+      );
       setSessionState(createSession(store.serverUrl, userSession, deviceId));
       log.info("session.activated_saved_user", {
         savedUserCount: Object.keys(nextStore.users).length,
@@ -343,6 +363,7 @@ export function SessionProvider({
     setSessionState(null);
     setQueueState(EMPTY_QUEUE);
     publishPersistedStore(null);
+    persistedQueuesRef.current = {};
 
     if (!(await storage.isAvailable())) {
       log.warn("session.clear_all_secure_store_unavailable");
@@ -369,20 +390,13 @@ export function SessionProvider({
       }
 
       const normalizedQueue = normalizeQueue(nextQueue);
-      const nextStore: PersistedJellyfinSessionStore = {
-        ...store,
-        users: {
-          ...store.users,
-          [activeUserId]: {
-            ...store.users[activeUserId],
-            queue: normalizedQueue,
-          },
-        },
-      };
 
-      await requireSecureStore();
-      await writePersistedStore(nextStore);
+      persistedQueuesRef.current = {
+        ...persistedQueuesRef.current,
+        [activeUserId]: normalizedQueue,
+      };
       setQueueState(normalizedQueue);
+      await storage.saveQueues(store.serverUrl, persistedQueuesRef.current);
       log.info("session.queue_updated", {
         lastActiveItemId: normalizedQueue.lastActiveItemId,
         lastActiveSeriesId: normalizedQueue.lastActiveSeriesId,
@@ -392,7 +406,7 @@ export function SessionProvider({
         userId: activeUserId,
       });
     },
-    [requireSecureStore, writePersistedStore],
+    [storage],
   );
 
   const value = useMemo(
