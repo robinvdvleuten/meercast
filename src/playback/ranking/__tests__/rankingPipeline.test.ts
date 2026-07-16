@@ -177,6 +177,94 @@ it("explains the ranking with named keys from the real sort path", () => {
   expect(explanations[2].keys.recentSeries).toEqual(1);
 });
 
+it("demotes a recently completed movie below a fresh one", () => {
+  expect(
+    rankPlaybackCandidates(
+      [{ id: "just-watched-movie" }, { id: "fresh-movie" }],
+      { recentItemIds: ["just-watched-movie"] },
+    ).map((candidate) => candidate.id),
+  ).toEqual(["fresh-movie", "just-watched-movie"]);
+});
+
+it("demotes recently completed items most-recent-last", () => {
+  expect(
+    rankPlaybackCandidates(
+      [{ id: "newest" }, { id: "older" }, { id: "fresh" }],
+      { recentItemIds: ["newest", "older"] },
+    ).map((candidate) => candidate.id),
+  ).toEqual(["fresh", "older", "newest"]);
+});
+
+it("demotes a sequence unit when its head was recently completed", () => {
+  // Both units are never-played; the unit whose head is in recentItemIds
+  // ranks after the fresh unit, and members still follow their head.
+  expect(
+    rankPlaybackCandidates(
+      [
+        { id: "recent-head", sequenceTags: ["saga"], seriesId: "show-1" },
+        { id: "recent-member", sequenceTags: ["saga"], seriesId: "show-1" },
+        { id: "fresh-head", sequenceTags: ["other"], seriesId: "show-2" },
+        { id: "fresh-member", sequenceTags: ["other"], seriesId: "show-2" },
+      ],
+      { recentItemIds: ["recent-head"] },
+    ).map((candidate) => candidate.id),
+  ).toEqual(["fresh-head", "fresh-member", "recent-head", "recent-member"]);
+});
+
+it("ranks identically with and without an empty recent-item history", () => {
+  const candidates = [
+    { id: "a", seriesId: "show-1", sequenceTags: ["saga"] },
+    { id: "b", seriesId: "show-2", sequenceTags: ["saga"] },
+    { id: "c", lastPlayedDate: "2026-06-01T12:00:00.000Z" },
+    { id: "d" },
+  ];
+  const context = { recentSeriesIds: ["show-1"] };
+
+  expect(rankPlaybackCandidates(candidates, context)).toEqual(
+    rankPlaybackCandidates(candidates, { ...context, recentItemIds: [] }),
+  );
+});
+
+it("keeps within-unit episode order regardless of item recency", () => {
+  // Item recency applies at the unit-head level only; episode order inside
+  // a series unit stays deterministic even when a member id is recent.
+  expect(
+    rankPlaybackCandidates(
+      [
+        {
+          episodeIndex: 2,
+          id: "episode-2",
+          seasonIndex: 1,
+          sequenceTags: ["saga"],
+          seriesId: "show-1",
+        },
+        {
+          episodeIndex: 1,
+          id: "episode-1",
+          seasonIndex: 1,
+          sequenceTags: ["saga"],
+          seriesId: "show-1",
+        },
+      ],
+      { recentItemIds: ["episode-1"] },
+    ).map((candidate) => candidate.id),
+  ).toEqual(["episode-1", "episode-2"]);
+});
+
+it("explains item recency with a named recentItem key", () => {
+  const explanations = explainPlaybackRanking(
+    [{ id: "just-watched" }, { id: "fresh" }],
+    { recentItemIds: ["just-watched"] },
+  );
+
+  expect(explanations.map((explanation) => explanation.id)).toEqual([
+    "fresh",
+    "just-watched",
+  ]);
+  expect(explanations[0].keys.recentItem).toEqual(-1);
+  expect(explanations[1].keys.recentItem).toEqual(1);
+});
+
 function mulberry32(seed: number): () => number {
   let state = seed;
 

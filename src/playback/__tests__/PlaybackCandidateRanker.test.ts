@@ -1,8 +1,10 @@
 import { expect, it } from "@jest/globals";
 
 import {
+  pushRecentItem,
   pushRecentSeries,
   rankPlaybackCandidates,
+  RECENT_ITEM_HISTORY_LIMIT,
   RECENT_SERIES_HISTORY_LIMIT,
 } from "../PlaybackCandidateRanker";
 
@@ -335,4 +337,33 @@ it("pushRecentSeries caps the history at the window limit", () => {
 it("pushRecentSeries leaves history unchanged for a missing series id", () => {
   expect(pushRecentSeries(["show-1"], null)).toEqual(["show-1"]);
   expect(pushRecentSeries(null, null)).toEqual([]);
+});
+
+it("pushRecentItem prepends the item most-recent-first", () => {
+  expect(pushRecentItem(["item-1"], "item-2")).toEqual(["item-2", "item-1"]);
+});
+
+it("pushRecentItem moves an existing item to the front without duplicating", () => {
+  expect(pushRecentItem(["item-2", "item-1"], "item-1")).toEqual([
+    "item-1",
+    "item-2",
+  ]);
+});
+
+it("pushRecentItem caps the history at the item window limit", () => {
+  const history = Array.from(
+    { length: RECENT_ITEM_HISTORY_LIMIT },
+    (_, index) => `item-${index}`,
+  );
+
+  const next = pushRecentItem(history, "newest");
+
+  expect(next).toHaveLength(RECENT_ITEM_HISTORY_LIMIT);
+  expect(next[0]).toEqual("newest");
+  expect(next).not.toContain(`item-${RECENT_ITEM_HISTORY_LIMIT - 1}`);
+});
+
+it("pushRecentItem leaves history unchanged for a missing item id", () => {
+  expect(pushRecentItem(["item-1"], null)).toEqual(["item-1"]);
+  expect(pushRecentItem(null, null)).toEqual([]);
 });

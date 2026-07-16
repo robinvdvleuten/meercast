@@ -7,7 +7,7 @@ function placementsById(
   candidates: Parameters<typeof buildRankingEntries>[0],
   recentSeriesIds: readonly string[] = [],
 ) {
-  const entries = buildRankingEntries(candidates, recentSeriesIds);
+  const entries = buildRankingEntries(candidates, { recentSeriesIds });
   const placements = buildSequenceUnitPlacements(entries);
 
   return new Map(

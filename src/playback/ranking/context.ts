@@ -21,6 +21,7 @@ export type PlaybackCandidate = {
 };
 
 export type PlaybackQueueContext = {
+  recentItemIds?: readonly string[] | null;
   recentSeriesIds?: readonly string[] | null;
 };
 
@@ -35,6 +36,7 @@ export type DecoratedCandidate<TCandidate extends PlaybackCandidate> = {
   episode: number;
   index: number;
   playHistory: number;
+  recentItem: number;
   recentSeries: number;
   resume: number;
   season: number;
@@ -66,31 +68,30 @@ function isResumable(candidate: PlaybackCandidate): boolean {
 }
 
 /**
- * Soft-demotion rank for a candidate's series based on recent playback.
+ * Soft-demotion rank for an id (series or item) based on recent playback.
  *
- * Series that were not played recently rank lowest (`NOT_RECENT`) so they
- * sort first. Recently played series rank higher the more recently they
- * played, so the most recent series sorts last. Nothing is ever fully
+ * Ids that were not played recently rank lowest (`NOT_RECENT`) so they
+ * sort first. Recently played ids rank higher the more recently they
+ * played, so the most recent one sorts last. Nothing is ever fully
  * excluded, which keeps playback flowing even when the library has fewer
- * series than the window.
+ * candidates than the window.
  *
- * Candidates without a series id (movies) are never demoted: item-level
- * recency is not tracked here. Call sites compensate by passing
- * `excludeItemIds` for just-played items; if that ever becomes insufficient,
- * an item-recency stage fed by a `recentItemIds` context field is the
- * designated extension point.
+ * The series variant reads `candidate.seriesId` against `recentSeriesIds`;
+ * candidates without a series id (movies) are never demoted by it. The item
+ * variant reads `candidate.id` against `recentItemIds`, which is what
+ * demotes just-played movies and standalone videos.
  */
-function recentSeriesRank(
-  seriesId: string | null | undefined,
-  recentSeriesIds: readonly string[],
+function recencyRank(
+  id: string | null | undefined,
+  recentIds: readonly string[],
 ): number {
-  if (!seriesId) {
+  if (!id) {
     return NOT_RECENT;
   }
 
-  const index = recentSeriesIds.indexOf(seriesId);
+  const index = recentIds.indexOf(id);
 
-  return index === NOT_RECENT ? NOT_RECENT : recentSeriesIds.length - index;
+  return index === NOT_RECENT ? NOT_RECENT : recentIds.length - index;
 }
 
 /**
@@ -232,8 +233,10 @@ function sequenceSeriesRankMap(
  */
 export function buildRankingEntries<TCandidate extends PlaybackCandidate>(
   candidates: TCandidate[],
-  recentSeriesIds: readonly string[],
+  { recentItemIds, recentSeriesIds }: PlaybackQueueContext = {},
 ): DecoratedCandidate<TCandidate>[] {
+  const recentItems = recentItemIds ?? [];
+  const recentSeries = recentSeriesIds ?? [];
   const indexedCandidates = candidates.map((candidate, index) => ({
     candidate,
     index,
@@ -265,11 +268,12 @@ export function buildRankingEntries<TCandidate extends PlaybackCandidate>(
     ({ airDate, candidate, index, sequenceKey, sequenceTag }) => ({
       airDate,
       candidate,
-      continuation: continuationRank(candidate, recentSeriesIds),
+      continuation: continuationRank(candidate, recentSeries),
       episode: rankNumber(candidate.episodeIndex),
       index,
       playHistory: playHistoryRank(candidate),
-      recentSeries: recentSeriesRank(candidate.seriesId, recentSeriesIds),
+      recentItem: recencyRank(candidate.id, recentItems),
+      recentSeries: recencyRank(candidate.seriesId, recentSeries),
       resume: isResumable(candidate) ? 0 : 1,
       season: rankNumber(candidate.seasonIndex),
       sequenceGroup: sequenceTag

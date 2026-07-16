@@ -21,6 +21,7 @@ export type JellyfinQueue = {
   lastActiveUpdatedAt?: string | null;
   lastCompletedItemId?: string | null;
   lastCompletedSeriesId?: string | null;
+  recentCompletedItemIds?: string[] | null;
   recentCompletedSeriesIds?: string[] | null;
   updatedAt?: string | null;
 };
@@ -50,6 +51,7 @@ export const EMPTY_QUEUE: JellyfinQueue = {
   lastActiveUpdatedAt: null,
   lastCompletedItemId: null,
   lastCompletedSeriesId: null,
+  recentCompletedItemIds: null,
   recentCompletedSeriesIds: null,
   updatedAt: null,
 };
@@ -73,6 +75,7 @@ export function normalizeQueue(queue: JellyfinQueue): JellyfinQueue {
     lastActiveUpdatedAt: queue.lastActiveUpdatedAt ?? null,
     lastCompletedItemId: queue.lastCompletedItemId ?? null,
     lastCompletedSeriesId: queue.lastCompletedSeriesId ?? null,
+    recentCompletedItemIds: queue.recentCompletedItemIds ?? null,
     recentCompletedSeriesIds: normalizeRecentCompletedSeriesIds(queue),
     updatedAt: queue.updatedAt ?? null,
   };
@@ -92,6 +95,7 @@ const JellyfinQueueSchema = v.object({
   lastActiveUpdatedAt: NullableStringSchema,
   lastCompletedItemId: NullableStringSchema,
   lastCompletedSeriesId: NullableStringSchema,
+  recentCompletedItemIds: v.optional(v.nullable(v.array(v.string()))),
   recentCompletedSeriesIds: v.optional(v.nullable(v.array(v.string()))),
   updatedAt: NullableStringSchema,
 });

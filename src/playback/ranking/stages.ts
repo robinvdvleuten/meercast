@@ -16,6 +16,11 @@ export const resumeStage: RankStage = {
   name: "resume",
 };
 
+export const recentItemStage: RankStage = {
+  key: (entry) => entry.recentItem,
+  name: "recentItem",
+};
+
 export const recentSeriesStage: RankStage = {
   key: (entry) => entry.recentSeries,
   name: "recentSeries",
@@ -78,10 +83,13 @@ export const WITHIN_UNIT_STAGES: readonly RankStage[] = [
 ];
 
 /**
- * Orders units against each other by their head's keys: recent-series
- * variety first, then play history, then sequence/episode order.
+ * Orders units against each other by their head's keys: recent-item
+ * variety first (a just-played movie or a unit whose head just played is
+ * demoted most-recent-last), then recent-series variety, then play
+ * history, then sequence/episode order.
  */
 export const UNIT_HEAD_STAGES: readonly RankStage[] = [
+  recentItemStage,
   recentSeriesStage,
   playHistoryStage,
   sequenceGroupStage,

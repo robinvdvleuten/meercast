@@ -72,6 +72,7 @@ export default function PreviewScreen() {
       setLoadError(null);
       log.info("preview.media_lookup_started", {
         lastActiveItemId: queue.lastActiveItemId,
+        recentItemIdCount: queue.recentCompletedItemIds?.length ?? 0,
         recentSeriesIds: queue.recentCompletedSeriesIds,
         userId: activeSession.user.Id,
       });
@@ -79,6 +80,7 @@ export default function PreviewScreen() {
       try {
         const media = await activeClient.getStartupMedia({
           lastActiveItemId: queue.lastActiveItemId,
+          recentItemIds: queue.recentCompletedItemIds,
           recentSeriesIds: queue.recentCompletedSeriesIds,
         });
 
@@ -113,6 +115,7 @@ export default function PreviewScreen() {
     client,
     currentItemId,
     queue.lastActiveItemId,
+    queue.recentCompletedItemIds,
     queue.recentCompletedSeriesIds,
     session,
     sessionStatus,
@@ -160,6 +163,7 @@ export default function PreviewScreen() {
       let nextMedia = await client.getRankedNextMedia(current, {
         excludeItemIds: nextExcludedItemIds,
         excludeSeriesIds: nextExcludedSeriesIds,
+        recentItemIds: queue.recentCompletedItemIds,
         recentSeriesIds: queue.recentCompletedSeriesIds,
       });
 
@@ -176,6 +180,7 @@ export default function PreviewScreen() {
         nextMedia = await client.getRankedNextMedia(current, {
           excludeItemIds: nextExcludedItemIds,
           excludeSeriesIds: nextExcludedSeriesIds,
+          recentItemIds: queue.recentCompletedItemIds,
           recentSeriesIds: queue.recentCompletedSeriesIds,
         });
       }

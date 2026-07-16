@@ -147,7 +147,7 @@ Queue behavior is intentionally split:
 - Keep candidate ordering in the pure `src/playback/PlaybackCandidateRanker.ts` module.
 - Preview and play must use the same shared queue helper. Preview ranks the current item once and stores it in `MediaContext.current`; play consumes that current media and must not rerank it.
 - Play may rank the next item using the active current item as context.
-- Persist only lightweight user-session queue context, such as the last completed item and series. Do not persist current media or a full queue.
+- Persist only lightweight user-session queue context, such as the last completed item and series, the recent completed series window (`recentCompletedSeriesIds`, 5 deep), and the recent completed item window (`recentCompletedItemIds`, 25 deep, written on natural end only). Do not persist current media or a full queue.
 - Update the ranker tests when changing queue policy; do not bury queue ordering in route components.
 - If queue architecture or `PlaybackCandidateRanker.ts` changes, keep this section in sync.
 
@@ -162,24 +162,26 @@ Expected queue behavior:
 - The same series remains a fallback when no better candidate exists, and a preferred continuation when it is part of the active shared-sequence run.
 - Up Next and natural-end autoplay use the same ranked next candidate. If natural end fires before the next lookup resolves, play records the pending ended item and advances once the next candidate arrives. (See Code-pointer notes for how natural-end and source swapping are composed.)
 - Preview `Shuffle` is an explicit user override for a bad initial suggestion. It replaces the in-memory preview media with ranked next media, may skip a partially watched suggestion, and must not persist queue context or navigate to playback. During a preview session, each Shuffle excludes previously skipped item ids and series ids from later Shuffle lookups so repeated presses do not bounce back to earlier suggestions. When the exclusion history exhausts the library (empty ranked result), Shuffle wraps: it resets the exclusions to just the current item/series and retries once, so it cycles instead of dead-ending; only a second empty result surfaces "No other meercast video found." Ranked current and ranked next media resolve the selected series before producing preview/play media: after the broad queue chooses a series candidate, fetch that series' episodes with user data via the TV Shows episodes endpoint (`getTvShowsApi(api).getEpisodes({ seriesId, ... })`, not a recursive `parentId` items query); partially watched episodes win first, otherwise `Played`/`PlayCount`/`LastPlayedDate` marks series progress and the first unplayed episode after the furthest progressed episode wins. This prevents restarting an in-progress series at episode 1 and does not persist queue context. Series episode pages are cached per client instance (promise-cached, so concurrent callers share one request; failures evict); the cache dies with the client on session change and is invalidated per series when playback starts or stops, since playback changes watch state.
-- Do not use Jellyfin Next Up endpoints, random shuffle, remote-control playback, or full queue persistence unless explicitly requested.
+- The tagged queue page is a random server-side sample: `getTaggedVideoQueuePage` requests `sortBy=Random` with a 100-item limit so successive fetches cover the whole tagged library instead of always returning the same first page. This randomized sample is explicitly requested and intentional; it applies only to the tagged queue page. Continue Watching (`/UserItems/Resume`), the `lastActive` item lookup, tagged-series eligibility checks, and series episode pages stay unrandomized.
+- Do not add Jellyfin Next Up endpoints, additional random/shuffle paths beyond the randomized tagged-queue sample, remote-control playback, or full queue persistence unless explicitly requested.
 
 Persisted `lastActive` is not current media. It stores only lightweight per-user ids and timestamps, never playback URLs, full media metadata, positions, or artwork. Only partially watched playback may set `lastActive`; natural end clears it for that item. (See Code-pointer notes for the persistence cadence.)
 
-When startup falls back to ranking, the current queue policy is stable and deterministic. Rank candidates in this order:
+When startup falls back to ranking, the queue policy is deterministic given the fetched sample: the ranker computes a fixed key tuple per candidate, and the original-fetch-order final tiebreaker is what carries the server's randomized sample order through otherwise tied candidates. Rank candidates in this order:
 
 1. Prefer unfinished/resumable items first. A candidate is unfinished when `PlaybackPositionTicks > 0`.
 2. The queue filter tag itself (normally `meercast`) is not a sequence tag. Remove it from candidate `sequenceTags` before ranking so it does not make the entire queue one sequence group.
 3. Within the same shared-sequence group, apply play-history ordering first so watched episodes do not replay before unwatched ones, then prefer continuing the most recent series before starting another series in that same tag group.
 4. When choosing the next same-tag series, prefer the series whose remaining candidates have the earliest `PremiereDate`.
 5. Within the chosen same-tag series, prefer lower `ParentIndexNumber`, then lower `IndexNumber`, then earlier `PremiereDate`, preserving Jellyfin/tag order for remaining ties.
-6. Prefer items outside recently played shows when `recentSeriesIds` is available. Recently played series are demoted most-recent-last, except for the shared-sequence continuation rule above. Only candidates with the same non-null `SeriesId` are penalized.
-7. Prefer never-played items. For parity with native, never-played means `LastPlayedDate` is missing or cannot be parsed.
-8. Prefer least-recently-played items. Among played items, the oldest valid `LastPlayedDate` wins.
-9. Apply shared-sequence ordering as a late tie-breaker among otherwise equivalent candidates. Tags that appear on more than one candidate form a sequence group; group order is the first Jellyfin/tag index where that shared tag appears.
-10. Preserve Jellyfin/tag order for all remaining ties.
+6. Prefer items not recently completed when `recentItemIds` is available. This is the strongest variety signal after resume: recently completed items are soft-demoted most-recent-last by exact item id, applied at the unit-head level only (it demotes just-played movies/standalones and whole units whose head just played), never inside a series' episode order. Soft demotion never excludes; `resolveSeriesPlayableItem` and series-internal resolution take no recency context.
+7. Prefer items outside recently played shows when `recentSeriesIds` is available. Recently played series are demoted most-recent-last, except for the shared-sequence continuation rule above. Only candidates with the same non-null `SeriesId` are penalized.
+8. Prefer never-played items. For parity with native, never-played means `LastPlayedDate` is missing or cannot be parsed.
+9. Prefer least-recently-played items. Among played items, the oldest valid `LastPlayedDate` wins.
+10. Apply shared-sequence ordering as a late tie-breaker among otherwise equivalent candidates. Tags that appear on more than one candidate form a sequence group; group order is the first Jellyfin/tag index where that shared tag appears.
+11. Preserve Jellyfin/tag order (the randomized sample order) for all remaining ties.
 
-Items from the same show remain valid fallbacks when no better candidate exists. Do not add random shuffle or remote-control playback paths unless explicitly requested.
+Items from the same show remain valid fallbacks when no better candidate exists. Do not add further random/shuffle or remote-control playback paths beyond the randomized tagged-queue sample unless explicitly requested.
 
 ### Logging
 

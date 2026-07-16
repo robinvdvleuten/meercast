@@ -450,8 +450,10 @@ it("resolves the ranked next meercast-tagged playback source", async () => {
 
   expect(params.get("fields")?.split(",")).toContain("Tags");
   expect(params.get("enableUserData")).toBe("true");
-  expect(params.has("sortBy")).toBe(false);
+  // The tagged queue page is a random server-side sample of the library.
+  expect(params.getAll("sortBy")).toEqual(["Random"]);
   expect(params.has("sortOrder")).toBe(false);
+  expect(params.get("limit")).toBe("100");
 
   const playbackInfo = playbackInfoPost();
 
@@ -738,6 +740,53 @@ it("excludes additional ranked next items and series when requested", async () =
   ).resolves.toEqual(expect.objectContaining({ itemId: "item-4" }));
 });
 
+it("demotes recently completed items in ranked next candidates", async () => {
+  queueItems({
+    Items: [
+      { Id: "item-2", Name: "Just Watched Movie", Type: "Movie" },
+      { Id: "item-3", Name: "Fresh Movie", Type: "Movie" },
+    ],
+  });
+
+  await expect(
+    client.getRankedNextMedia(
+      { itemId: "item-1", seriesId: null },
+      { recentItemIds: ["item-2"] },
+    ),
+  ).resolves.toEqual(expect.objectContaining({ itemId: "item-3" }));
+});
+
+it("still excludes the current item when it is also in the recent history", async () => {
+  queueItems({
+    Items: [
+      { Id: "item-1", Name: "Current Movie", Type: "Movie" },
+      { Id: "item-2", Name: "Recently Watched Movie", Type: "Movie" },
+    ],
+  });
+
+  // item-1 is excluded outright (current), item-2 is only soft-demoted, so
+  // it still plays rather than dead-ending the queue.
+  await expect(
+    client.getRankedNextMedia(
+      { itemId: "item-1", seriesId: null },
+      { recentItemIds: ["item-1", "item-2"] },
+    ),
+  ).resolves.toEqual(expect.objectContaining({ itemId: "item-2" }));
+});
+
+it("demotes recently completed items in the ranked startup fallback", async () => {
+  queueItems({
+    Items: [
+      { Id: "item-1", Name: "Just Watched Movie", Type: "Movie" },
+      { Id: "item-2", Name: "Fresh Movie", Type: "Movie" },
+    ],
+  });
+
+  await expect(
+    client.getStartupMedia({ recentItemIds: ["item-1"] }),
+  ).resolves.toEqual(expect.objectContaining({ itemId: "item-2" }));
+});
+
 it("resolves a ranked series candidate to that series' next playable episode", async () => {
   queueItems({
     Items: [
@@ -1005,6 +1054,8 @@ it("uses the first partially watched tagged resume item for startup", async () =
 
   expect(params.get("fields")?.split(",")).toContain("Tags");
   expect(params.get("enableUserData")).toBe("true");
+  // Resume must never be randomized: only the tagged queue page samples
+  // randomly; Continue Watching keeps the server's resume ordering.
   expect(params.has("sortBy")).toBe(false);
   expect(params.has("sortOrder")).toBe(false);
 });

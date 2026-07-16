@@ -27,9 +27,9 @@ export type RankedEntry<TCandidate extends PlaybackCandidate> = {
  */
 export function buildRankedEntries<TCandidate extends PlaybackCandidate>(
   candidates: TCandidate[],
-  recentSeriesIds: readonly string[],
+  context: PlaybackQueueContext = {},
 ): RankedEntry<TCandidate>[] {
-  const entries = buildRankingEntries(candidates, recentSeriesIds);
+  const entries = buildRankingEntries(candidates, context);
   const placements = buildSequenceUnitPlacements(entries);
 
   return entries
@@ -75,7 +75,7 @@ export function explainPlaybackRanking<TCandidate extends PlaybackCandidate>(
   candidates: TCandidate[],
   context: PlaybackQueueContext = {},
 ): PlaybackRankingExplanation[] {
-  return buildRankedEntries(candidates, context.recentSeriesIds ?? []).map(
+  return buildRankedEntries(candidates, context).map(
     ({ entry, head, tuple, withinUnitIndex }) => ({
       id: entry.candidate.id,
       isUnitHead: head === entry,

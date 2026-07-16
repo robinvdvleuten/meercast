@@ -428,6 +428,9 @@ export function SessionProvider({
         lastActiveSeriesId: normalizedQueue.lastActiveSeriesId,
         lastCompletedItemId: normalizedQueue.lastCompletedItemId,
         lastCompletedSeriesId: normalizedQueue.lastCompletedSeriesId,
+        // The item history is 25 deep; log its size, not the ids.
+        recentCompletedItemIdCount:
+          normalizedQueue.recentCompletedItemIds?.length ?? 0,
         recentCompletedSeriesIds: normalizedQueue.recentCompletedSeriesIds,
         userId: activeUserId,
       });

@@ -38,6 +38,7 @@ it("loads meercast media after authentication", async () => {
   expect(screen.getByLabelText("Tagged Feature thumbnail")).toBeTruthy();
   expect(getMeercastStartupMediaMock).toHaveBeenCalledWith({
     lastActiveItemId: null,
+    recentItemIds: null,
     recentSeriesIds: null,
   });
   expect(getPlaybackSourceMock).not.toHaveBeenCalled();
@@ -72,6 +73,7 @@ it("passes startup queue context to startup selection", async () => {
 
   expect(getMeercastStartupMediaMock).toHaveBeenCalledWith({
     lastActiveItemId: "item-active",
+    recentItemIds: null,
     recentSeriesIds: ["show-previous"],
   });
 });
@@ -153,6 +155,7 @@ it("shuffles to the next ranked media without persisting or navigating", async (
   expect(getRankedNextMediaMock).toHaveBeenCalledWith(defaultMedia, {
     excludeItemIds: ["item-1"],
     excludeSeriesIds: ["show-1"],
+    recentItemIds: null,
     recentSeriesIds: null,
   });
   expect(mockRouter.push).not.toHaveBeenCalledWith("/play");
@@ -195,11 +198,13 @@ it("excludes skipped preview items and series from repeated shuffles", async () 
   expect(getRankedNextMediaMock).toHaveBeenNthCalledWith(1, defaultMedia, {
     excludeItemIds: ["item-1"],
     excludeSeriesIds: ["show-1"],
+    recentItemIds: null,
     recentSeriesIds: null,
   });
   expect(getRankedNextMediaMock).toHaveBeenNthCalledWith(2, nextMedia, {
     excludeItemIds: ["item-2", "item-1"],
     excludeSeriesIds: ["show-2", "show-1"],
+    recentItemIds: null,
     recentSeriesIds: null,
   });
 });
@@ -221,6 +226,7 @@ it("wraps shuffle exclusions and retries once when the queue is exhausted", asyn
   expect(getRankedNextMediaMock).toHaveBeenNthCalledWith(2, defaultMedia, {
     excludeItemIds: ["item-1"],
     excludeSeriesIds: ["show-1"],
+    recentItemIds: null,
     recentSeriesIds: null,
   });
   expect(mockConsoleLog).toHaveBeenCalledWith(

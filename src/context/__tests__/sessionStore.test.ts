@@ -90,6 +90,23 @@ describe("normalizeQueue", () => {
       }).recentCompletedSeriesIds,
     ).toEqual(["series-2"]);
   });
+
+  it("keeps an existing recent item history and defaults it to null", () => {
+    expect(normalizeQueue({}).recentCompletedItemIds).toBeNull();
+    expect(
+      normalizeQueue({
+        recentCompletedItemIds: ["item-2", "item-1"],
+      }).recentCompletedItemIds,
+    ).toEqual(["item-2", "item-1"]);
+  });
+
+  it("does not seed recent item history from the legacy completed item", () => {
+    // Unlike the series history, there is no legacy single-item window worth
+    // seeding; a one-deep seed adds nothing to a 25-deep history.
+    expect(
+      normalizeQueue({ lastCompletedItemId: "item-1" }).recentCompletedItemIds,
+    ).toBeNull();
+  });
 });
 
 describe("createSessionStorage availability", () => {
@@ -273,6 +290,24 @@ describe("createSessionStorage queues", () => {
     ).resolves.toEqual({
       "user-1": normalizeQueue({ lastCompletedSeriesId: "show-previous" }),
     });
+  });
+
+  it("round-trips a populated recent item history", async () => {
+    mockAsyncGetItem.mockResolvedValue(
+      JSON.stringify({
+        queues: {
+          "user-1": { recentCompletedItemIds: ["item-2", "item-1"] },
+        },
+        serverUrl: TEST_SERVER_URL,
+      }),
+    );
+
+    const queues = await createSessionStorage().loadQueues(TEST_SERVER_URL);
+
+    expect(queues["user-1"].recentCompletedItemIds).toEqual([
+      "item-2",
+      "item-1",
+    ]);
   });
 
   it("ignores queues persisted for a different server", async () => {

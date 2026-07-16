@@ -253,7 +253,24 @@ it("loads ranked next media from the authenticated session", async () => {
 
   await waitFor(() => {
     expect(getRankedNextMediaMock).toHaveBeenCalledWith(defaultMedia, {
+      recentItemIds: null,
       recentSeriesIds: null,
+    });
+  });
+});
+
+it("passes the persisted recent item history to ranked next selection", async () => {
+  renderWithSession(<PlayScreen />, defaultMedia, {
+    recentCompletedItemIds: ["item-previous"],
+    recentCompletedSeriesIds: ["show-previous"],
+  });
+
+  await screen.findByLabelText("Playing Tagged Feature");
+
+  await waitFor(() => {
+    expect(getRankedNextMediaMock).toHaveBeenCalledWith(defaultMedia, {
+      recentItemIds: ["item-previous"],
+      recentSeriesIds: ["show-previous"],
     });
   });
 });
@@ -263,6 +280,7 @@ it("does not show up next before the final 30 seconds", async () => {
   await screen.findByLabelText("Playing Tagged Feature");
   await waitFor(() => {
     expect(getRankedNextMediaMock).toHaveBeenCalledWith(defaultMedia, {
+      recentItemIds: null,
       recentSeriesIds: null,
     });
   });
@@ -277,6 +295,7 @@ it("shows the up next tile near the end with tvOS focus props", async () => {
   await screen.findByLabelText("Playing Tagged Feature");
   await waitFor(() => {
     expect(getRankedNextMediaMock).toHaveBeenCalledWith(defaultMedia, {
+      recentItemIds: null,
       recentSeriesIds: null,
     });
   });
@@ -304,6 +323,7 @@ it("plays the next media when pressing the up next tile", async () => {
   await screen.findByLabelText("Playing Tagged Feature");
   await waitFor(() => {
     expect(getRankedNextMediaMock).toHaveBeenCalledWith(defaultMedia, {
+      recentItemIds: null,
       recentSeriesIds: null,
     });
   });
@@ -321,6 +341,7 @@ it("autoplays ranked next media when the current video ends naturally", async ()
   await screen.findByLabelText("Playing Tagged Feature");
   await waitFor(() => {
     expect(getRankedNextMediaMock).toHaveBeenCalledWith(defaultMedia, {
+      recentItemIds: null,
       recentSeriesIds: null,
     });
   });
@@ -336,6 +357,7 @@ it("reuses one player and reports the previous session stopped before loading th
   await screen.findByLabelText("Playing Tagged Feature");
   await waitFor(() => {
     expect(getRankedNextMediaMock).toHaveBeenCalledWith(defaultMedia, {
+      recentItemIds: null,
       recentSeriesIds: null,
     });
   });
@@ -443,6 +465,7 @@ it("persists last completed queue context when the video ends naturally", async 
       lastActiveUpdatedAt: null,
       lastCompletedItemId: "item-1",
       lastCompletedSeriesId: "show-1",
+      recentCompletedItemIds: ["item-1"],
       recentCompletedSeriesIds: ["show-1"],
     }),
   );

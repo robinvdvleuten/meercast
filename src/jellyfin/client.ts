@@ -5,6 +5,7 @@ import type { BaseItemKind } from "@jellyfin/sdk/lib/generated-client/models/bas
 import type { DeviceProfile } from "@jellyfin/sdk/lib/generated-client/models/device-profile";
 import type { ImageType } from "@jellyfin/sdk/lib/generated-client/models/image-type";
 import { ItemFields } from "@jellyfin/sdk/lib/generated-client/models/item-fields";
+import { ItemSortBy } from "@jellyfin/sdk/lib/generated-client/models/item-sort-by";
 import type { MediaSourceInfo } from "@jellyfin/sdk/lib/generated-client/models/media-source-info";
 import type { MediaStream } from "@jellyfin/sdk/lib/generated-client/models/media-stream";
 import type { MediaType } from "@jellyfin/sdk/lib/generated-client/models/media-type";
@@ -29,6 +30,7 @@ import { getUserApi } from "@jellyfin/sdk/lib/utils/api/user-api";
 import Constants from "expo-constants";
 
 import {
+  pushRecentItem,
   pushRecentSeries,
   rankPlaybackCandidates,
   type PlaybackCandidate,
@@ -104,12 +106,14 @@ export type RankedMeercastQueueOptions = {
   excludeItemId?: string;
   excludeItemIds?: readonly string[] | null;
   excludeSeriesIds?: readonly string[] | null;
+  recentItemIds?: readonly string[] | null;
   recentSeriesIds?: readonly string[] | null;
   tag?: string;
   userId: string;
 };
 export type MeercastStartupMediaOptions = {
   lastActiveItemId?: string | null;
+  recentItemIds?: readonly string[] | null;
   recentSeriesIds?: readonly string[] | null;
   tag?: string;
 };
@@ -118,6 +122,7 @@ export type RankedMeercastCandidate = {
   item: TaggedVideoItem;
 };
 export type RankedMediaOptions = {
+  recentItemIds?: readonly string[] | null;
   recentSeriesIds?: readonly string[] | null;
   tag?: string;
 };
@@ -178,7 +183,10 @@ const AVPLAYER_DEVICE_PROFILE: DeviceProfile = {
   ],
 };
 const TICKS_PER_SECOND = 10_000_000;
-const NEXT_TAGGED_VIDEO_LOOKUP_LIMIT = 25;
+// Random sample size for the tagged queue page. Large enough that the
+// ranker sees a representative slice of the tagged library, and well above
+// RECENT_ITEM_HISTORY_LIMIT so soft demotion always leaves fresh candidates.
+const TAGGED_VIDEO_QUEUE_SAMPLE_LIMIT = 100;
 const RESUME_ITEMS_LOOKUP_LIMIT = 25;
 const SERIES_VIDEO_LOOKUP_LIMIT = 1_000;
 const MEERCAST_ITEM_REQUEST = {
@@ -385,15 +393,13 @@ export function createClient(api: JellyfinApi, userId: string) {
     ) => getRankedNextMedia(api, userId, current, options, fetchSeriesEpisodes),
     getRankedNextPlaybackSource: (
       current: CurrentRef,
-      recentSeriesIds?: readonly string[] | null,
-      tag?: string,
+      options: RankedNextMediaOptions = {},
     ) =>
       getRankedNextPlaybackSource(
         api,
         userId,
         current,
-        recentSeriesIds,
-        tag,
+        options,
         fetchSeriesEpisodes,
       ),
     getPlaybackSource: (media: CurrentMedia) =>
@@ -494,8 +500,11 @@ async function getTaggedVideoQueuePage(
 ): Promise<TaggedVideoItem[]> {
   const { data } = await getItemsApi(api).getItems({
     ...MEERCAST_ITEM_REQUEST,
-    limit: NEXT_TAGGED_VIDEO_LOOKUP_LIMIT,
+    limit: TAGGED_VIDEO_QUEUE_SAMPLE_LIMIT,
     recursive: true,
+    // Random server-side sampling so successive queue pages cover the whole
+    // tagged library instead of always returning the same first page.
+    sortBy: [ItemSortBy.Random],
     tags: [tag],
     userId,
   });
@@ -792,6 +801,7 @@ function rankMeercastQueueItems(
     excludeItemId,
     excludeItemIds,
     excludeSeriesIds,
+    recentItemIds,
     recentSeriesIds,
     tag = "meercast",
   }: Omit<RankedMeercastQueueOptions, "userId"> = {},
@@ -808,9 +818,10 @@ function rankMeercastQueueItems(
     .map((item) => toPlaybackCandidate(item, tag))
     .filter((candidate) => candidate !== null);
 
-  return rankPlaybackCandidates(candidates, { recentSeriesIds }).map(
-    ({ id, item }) => ({ id, item }),
-  );
+  return rankPlaybackCandidates(candidates, {
+    recentItemIds,
+    recentSeriesIds,
+  }).map(({ id, item }) => ({ id, item }));
 }
 
 async function getRankedMeercastQueue(
@@ -831,6 +842,7 @@ async function getMeercastStartupMedia(
   userId: string,
   {
     lastActiveItemId,
+    recentItemIds,
     recentSeriesIds,
     tag = "meercast",
   }: MeercastStartupMediaOptions = {},
@@ -865,11 +877,13 @@ async function getMeercastStartupMedia(
   }
 
   log.info("jellyfin.startup_media_ranked_fallback", {
+    recentItemIdCount: recentItemIds?.length ?? 0,
     recentSeriesIds,
     userId,
   });
 
   const rankedCandidate = rankMeercastQueueItems(queueItems, {
+    recentItemIds,
     recentSeriesIds,
     tag,
   })[0];
@@ -905,10 +919,11 @@ async function getRankedCurrentPlaybackSource(
 async function getRankedCurrentMedia(
   api: JellyfinApi,
   userId: string,
-  { recentSeriesIds, tag = "meercast" }: RankedMediaOptions = {},
+  { recentItemIds, recentSeriesIds, tag = "meercast" }: RankedMediaOptions = {},
   fetchSeriesEpisodes: SeriesEpisodesFetcher,
 ): Promise<CurrentMedia> {
   const rankedCandidates = await getRankedMeercastQueue(api, {
+    recentItemIds,
     recentSeriesIds,
     tag,
     userId,
@@ -931,18 +946,14 @@ async function getRankedNextPlaybackSource(
   api: JellyfinApi,
   userId: string,
   current: CurrentRef,
-  recentSeriesIds: readonly string[] | null | undefined,
-  tag = "meercast",
+  options: RankedNextMediaOptions = {},
   fetchSeriesEpisodes: SeriesEpisodesFetcher,
 ): Promise<PlaybackSource | null> {
   const media = await getRankedNextMedia(
     api,
     userId,
     current,
-    {
-      recentSeriesIds,
-      tag,
-    },
+    options,
     fetchSeriesEpisodes,
   );
 
@@ -956,6 +967,7 @@ async function getRankedNextMedia(
   {
     excludeItemIds,
     excludeSeriesIds,
+    recentItemIds,
     recentSeriesIds,
     tag = "meercast",
   }: RankedNextMediaOptions = {},
@@ -965,6 +977,9 @@ async function getRankedNextMedia(
     excludeItemId: current.itemId,
     excludeItemIds,
     excludeSeriesIds,
+    // The current item is excluded outright above; pushing it into the
+    // recency context keeps the demotion window correct regardless.
+    recentItemIds: pushRecentItem(recentItemIds, current.itemId),
     recentSeriesIds: pushRecentSeries(recentSeriesIds, current.seriesId),
     tag,
     userId,

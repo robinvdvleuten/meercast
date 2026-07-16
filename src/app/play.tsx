@@ -14,7 +14,10 @@ import {
   type JellyfinClient,
   type PlaybackSource,
 } from "../jellyfin/client";
-import { pushRecentSeries } from "../playback/PlaybackCandidateRanker";
+import {
+  pushRecentItem,
+  pushRecentSeries,
+} from "../playback/PlaybackCandidateRanker";
 import {
   usePersistentVideoPlayer,
   usePlaystateReporting,
@@ -84,6 +87,7 @@ export default function PlayScreen() {
     <PlaybackPlayer
       client={client}
       media={current}
+      recentCompletedItemIds={queue.recentCompletedItemIds}
       recentCompletedSeriesIds={queue.recentCompletedSeriesIds}
       onNaturalEnd={(completedMedia) => {
         log.info("play.natural_end_queue_update", {
@@ -99,6 +103,10 @@ export default function PlayScreen() {
           lastActiveUpdatedAt: null,
           lastCompletedItemId: completedMedia.itemId,
           lastCompletedSeriesId: completedMedia.seriesId,
+          recentCompletedItemIds: pushRecentItem(
+            currentQueue.recentCompletedItemIds,
+            completedMedia.itemId,
+          ),
           recentCompletedSeriesIds: pushRecentSeries(
             currentQueue.recentCompletedSeriesIds,
             completedMedia.seriesId,
@@ -118,6 +126,7 @@ function PlaybackPlayer({
   onNaturalEnd,
   onPlaybackProgress,
   onPlayNext,
+  recentCompletedItemIds,
   recentCompletedSeriesIds,
 }: {
   client: JellyfinClient;
@@ -125,6 +134,7 @@ function PlaybackPlayer({
   onNaturalEnd: (media: CurrentMedia) => void;
   onPlaybackProgress: (media: CurrentMedia, positionSeconds: number) => void;
   onPlayNext: (media: CurrentMedia) => void;
+  recentCompletedItemIds?: string[] | null;
   recentCompletedSeriesIds?: string[] | null;
 }) {
   const styles = useStyles();
@@ -244,6 +254,7 @@ function PlaybackPlayer({
     async function loadNextMedia() {
       try {
         const source = await client.getRankedNextMedia(media, {
+          recentItemIds: recentCompletedItemIds,
           recentSeriesIds: recentCompletedSeriesIds,
         });
 
@@ -306,7 +317,13 @@ function PlaybackPlayer({
     return () => {
       isCurrent = false;
     };
-  }, [client, media, playNext, recentCompletedSeriesIds]);
+  }, [
+    client,
+    media,
+    playNext,
+    recentCompletedItemIds,
+    recentCompletedSeriesIds,
+  ]);
 
   const isLoadingPlaybackSource =
     playbackState.itemId !== media.itemId || playbackState.status === "loading";
