@@ -21,7 +21,13 @@ export type PlaybackCandidate = {
 };
 
 export type PlaybackQueueContext = {
+  /** Hard-excluded item ids: never ranked, never returned. */
+  excludeItemIds?: readonly string[] | null;
+  /** Hard-excluded series ids: no candidate of that series is ranked. */
+  excludeSeriesIds?: readonly string[] | null;
+  /** Recently completed item ids, most-recent-first: soft demotion only. */
   recentItemIds?: readonly string[] | null;
+  /** Recently completed series ids, most-recent-first: soft demotion only. */
   recentSeriesIds?: readonly string[] | null;
 };
 
@@ -56,6 +62,34 @@ type SequenceSeriesGroup = {
   key: string;
   tagGroup: number;
 };
+
+/**
+ * Splits candidates into the eligible set and the hard-excluded set before
+ * any rank keys are computed. Exclusion runs first so excluded candidates
+ * cannot influence sequence grouping, tag-group order, or original-index
+ * tiebreaks — matching the previous pre-ranking filter in the client.
+ */
+export function partitionPlaybackCandidates<
+  TCandidate extends PlaybackCandidate,
+>(
+  candidates: TCandidate[],
+  { excludeItemIds, excludeSeriesIds }: PlaybackQueueContext = {},
+): { eligible: TCandidate[]; excluded: TCandidate[] } {
+  const excludedItemIds = new Set(excludeItemIds ?? []);
+  const excludedSeriesIds = new Set(excludeSeriesIds ?? []);
+  const eligible: TCandidate[] = [];
+  const excluded: TCandidate[] = [];
+
+  for (const candidate of candidates) {
+    const isExcluded =
+      excludedItemIds.has(candidate.id) ||
+      (candidate.seriesId ? excludedSeriesIds.has(candidate.seriesId) : false);
+
+    (isExcluded ? excluded : eligible).push(candidate);
+  }
+
+  return { eligible, excluded };
+}
 
 /**
  * A resumable candidate has real playback progress and is not marked played;

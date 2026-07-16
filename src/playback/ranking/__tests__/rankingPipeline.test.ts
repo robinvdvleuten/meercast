@@ -251,6 +251,59 @@ it("keeps within-unit episode order regardless of item recency", () => {
   ).toEqual(["episode-1", "episode-2"]);
 });
 
+it("hard-excludes items and series from the ranked result", () => {
+  expect(
+    rankPlaybackCandidates(
+      [
+        { id: "excluded-item" },
+        { id: "excluded-episode", seriesId: "excluded-show" },
+        { id: "eligible" },
+      ],
+      {
+        excludeItemIds: ["excluded-item"],
+        excludeSeriesIds: ["excluded-show"],
+      },
+    ).map((candidate) => candidate.id),
+  ).toEqual(["eligible"]);
+});
+
+it("returns an empty result when exclusions exhaust the pool", () => {
+  expect(
+    rankPlaybackCandidates([{ id: "only" }], { excludeItemIds: ["only"] }),
+  ).toEqual([]);
+});
+
+it("keeps excluded candidates out of sequence grouping", () => {
+  // "saga" is shared only through the excluded candidate; once it is
+  // dropped before key computation, the tag no longer groups the survivor,
+  // so both remaining candidates rank as singletons in input order.
+  expect(
+    rankPlaybackCandidates(
+      [
+        { id: "plain" },
+        { id: "excluded", sequenceTags: ["saga"] },
+        { id: "tagged-survivor", sequenceTags: ["saga"] },
+      ],
+      { excludeItemIds: ["excluded"] },
+    ).map((candidate) => candidate.id),
+  ).toEqual(["plain", "tagged-survivor"]);
+});
+
+it("explains excluded candidates alongside the ranked entries", () => {
+  const explanations = explainPlaybackRanking(
+    [{ id: "excluded-item" }, { id: "eligible" }],
+    { excludeItemIds: ["excluded-item"] },
+  );
+
+  expect(explanations.map(({ excluded, id }) => ({ excluded, id }))).toEqual([
+    { excluded: false, id: "eligible" },
+    { excluded: true, id: "excluded-item" },
+  ]);
+  expect(explanations[1].keys).toEqual({});
+  expect(explanations[1].tuple).toEqual([]);
+  expect(explanations[1].originalIndex).toEqual(0);
+});
+
 it("explains item recency with a named recentItem key", () => {
   const explanations = explainPlaybackRanking(
     [{ id: "just-watched" }, { id: "fresh" }],

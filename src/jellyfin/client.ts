@@ -809,19 +809,15 @@ function rankMeercastQueueItems(
     tag = "meercast",
   }: Omit<RankedMeercastQueueOptions, "userId"> = {},
 ): RankedMeercastCandidate[] {
-  const excludedItemIds = new Set(
-    [excludeItemId, ...(excludeItemIds ?? [])].filter((id): id is string =>
-      Boolean(id),
-    ),
-  );
-  const excludedSeriesIds = new Set(excludeSeriesIds ?? []);
   const candidates = items
-    .filter((item) => !item.Id || !excludedItemIds.has(item.Id))
-    .filter((item) => !item.SeriesId || !excludedSeriesIds.has(item.SeriesId))
     .map((item) => toPlaybackCandidate(item, tag))
     .filter((candidate) => candidate !== null);
 
   return rankPlaybackCandidates(candidates, {
+    excludeItemIds: [excludeItemId, ...(excludeItemIds ?? [])].filter(
+      (id): id is string => Boolean(id),
+    ),
+    excludeSeriesIds,
     recentItemIds,
     recentSeriesIds,
   }).map(({ id, item }) => ({ id, item }));

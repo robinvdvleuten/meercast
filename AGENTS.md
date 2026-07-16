@@ -144,7 +144,7 @@ Jellyfin playstate reporting is a separate `playSessionId`-keyed synchronization
 Queue behavior is intentionally split:
 
 - Keep Jellyfin SDK calls and playable-source resolution in `src/jellyfin/client.ts`.
-- Keep candidate ordering in the pure `src/playback/PlaybackCandidateRanker.ts` module.
+- Keep candidate ordering in the pure `src/playback/PlaybackCandidateRanker.ts` module. Every queue signal flows through its single `PlaybackQueueContext`: hard exclusions (`excludeItemIds`/`excludeSeriesIds`, dropped before any rank key is computed; an empty result signals an exhausted pool, which is what shuffle's wrap-around keys off) and soft recency demotions (`recentItemIds`/`recentSeriesIds`). Do not filter candidates in `src/jellyfin/client.ts`; `explainPlaybackRanking` reports ranked tuples and excluded candidates in one dump.
 - Preview and play must use the same shared queue helper. Preview ranks the current item once and stores it in `MediaContext.current`; play consumes that current media and must not rerank it.
 - Play may rank the next item using the active current item as context.
 - Persist only lightweight user-session queue context, such as the last completed item and series, the recent completed series window (`recentCompletedSeriesIds`, 5 deep), and the recent completed item window (`recentCompletedItemIds`, 25 deep, written on natural end only). Do not persist current media or a full queue.

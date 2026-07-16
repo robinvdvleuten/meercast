@@ -71,6 +71,13 @@ export function pushRecentItem(
  * per candidate and sorting once — a total order by construction (the
  * previous branching comparator could cycle; see the F1 regression test).
  *
+ * The context carries every queue signal in one place: hard exclusions
+ * (`excludeItemIds`/`excludeSeriesIds`, dropped before any key is computed
+ * and never returned — an empty result means the exclusions exhausted the
+ * pool) and soft recency demotions (`recentItemIds`/`recentSeriesIds`).
+ * Use `explainPlaybackRanking` to see both the ranked tuples and the
+ * excluded candidates for a given lookup.
+ *
  * Every candidate belongs to exactly one sequence unit: the group sharing
  * its governing sequence tag, or a singleton of itself. Members are ordered
  * within their unit (play history, then continuation of the actively
