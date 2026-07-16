@@ -1054,6 +1054,9 @@ it("uses the first partially watched tagged resume item for startup", async () =
 
   expect(params.get("fields")?.split(",")).toContain("Tags");
   expect(params.get("enableUserData")).toBe("true");
+  // Tagged eligibility filters client-side, so the resume page must be
+  // large enough that tagged resumable items are not silently truncated.
+  expect(params.get("limit")).toBe("100");
   // Resume must never be randomized: only the tagged queue page samples
   // randomly; Continue Watching keeps the server's resume ordering.
   expect(params.has("sortBy")).toBe(false);

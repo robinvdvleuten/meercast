@@ -187,7 +187,10 @@ const TICKS_PER_SECOND = 10_000_000;
 // ranker sees a representative slice of the tagged library, and well above
 // RECENT_ITEM_HISTORY_LIMIT so soft demotion always leaves fresh candidates.
 const TAGGED_VIDEO_QUEUE_SAMPLE_LIMIT = 100;
-const RESUME_ITEMS_LOOKUP_LIMIT = 25;
+// Tagged eligibility is filtered client-side, so a tagged resumable item
+// beyond this page would silently miss and startup would skip resume. Keep
+// the page comfortably larger than any realistic Continue Watching list.
+const RESUME_ITEMS_LOOKUP_LIMIT = 100;
 const SERIES_VIDEO_LOOKUP_LIMIT = 1_000;
 const MEERCAST_ITEM_REQUEST = {
   enableImages: true,
