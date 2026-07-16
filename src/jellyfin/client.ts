@@ -858,14 +858,20 @@ async function getMeercastStartupMedia(
   }
 
   // The last-active lookup and the ranked queue page are independent, so
-  // fetch them together: a stale hint no longer costs an extra round trip
-  // before the ranked fallback can start.
-  const [lastActiveItem, queueItems] = await Promise.all([
-    lastActiveItemId
-      ? getItemById(api, userId, lastActiveItemId)
-      : Promise.resolve(null),
-    getTaggedVideoQueuePage(api, userId, tag),
-  ]);
+  // fire them together (item lookup first): a stale hint no longer costs an
+  // extra round trip before the ranked fallback can start. The queue page is
+  // only awaited on the fallback path, so an accepted hint neither waits for
+  // the sample nor fails when its prefetch does.
+  const lastActiveItemPromise = lastActiveItemId
+    ? getItemById(api, userId, lastActiveItemId)
+    : Promise.resolve(null);
+  const queuePagePromise = getTaggedVideoQueuePage(api, userId, tag);
+
+  // Mark a discarded prefetch rejection as handled; awaiting the promise on
+  // the fallback path still surfaces the original error.
+  queuePagePromise.catch(() => undefined);
+
+  const lastActiveItem = await lastActiveItemPromise;
 
   if (
     lastActiveItem &&
@@ -878,6 +884,8 @@ async function getMeercastStartupMedia(
     });
     return toCurrentMedia(api, lastActiveItem);
   }
+
+  const queueItems = await queuePagePromise;
 
   log.info("jellyfin.startup_media_ranked_fallback", {
     recentItemIdCount: recentItemIds?.length ?? 0,

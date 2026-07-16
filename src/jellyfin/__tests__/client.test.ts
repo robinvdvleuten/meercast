@@ -79,7 +79,9 @@ const currentMedia = {
   title: "Tagged Feature",
 };
 
-let itemsQueue: ItemsResponse[] = [];
+type QueuedItemsResponse = ItemsResponse | { failStatus: number };
+
+let itemsQueue: QueuedItemsResponse[] = [];
 let episodesQueue: ItemsResponse[] = [];
 let resumeQueue: ItemsResponse[] = [];
 let playbackInfoQueue: PlaybackInfoResponse[] = [];
@@ -91,9 +93,11 @@ const mock = new MockAdapter(api.axiosInstance, {
   onNoMatch: "throwException",
 });
 
-mock
-  .onGet(/\/Items\?/)
-  .reply(() => [200, itemsQueue.length ? itemsQueue.shift() : DEFAULT_ITEMS]);
+mock.onGet(/\/Items\?/).reply(() => {
+  const next = itemsQueue.length ? itemsQueue.shift() : DEFAULT_ITEMS;
+
+  return next && "failStatus" in next ? [next.failStatus, {}] : [200, next];
+});
 mock
   .onGet(/\/Shows\/[^/]+\/Episodes/)
   .reply(() => [
@@ -141,6 +145,10 @@ mock
 
 function queueItems(data: ItemsResponse) {
   itemsQueue.push(data);
+}
+
+function queueItemsFailure(failStatus = 500) {
+  itemsQueue.push({ failStatus });
 }
 
 function queueEpisodes(data: ItemsResponse) {
@@ -1279,6 +1287,34 @@ it("uses a validated last active item from a tagged series", async () => {
   expect(seriesParams.get("tags")).toBe("meercast");
   expect(seriesParams.get("includeItemTypes")).toBe("Series");
   expect(seriesParams.get("fields")?.split(",")).toContain("Tags");
+});
+
+it("uses a validated last active item even when the queue page prefetch fails", async () => {
+  queueItems({
+    Items: [
+      {
+        Id: "item-active",
+        Name: "Last Active",
+        Tags: ["meercast"],
+        Type: "Episode",
+        UserData: { PlaybackPositionTicks: 120_000_000 },
+      },
+    ],
+  });
+  // The ranked queue page prefetch fires in parallel but is only awaited on
+  // the fallback path; its failure must not reject an accepted hint.
+  queueItemsFailure();
+
+  await expect(
+    client.getStartupMedia({
+      lastActiveItemId: "item-active",
+    }),
+  ).resolves.toEqual(
+    expect.objectContaining({
+      itemId: "item-active",
+      title: "Last Active",
+    }),
+  );
 });
 
 it("falls back to ranked current when the last active hint is not resumable", async () => {
