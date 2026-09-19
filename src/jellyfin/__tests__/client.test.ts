@@ -68,14 +68,14 @@ const api = createJellyfinApi(BASE_PATH, "test-device-id");
 let client = createClient(api, "user-1");
 const currentMedia = {
   backdropUri:
-    "https://jellyfin.example.test/Items/show-1/Images/Backdrop?tag=show-backdrop-tag",
+    "https://jellyfin.example.test/Items/show-1/Images/Backdrop?maxWidth=1920&quality=80&tag=show-backdrop-tag",
   itemId: "item-1",
   resumePositionSeconds: 0,
   runtimeLabel: "23 min",
   seriesId: "show-1",
   seriesName: "Babar",
   thumbnailUri:
-    "https://jellyfin.example.test/Items/item-1/Images/Primary?tag=primary-tag",
+    "https://jellyfin.example.test/Items/item-1/Images/Primary?maxWidth=640&quality=80&tag=primary-tag",
   title: "Tagged Feature",
 };
 
@@ -1724,6 +1724,34 @@ it("resolves relative Jellyfin transcoding URLs against the server URL", async (
       uri: "https://jellyfin.example.test/videos/item-1/master.m3u8",
     }),
   );
+});
+
+it("requests server-side resized thumbnail and backdrop images", async () => {
+  queueItems({
+    Items: [
+      {
+        Id: "item-1",
+        ImageTags: { Primary: "primary-tag" },
+        Name: "Sized Feature",
+        ParentBackdropImageTags: ["show-backdrop-tag"],
+        ParentBackdropItemId: "show-1",
+        Type: "Episode",
+      },
+    ],
+  });
+
+  const media = await client.getRankedCurrentMedia();
+  const thumbnailParams = new URL(media.thumbnailUri ?? "").searchParams;
+  const backdropParams = new URL(media.backdropUri ?? "").searchParams;
+
+  expect(media.thumbnailUri).toContain("/Items/item-1/Images/Primary");
+  expect(thumbnailParams.get("tag")).toBe("primary-tag");
+  expect(Number(thumbnailParams.get("maxWidth"))).toBeLessThanOrEqual(640);
+  expect(thumbnailParams.get("quality")).not.toBeNull();
+  expect(media.backdropUri).toContain("/Items/show-1/Images/Backdrop");
+  expect(backdropParams.get("tag")).toBe("show-backdrop-tag");
+  expect(backdropParams.get("maxWidth")).not.toBeNull();
+  expect(backdropParams.get("quality")).not.toBeNull();
 });
 
 it("does not use episode backdrop as a fallback for episode preview", async () => {

@@ -4,6 +4,7 @@ import type { BaseItemDto } from "@jellyfin/sdk/lib/generated-client/models/base
 import type { BaseItemKind } from "@jellyfin/sdk/lib/generated-client/models/base-item-kind";
 import type { DeviceProfile } from "@jellyfin/sdk/lib/generated-client/models/device-profile";
 import type { ImageType } from "@jellyfin/sdk/lib/generated-client/models/image-type";
+import type { ImageRequestParameters } from "@jellyfin/sdk/lib/models/api/image-request-parameters";
 import { ItemFields } from "@jellyfin/sdk/lib/generated-client/models/item-fields";
 import { ItemSortBy } from "@jellyfin/sdk/lib/generated-client/models/item-sort-by";
 import type { MediaSourceInfo } from "@jellyfin/sdk/lib/generated-client/models/media-source-info";
@@ -1052,6 +1053,19 @@ function toResumePositionSeconds(
   return playbackPositionTicks / TICKS_PER_SECOND;
 }
 
+// Server-side resize hints. Jellyfin serves the original file without them,
+// so every preview thumbnail and backdrop would download at full size. The
+// thumbnail renders at most ~220pt wide (see `theme.thumbnailWidth`), so a
+// 640px cap keeps it sharp on a 2x display; the backdrop fills the screen.
+const THUMBNAIL_IMAGE_PARAMS: ImageRequestParameters = {
+  maxWidth: 640,
+  quality: 80,
+};
+const BACKDROP_IMAGE_PARAMS: ImageRequestParameters = {
+  maxWidth: 1920,
+  quality: 80,
+};
+
 function getShowBackdropUri(
   api: JellyfinApi,
   item: TaggedVideoItem,
@@ -1066,14 +1080,25 @@ function getShowBackdropUri(
         }
       : item;
 
-  return imageApi.getItemBackdropImageUrls(backdropSource)[0] ?? null;
+  return (
+    imageApi.getItemBackdropImageUrls(
+      backdropSource,
+      BACKDROP_IMAGE_PARAMS,
+    )[0] ?? null
+  );
 }
 
 function getThumbnailUri(
   api: JellyfinApi,
   item: TaggedVideoItem,
 ): string | null {
-  return getImageApi(api).getItemImageUrl(item, PRIMARY_IMAGE_TYPE) ?? null;
+  return (
+    getImageApi(api).getItemImageUrl(
+      item,
+      PRIMARY_IMAGE_TYPE,
+      THUMBNAIL_IMAGE_PARAMS,
+    ) ?? null
+  );
 }
 
 function toAbsoluteJellyfinUrl(api: JellyfinApi, uri: string): string {
