@@ -935,6 +935,106 @@ it("resolves an in-progress series to the first unplayed episode after progress"
   );
 });
 
+function progressShowEpisode(
+  indexNumber: number,
+  userData?: Partial<BaseItemDto>["UserData"],
+): Partial<BaseItemDto> {
+  return {
+    Id: `item-${indexNumber}`,
+    IndexNumber: indexNumber,
+    Name: `Episode ${indexNumber}`,
+    ParentIndexNumber: 1,
+    SeriesId: "show-progress",
+    SeriesName: "Progress Show",
+    Type: "Episode",
+    UserData: userData,
+  };
+}
+
+it("does not treat a started-but-unplayed episode as series progress", async () => {
+  // Jellyfin bumps PlayCount/LastPlayedDate on playback start; an episode
+  // abandoned early ends up with position 0 and Played false but PlayCount 1.
+  const startedOnly = {
+    LastPlayedDate: "2026-01-01T12:00:00.000Z",
+    PlayCount: 1,
+    Played: false,
+  };
+
+  queueItems({ Items: [progressShowEpisode(2)] });
+  queueEpisodes({
+    Items: [
+      progressShowEpisode(1, startedOnly),
+      progressShowEpisode(2),
+      progressShowEpisode(3, startedOnly),
+    ],
+  });
+
+  await expect(
+    client.getRankedNextMedia({
+      itemId: "current-item",
+      seriesId: "show-current",
+    }),
+  ).resolves.toEqual(expect.objectContaining({ itemId: "item-1" }));
+});
+
+it("resumes a fresh series after the last played episode, ignoring later started-only episodes", async () => {
+  queueItems({ Items: [progressShowEpisode(3)] });
+  queueEpisodes({
+    Items: [
+      progressShowEpisode(1, { PlayCount: 1, Played: true }),
+      progressShowEpisode(2),
+      progressShowEpisode(3, { PlayCount: 1, Played: false }),
+    ],
+  });
+
+  await expect(
+    client.getRankedNextMedia({
+      itemId: "current-item",
+      seriesId: "show-current",
+    }),
+  ).resolves.toEqual(expect.objectContaining({ itemId: "item-2" }));
+});
+
+it("never resolves the next media to the currently playing episode", async () => {
+  // While item-2 plays (resumed, so it is the series' partially watched
+  // episode), a same-series queue candidate must resolve past it.
+  queueItems({ Items: [progressShowEpisode(3)] });
+  queueEpisodes({
+    Items: [
+      progressShowEpisode(1, { Played: true }),
+      progressShowEpisode(2, { PlaybackPositionTicks: 180_000_000 }),
+      progressShowEpisode(3),
+      progressShowEpisode(4),
+    ],
+  });
+
+  await expect(
+    client.getRankedNextMedia({ itemId: "item-2", seriesId: "show-progress" }),
+  ).resolves.toEqual(expect.objectContaining({ itemId: "item-3" }));
+});
+
+it("skips a series whose remaining episodes are all excluded", async () => {
+  queueItems({
+    Items: [
+      progressShowEpisode(2),
+      { Id: "movie-1", Name: "Other Feature", Type: "Movie" },
+    ],
+  });
+  queueEpisodes({
+    Items: [
+      progressShowEpisode(1, { PlaybackPositionTicks: 180_000_000 }),
+      progressShowEpisode(2),
+    ],
+  });
+
+  await expect(
+    client.getRankedNextMedia(
+      { itemId: "item-1", seriesId: "show-progress" },
+      { excludeItemIds: ["item-2"] },
+    ),
+  ).resolves.toEqual(expect.objectContaining({ itemId: "movie-1" }));
+});
+
 it("caches series episode pages per client and invalidates on playback stop", async () => {
   const rankedQueuePage: ItemsResponse = {
     Items: [

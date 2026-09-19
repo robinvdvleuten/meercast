@@ -103,7 +103,6 @@ export type PlaybackSubtitleTrack = PlaybackAudioTrack & {
   isForced: boolean;
 };
 export type RankedMeercastQueueOptions = {
-  excludeItemId?: string;
   excludeItemIds?: readonly string[] | null;
   excludeSeriesIds?: readonly string[] | null;
   recentItemIds?: readonly string[] | null;
@@ -477,15 +476,15 @@ function isPartiallyWatched(item: TaggedVideoItem): boolean {
   return (item.UserData?.PlaybackPositionTicks ?? 0) > 0;
 }
 
+/**
+ * Series progress means the episode was actually watched: marked played or
+ * carrying a resume position. Jellyfin bumps `PlayCount`/`LastPlayedDate`
+ * on playback *start*, so an episode that was opened and abandoned inside
+ * the first few percent (position reset to 0, never played) must not count
+ * as progress, or the series would skip past it forever.
+ */
 function hasPlaybackProgress(item: TaggedVideoItem): boolean {
-  const userData = item.UserData;
-
-  return (
-    isPartiallyWatched(item) ||
-    userData?.Played === true ||
-    (userData?.PlayCount ?? 0) > 0 ||
-    Boolean(userData?.LastPlayedDate)
-  );
+  return isPartiallyWatched(item) || item.UserData?.Played === true;
 }
 
 function hasTag(item: TaggedVideoItem, tag: string): boolean {
@@ -715,6 +714,9 @@ function findNextInProgressSeriesItem(
     return rankedPartialItem.item;
   }
 
+  // First unplayed episode after the furthest progress, or the first
+  // episode of a series with no progress at all. Only a fully watched
+  // series (nothing unplayed after progress) falls back to the ranker.
   const orderedItems = [...seriesItems].sort(compareSeriesPlaybackOrder);
   let lastProgressIndex = -1;
 
@@ -725,10 +727,6 @@ function findNextInProgressSeriesItem(
     }
   }
 
-  if (lastProgressIndex === -1) {
-    return null;
-  }
-
   return (
     orderedItems
       .slice(lastProgressIndex + 1)
@@ -736,19 +734,36 @@ function findNextInProgressSeriesItem(
   );
 }
 
+/**
+ * Resolves a series candidate to the episode that should actually play.
+ * Excluded item ids (the item currently playing, shuffle history) are
+ * dropped from the series page before resolution, so the current episode
+ * can never come back as its own Up Next even while it is the series'
+ * partially watched episode. Returns `null` when exclusion leaves nothing.
+ */
 async function resolveSeriesPlayableItem(
   item: TaggedVideoItem,
   tag: string,
   fetchSeriesEpisodes: SeriesEpisodesFetcher,
-): Promise<TaggedVideoItem> {
+  excludeItemIds: readonly string[] = [],
+): Promise<TaggedVideoItem | null> {
   if (!item.Id || !item.SeriesId) {
     return item;
   }
 
-  const seriesItems = await fetchSeriesEpisodes(item.SeriesId);
+  const seriesPage = await fetchSeriesEpisodes(item.SeriesId);
 
-  if (!seriesItems.some((seriesItem) => seriesItem.Id === item.Id)) {
+  if (!seriesPage.some((seriesItem) => seriesItem.Id === item.Id)) {
     return item;
+  }
+
+  const excludedItemIds = new Set(excludeItemIds);
+  const seriesItems = seriesPage.filter(
+    (seriesItem) => !seriesItem.Id || !excludedItemIds.has(seriesItem.Id),
+  );
+
+  if (seriesItems.length === 0) {
+    return null;
   }
 
   const nextInProgressItem = findNextInProgressSeriesItem(seriesItems, tag);
@@ -763,11 +778,7 @@ async function resolveSeriesPlayableItem(
       .filter((candidate) => candidate !== null),
   )[0];
 
-  if (rankedSeriesCandidate?.id === item.Id) {
-    return item;
-  }
-
-  return rankedSeriesCandidate?.item ?? item;
+  return rankedSeriesCandidate?.item ?? seriesItems[0];
 }
 
 async function toResolvedCurrentMedia(
@@ -778,7 +789,7 @@ async function toResolvedCurrentMedia(
 ): Promise<CurrentMedia> {
   return toCurrentMedia(
     api,
-    await resolveSeriesPlayableItem(item, tag, fetchSeriesEpisodes),
+    (await resolveSeriesPlayableItem(item, tag, fetchSeriesEpisodes)) ?? item,
   );
 }
 
@@ -801,7 +812,6 @@ async function isTaggedPlaybackEligible(
 function rankMeercastQueueItems(
   items: readonly TaggedVideoItem[],
   {
-    excludeItemId,
     excludeItemIds,
     excludeSeriesIds,
     recentItemIds,
@@ -814,9 +824,7 @@ function rankMeercastQueueItems(
     .filter((candidate) => candidate !== null);
 
   return rankPlaybackCandidates(candidates, {
-    excludeItemIds: [excludeItemId, ...(excludeItemIds ?? [])].filter(
-      (id): id is string => Boolean(id),
-    ),
+    excludeItemIds,
     excludeSeriesIds,
     recentItemIds,
     recentSeriesIds,
@@ -980,9 +988,9 @@ async function getRankedNextMedia(
   }: RankedNextMediaOptions = {},
   fetchSeriesEpisodes: SeriesEpisodesFetcher,
 ): Promise<CurrentMedia | null> {
+  const excludedItemIds = [current.itemId, ...(excludeItemIds ?? [])];
   const rankedCandidates = await getRankedMeercastQueue(api, {
-    excludeItemId: current.itemId,
-    excludeItemIds,
+    excludeItemIds: excludedItemIds,
     excludeSeriesIds,
     // The current item is excluded outright above; pushing it into the
     // recency context keeps the demotion window correct regardless.
@@ -991,18 +999,33 @@ async function getRankedNextMedia(
     tag,
     userId,
   });
-  const rankedCandidate = rankedCandidates[0];
+  // A series whose remaining episodes are all excluded resolves to nothing;
+  // move on to the next ranked candidate of another series rather than
+  // handing back the current item.
+  const exhaustedSeriesIds = new Set<string>();
 
-  if (!rankedCandidate) {
-    return null;
+  for (const { item } of rankedCandidates) {
+    if (item.SeriesId && exhaustedSeriesIds.has(item.SeriesId)) {
+      continue;
+    }
+
+    const resolvedItem = await resolveSeriesPlayableItem(
+      item,
+      tag,
+      fetchSeriesEpisodes,
+      excludedItemIds,
+    );
+
+    if (resolvedItem) {
+      return toCurrentMedia(api, resolvedItem);
+    }
+
+    if (item.SeriesId) {
+      exhaustedSeriesIds.add(item.SeriesId);
+    }
   }
 
-  return toResolvedCurrentMedia(
-    api,
-    rankedCandidate.item,
-    tag,
-    fetchSeriesEpisodes,
-  );
+  return null;
 }
 
 function formatRuntimeLabel(runTimeTicks?: number | null): string | null {
