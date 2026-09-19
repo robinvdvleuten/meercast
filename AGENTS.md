@@ -139,6 +139,8 @@ Playable source selection prefers Jellyfin direct play, then direct stream, then
 
 `PlaybackSource.audioTracks` and `PlaybackSource.subtitleTracks` are descriptive metadata from Jellyfin `MediaStreams` only. The app does not yet expose a track picker, persist track preferences, pass `audioStreamIndex`/`subtitleStreamIndex`, or assign `player.audioTrack`/`player.subtitleTrack`; Expo Video and Jellyfin defaults choose tracks for now. Subtitle support is advertised conservatively through the Jellyfin AVPlayer device profile so native playback can surface compatible tracks when available.
 
+Once `isNearEnd` is true and the ranked next media is known, play prefetches that item's `PlaybackSource` (one `getPlaybackSource` call, best-effort) and consumes it when the item starts instead of a second lookup, so the natural-end and Up Next swaps do not wait on a PlaybackInfo round trip. Prefetching resolves metadata only; the player still receives exactly one `replaceAsync` per item, after the previous session's stop report.
+
 Jellyfin playstate reporting is a separate `playSessionId`-keyed synchronization concern: report start from the session effect body using the source `resumePositionSeconds` and selected `playMethod`, and report stop from its cleanup or natural-end handler. Progress/pause reporting listens to player events and keeps the 10s `timeUpdate` cadence. Keep reporting and native-player source swapping as explicit hook composition in `src/app/play.tsx`; do not hide cross-concern state behind shared boolean refs.
 
 Queue behavior is intentionally split:

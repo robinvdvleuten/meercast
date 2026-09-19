@@ -148,6 +148,12 @@ function PlaybackPlayer({
     status: "empty",
   });
   const pendingNaturalEndItemIdRef = useRef<string | null>(null);
+  // Playback source resolved ahead of time for the up-next item, so the
+  // natural-end swap does not wait on a PlaybackInfo round trip.
+  const prefetchedSourceRef = useRef<{
+    client: JellyfinClient;
+    source: PlaybackSource;
+  } | null>(null);
   const nextMedia =
     nextMediaState.sourceItemId === media.itemId &&
     nextMediaState.status === "ready"
@@ -206,6 +212,26 @@ function PlaybackPlayer({
     let isCurrent = true;
 
     async function loadPlaybackSource() {
+      const prefetched = prefetchedSourceRef.current;
+
+      if (
+        prefetched &&
+        prefetched.client === client &&
+        prefetched.source.itemId === media.itemId
+      ) {
+        prefetchedSourceRef.current = null;
+        setPlaybackState({
+          itemId: media.itemId,
+          source: prefetched.source,
+          status: "ready",
+        });
+        log.info("play.playback_source_prefetch_used", {
+          itemId: media.itemId,
+          playSessionId: prefetched.source.playSessionId,
+        });
+        return;
+      }
+
       setPlaybackState({ itemId: media.itemId, status: "loading" });
       log.info("play.playback_source_lookup_started", {
         itemId: media.itemId,
@@ -247,6 +273,41 @@ function PlaybackPlayer({
       isCurrent = false;
     };
   }, [client, media]);
+
+  useEffect(() => {
+    if (!isNearEnd || !nextMedia) {
+      return;
+    }
+
+    let isCurrent = true;
+    const upNext = nextMedia;
+
+    async function prefetchNextPlaybackSource() {
+      try {
+        const source = await client.getPlaybackSource(upNext);
+
+        if (isCurrent) {
+          prefetchedSourceRef.current = { client, source };
+          log.info("play.next_source_prefetched", {
+            itemId: upNext.itemId,
+            playSessionId: source.playSessionId,
+          });
+        }
+      } catch (error) {
+        // Best-effort: the regular lookup runs when the item starts.
+        log.info("play.next_source_prefetch_failed", {
+          error: errorMessage(error),
+          itemId: upNext.itemId,
+        });
+      }
+    }
+
+    void prefetchNextPlaybackSource();
+
+    return () => {
+      isCurrent = false;
+    };
+  }, [client, isNearEnd, nextMedia]);
 
   useEffect(() => {
     let isCurrent = true;

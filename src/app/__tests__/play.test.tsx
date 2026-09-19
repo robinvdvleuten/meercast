@@ -392,6 +392,41 @@ it("reuses one player and reports the previous session stopped before loading th
   );
 });
 
+it("prefetches the up next playback source near the end and swaps without a second lookup", async () => {
+  renderWithSession(<PlayScreen />, defaultMedia);
+  await screen.findByLabelText("Playing Tagged Feature");
+  await waitFor(() => {
+    expect(getRankedNextMediaMock).toHaveBeenCalled();
+  });
+  expect(getPlaybackSourceMock).toHaveBeenCalledTimes(1);
+
+  emitVideoEvent("timeUpdate", { currentTime: 72 });
+
+  await waitFor(() => {
+    expect(getPlaybackSourceMock).toHaveBeenCalledWith(nextMedia);
+  });
+  expect(screen.getByLabelText("Playing Tagged Feature")).toBeTruthy();
+
+  emitVideoEvent("timeUpdate", { currentTime: 100 });
+  emitVideoEvent("playToEnd", undefined);
+
+  expect(await screen.findByLabelText("Playing Next Feature")).toBeTruthy();
+  expect(getPlaybackSourceMock).toHaveBeenCalledTimes(2);
+
+  const nextReplaceCallOrder =
+    mockVideoReplaceAsync.mock.invocationCallOrder.find((_callOrder, index) =>
+      isSourceWithUri(
+        mockVideoReplaceAsync.mock.calls[index]?.[0],
+        nextPlaybackSource.uri,
+      ),
+    );
+
+  expect(nextReplaceCallOrder).toBeDefined();
+  expect(reportPlaybackStoppedMock.mock.invocationCallOrder[0]).toBeLessThan(
+    nextReplaceCallOrder ?? 0,
+  );
+});
+
 it("autoplays next media when the current video ends before the next lookup resolves", async () => {
   let resolveNextMedia: (media: typeof nextMedia) => void = () => undefined;
   getRankedNextMediaMock.mockReturnValueOnce(
