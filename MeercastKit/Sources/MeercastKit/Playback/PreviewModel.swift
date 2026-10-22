@@ -10,6 +10,9 @@ public final class PreviewModel {
     public let session: ActiveSession
     public private(set) var loadError: String?
     public private(set) var isShuffling = false
+    /// The server no longer accepts this user's token; only signing in
+    /// again helps.
+    public private(set) var requiresSignIn = false
 
     /// Items and series skipped by Shuffle during this preview, so repeated
     /// presses do not bounce back to earlier suggestions.
@@ -32,6 +35,7 @@ public final class PreviewModel {
         let queue = session.queue
 
         loadError = nil
+        requiresSignIn = false
         Log.info(
             "preview.media_lookup_started",
             [
@@ -61,7 +65,7 @@ public final class PreviewModel {
             }
 
             Log.error("preview.media_lookup_failed", ["error": error, "userId": session.user.id])
-            loadError = errorMessage(error, fallback: "Unable to load the meercast video.")
+            fail(error, fallback: "Unable to load the meercast video.")
         }
     }
 
@@ -112,8 +116,13 @@ public final class PreviewModel {
             Log.info("preview.shuffle_succeeded", ["itemId": next.itemId, "seriesId": next.seriesId])
         } catch {
             Log.error("preview.shuffle_failed", ["error": error, "itemId": current.itemId])
-            loadError = errorMessage(error, fallback: "Unable to shuffle meercast video.")
+            fail(error, fallback: "Unable to shuffle meercast video.")
         }
+    }
+
+    private func fail(_ error: any Error, fallback: String) {
+        loadError = errorMessage(error, fallback: fallback)
+        requiresSignIn = (error as? JellyfinHTTPError)?.status == 401
     }
 
     private func nextMedia(after current: CurrentMedia, _ excludedItemIds: [String], _ excludedSeriesIds: [String]) async throws -> CurrentMedia? {

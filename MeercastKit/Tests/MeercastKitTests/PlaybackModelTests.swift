@@ -56,6 +56,25 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         await preview.loadIfNeeded()
 
         #expect(preview.loadError == "The Jellyfin session is no longer valid. Sign in again.")
+        #expect(preview.requiresSignIn)
+    }
+
+    @Test func retriesAFailedLookup() async throws {
+        fixture.seed(serverUrl: mock.serverUrl)
+        mock.on("GET", "/UserItems/Resume") { _ in MockJellyfin.Response(status: 503) }
+
+        let session = try #require(fixture.sessions().session)
+        let preview = PreviewModel(session: session)
+
+        await preview.loadIfNeeded()
+        #expect(preview.loadError == "The Jellyfin server returned an error (503).")
+        #expect(!preview.requiresSignIn)
+
+        mock.on("GET", "/UserItems/Resume", json: items([item("resume", ticks: 10)]))
+        await preview.loadIfNeeded()
+
+        #expect(session.currentMedia?.itemId == "resume")
+        #expect(preview.loadError == nil)
     }
 
     @Test func excludesSkippedItemsAndSeriesFromRepeatedShuffles() async throws {

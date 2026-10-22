@@ -9,8 +9,15 @@ public protocol SecureStorage: Sendable {
     func removeData(forKey key: String) throws
 }
 
-public struct KeychainError: Error, Equatable, Sendable {
+public struct KeychainError: Error, Equatable, Sendable, CustomStringConvertible {
     public let status: OSStatus
+
+    /// "Keychain error -34018: A required entitlement isn't present."
+    public var description: String {
+        let message = SecCopyErrorMessageString(status, nil) as String?
+
+        return ["Keychain error \(status)", message].compactMap(\.self).joined(separator: ": ")
+    }
 }
 
 public struct KeychainStorage: SecureStorage {

@@ -157,6 +157,33 @@ public final class SessionModel {
         }
     }
 
+    /// Forgets the active user's saved session, for a token the server no
+    /// longer accepts, and returns to setup, where that user needs Quick
+    /// Connect again. Other saved users stay. Never throws.
+    public func forgetActiveUser() {
+        guard let userId = session?.user.id else {
+            return
+        }
+
+        session = nil
+
+        guard var store = persistedStore else {
+            return
+        }
+
+        store.users[userId] = nil
+        store.activeUserId = nil
+        persistedQueues[userId] = nil
+        storage.saveQueues(serverUrl: store.serverUrl, queues: persistedQueues)
+
+        do {
+            try write(store)
+            Log.info("session.forgot_active_user", ["savedUserCount": store.users.count, "userId": userId])
+        } catch {
+            // `write` already surfaced the failure.
+        }
+    }
+
     /// `Change server`: destructive for the device. Clears every saved user,
     /// the active session, queue context, and media. Never throws.
     public func clearAllSessions() {

@@ -85,11 +85,47 @@ public enum Log {
         case let values as [String]:
             return "[" + values.map { sanitize(key: key, value: $0) }.joined(separator: ",") + "]"
         case let error as any Error:
-            return errorMessage(error)
+            return describe(error)
         case let value as Double:
             return value.formatted(.number.precision(.fractionLength(0...1)).grouping(.never))
         default:
             return String(describing: value)
+        }
+    }
+
+    /// What a log line says about an error: the user-facing message where
+    /// there is one, otherwise the failure's kind and code (a Keychain
+    /// status, a decoding path), never its payload.
+    static func describe(_ error: any Error) -> String {
+        switch error {
+        case is JellyfinHTTPError, is MeercastError, is URLError:
+            return errorMessage(error)
+        case let error as KeychainError:
+            return error.description
+        case let error as DecodingError:
+            return describe(error)
+        case is CancellationError:
+            return "Cancelled"
+        default:
+            let error = error as NSError
+
+            return "\(error.domain) error \(error.code)"
+        }
+    }
+
+    private static func describe(_ error: DecodingError) -> String {
+        func path(_ context: DecodingError.Context, _ key: (any CodingKey)? = nil) -> String {
+            let keys = context.codingPath + (key.map { [$0] } ?? [])
+
+            return keys.isEmpty ? "the top level" : keys.map(\.stringValue).joined(separator: ".")
+        }
+
+        return switch error {
+        case .typeMismatch(_, let context): "Unexpected type at \(path(context))"
+        case .valueNotFound(_, let context): "Missing value at \(path(context))"
+        case .keyNotFound(let key, let context): "Missing key at \(path(context, key))"
+        case .dataCorrupted(let context): "Corrupted data at \(path(context))"
+        @unknown default: "Decoding failed"
         }
     }
 

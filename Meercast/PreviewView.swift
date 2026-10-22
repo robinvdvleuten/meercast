@@ -49,8 +49,8 @@ struct PreviewView: View {
         .defaultFocus($focus, .play)
         // While the suggestion loads, the avatar is the only focusable view
         // and takes focus; hand it to Play once there is something to play.
-        .onChange(of: current != nil) { _, hasMedia in
-            if hasMedia {
+        .onChange(of: current != nil || preview.loadError != nil) { _, hasAction in
+            if hasAction {
                 focus = .play
             }
         }
@@ -144,6 +144,8 @@ struct PreviewView: View {
             .overlay {
                 if let backdropURL = current?.backdropURL {
                     ArtworkImage(url: backdropURL, contentMode: .fill)
+                } else if current == nil, preview.loadError == nil {
+                    Theme.surface
                 }
             }
             .clipped()
@@ -205,30 +207,106 @@ struct PreviewView: View {
     private var details: some View {
         VStack(alignment: .leading, spacing: Theme.detailSpacing) {
             if let current {
-                titleBlock(current)
-                metadata(current)
+                // Shuffle fades the old suggestion out before the new one
+                // fades in. The actions keep their identity, so focus stays
+                // on Shuffle.
+                swapping(current) {
+                    VStack(alignment: .leading, spacing: Theme.detailSpacing) {
+                        titleBlock(current)
+                        metadata(current)
 
-                if let progress = current.progress, let remainingLabel = current.remainingLabel {
-                    resumeProgress(progress, remainingLabel)
+                        if let progress = current.progress, let remainingLabel = current.remainingLabel {
+                            resumeProgress(progress, remainingLabel)
+                        }
+                    }
                 }
 
                 actions(current)
 
                 if let overview = current.overview {
-                    Text(overview)
-                        .font(Theme.bodyFont)
-                        .foregroundStyle(.white.opacity(0.75))
-                        .lineLimit(isWide ? 3 : 4)
-                        .frame(maxWidth: Theme.overviewWidth, alignment: .leading)
+                    swapping(current) {
+                        Text(overview)
+                            .font(Theme.bodyFont)
+                            .foregroundStyle(.white.opacity(0.75))
+                            .lineLimit(isWide ? 3 : 4)
+                            .frame(maxWidth: Theme.overviewWidth, alignment: .leading)
+                    }
                 }
-            } else if preview.isLoading {
-                StatusRow(text: "Finding something to watch...")
-            }
 
-            if let loadError = preview.loadError {
-                Text(loadError)
-                    .foregroundStyle(Theme.danger)
+                if let loadError = preview.loadError {
+                    Text(loadError)
+                        .foregroundStyle(Theme.danger)
+                }
+            } else if let loadError = preview.loadError {
+                errorState(loadError)
+            } else {
+                PreviewSkeleton()
             }
+        }
+        .animation(.default, value: current?.itemId)
+    }
+
+    private func swapping(_ current: CurrentMedia, @ViewBuilder content: () -> some View) -> some View {
+        ZStack(alignment: .bottomLeading) {
+            content()
+                .id(current.itemId)
+                .transition(
+                    .asymmetric(
+                        insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.12)),
+                        removal: .opacity.animation(.easeIn(duration: 0.12))
+                    )
+                )
+        }
+    }
+
+    /// The suggestion could not load: say why and offer the way out. A token
+    /// the server rejects needs a fresh sign-in; anything else may pass.
+    private func errorState(_ message: String) -> some View {
+        VStack(alignment: .leading, spacing: Theme.detailSpacing) {
+            Label {
+                Text(preview.requiresSignIn ? "Signed out" : "Couldn't find something to watch")
+            } icon: {
+                Image(systemName: preview.requiresSignIn ? "person.crop.circle.badge.exclamationmark" : "exclamationmark.triangle.fill")
+                    .foregroundStyle(Color.accentColor)
+            }
+            .font(.title2.bold())
+            .foregroundStyle(.white)
+
+            Text(message)
+                .foregroundStyle(.white.opacity(0.75))
+                .frame(maxWidth: Theme.overviewWidth, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 14) {
+                if preview.requiresSignIn {
+                    Button {
+                        Log.info("preview.sign_in_again")
+                        sessions.forgetActiveUser()
+                    } label: {
+                        ActionLabel(title: "Sign In Again", systemImage: "person.badge.key.fill")
+                    }
+                    .primaryActionStyle()
+                    .focused($focus, equals: .play)
+                } else {
+                    Button {
+                        Task { await preview.loadIfNeeded() }
+                    } label: {
+                        ActionLabel(title: "Try Again", systemImage: "arrow.clockwise")
+                    }
+                    .primaryActionStyle()
+                    .focused($focus, equals: .play)
+                }
+
+                Button {
+                    Log.info("preview.switch_user")
+                    sessions.clearActiveSession()
+                } label: {
+                    ActionLabel(title: "Switch User", systemImage: "person.2")
+                }
+                .secondaryActionStyle()
+            }
+            .controlSize(.large)
+            .padding(.top, 4)
         }
     }
 
@@ -321,15 +399,67 @@ struct PreviewView: View {
             .primaryActionStyle()
             .focused($focus, equals: .play)
 
+            // Never disabled while shuffling: disabling the focused button
+            // would throw tvOS focus off it. The model ignores repeat presses.
             Button {
                 Task { await preview.shuffle() }
             } label: {
-                ActionLabel(title: preview.isShuffling ? "Shuffling..." : "Shuffle", systemImage: "shuffle")
+                ActionLabel(title: "Shuffle", systemImage: "shuffle")
+                    .opacity(preview.isShuffling ? 0 : 1)
+                    .overlay {
+                        if preview.isShuffling {
+                            ProgressView()
+                        }
+                    }
             }
             .secondaryActionStyle()
-            .disabled(preview.isShuffling)
+            .accessibilityLabel(preview.isShuffling ? "Shuffling" : "Shuffle")
         }
         .controlSize(.large)
         .padding(.top, 4)
+    }
+}
+
+/// Placeholder shapes in the hero's layout while the first suggestion
+/// loads, pulsing unless Reduce Motion is on.
+private struct PreviewSkeleton: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.detailSpacing) {
+            Text("Something to watch")
+                .font(Theme.titleFont)
+            Text("2024 · 45 min · TV-14")
+                .font(Theme.metadataFont)
+
+            HStack(spacing: 14) {
+                placeholderButton("Resume")
+                placeholderButton("Shuffle")
+            }
+            .padding(.top, 4)
+
+            Text("A placeholder overview long enough to wrap onto a second and third line, roughly the size of a real one.")
+                .font(Theme.bodyFont)
+                .lineLimit(3)
+                .frame(maxWidth: Theme.overviewWidth, alignment: .leading)
+        }
+        .foregroundStyle(.white)
+        .redacted(reason: .placeholder)
+        .phaseAnimator(reduceMotion ? [1] : [1, 0.45]) { content, opacity in
+            content.opacity(opacity)
+        } animation: { _ in
+            .easeInOut(duration: 0.9)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Finding something to watch")
+    }
+
+    private func placeholderButton(_ title: String) -> some View {
+        Label(title, systemImage: "play.fill")
+            .font(.headline)
+            .hidden()
+            .padding(.horizontal, 28)
+            .padding(.vertical, 14)
+            .background(.white.opacity(0.16), in: .capsule)
     }
 }

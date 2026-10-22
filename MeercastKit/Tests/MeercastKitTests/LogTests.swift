@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 
 @testable import MeercastKit
@@ -28,5 +29,22 @@ import Testing
         #expect(errorMessage(JellyfinHTTPError(status: 400)) == "The Jellyfin server rejected the request (400).")
         #expect(errorMessage(MeercastError("Shown as-is.")) == "Shown as-is.")
         #expect(errorMessage(CancellationError(), fallback: "Fallback") == "Fallback")
+    }
+
+    @Test func logsKeychainStatusesAndDecodingPathsInsteadOfUnknownErrors() throws {
+        struct Payload: Decodable {
+            var items: [Int]
+        }
+
+        let decodingError = try #require(throws: DecodingError.self) {
+            try JSONDecoder().decode(Payload.self, from: Data(#"{"items":[1,"secret-value"]}"#.utf8))
+        }
+
+        #expect(
+            Log.format("event", ["error": KeychainError(status: -25300)])
+                == "event error=Keychain error -25300: The specified item could not be found in the keychain.")
+        #expect(Log.format("event", ["error": decodingError]) == "event error=Unexpected type at items.Index 1")
+        #expect(Log.format("event", ["error": CancellationError()]) == "event error=Cancelled")
+        #expect(Log.format("event", ["error": CocoaError(.fileNoSuchFile)]) == "event error=NSCocoaErrorDomain error 4")
     }
 }

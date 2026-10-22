@@ -57,6 +57,28 @@ import Testing
         #expect(fixture.storedSession == nil)
     }
 
+    @Test func forgetsOnlyTheActiveUserWhoseTokenStoppedWorking() throws {
+        fixture.seed(
+            serverUrl: serverUrl,
+            users: [("user-1", "Robin"), ("user-2", "Sam")],
+            queues: ["user-1": QueueContext(lastActiveItemId: "item-1"), "user-2": QueueContext(lastActiveItemId: "item-2")]
+        )
+
+        let sessions = fixture.sessions()
+
+        sessions.forgetActiveUser()
+
+        let stored = try #require(fixture.storedSession)
+        let queues = try #require(fixture.storedQueues?["queues"] as? [String: Any])
+
+        #expect(sessions.session == nil)
+        #expect(sessions.savedServerUrl == serverUrl)
+        #expect(sessions.savedUsers.map(\.id) == ["user-2"])
+        #expect((stored["users"] as? [String: Any])?.keys.sorted() == ["user-2"])
+        #expect(stored["activeUserId"] == nil || stored["activeUserId"] is NSNull)
+        #expect(queues.keys.sorted() == ["user-2"])
+    }
+
     @Test func surfacesARestoreErrorWhenSecureStorageCannotBeRead() {
         fixture.seed(serverUrl: serverUrl)
         fixture.storage.failReads = true
