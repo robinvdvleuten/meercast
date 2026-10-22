@@ -180,6 +180,8 @@ private func routeItems(
         let queuePage = try #require(mock.requests("GET", "/Items").last)
 
         #expect(queuePage.values("sortBy") == ["Random"])
+        #expect(queuePage.values("fields").contains("Overview"))
+        #expect(queuePage.values("enableImageTypes").contains("Logo"))
         #expect(queuePage.value("limit") == "100")
         #expect(queuePage.value("recursive") == "true")
         #expect(queuePage.values("tags") == ["meercast"])
@@ -245,6 +247,8 @@ private func routeItems(
         let episodes = try #require(mock.requests("GET", "/Shows/show/Episodes").first)
 
         #expect(episodes.value("enableUserData") == "true")
+        #expect(episodes.values("fields").contains("Overview"))
+        #expect(episodes.values("enableImageTypes").contains("Logo"))
         #expect(episodes.values("fields").contains("Tags"))
         #expect(episodes.value("userId") == "user-1")
     }
@@ -519,5 +523,75 @@ private func routeItems(
         // Without image tags there is nothing to fetch, so no URL is built.
         #expect(plain.backdropURL == nil)
         #expect(plain.thumbnailURL == nil)
+    }
+}
+
+@Suite struct PreviewMetadataTests {
+    let mock = MockJellyfin()
+
+    @Test func mapsEpisodeMetadataAndTheInheritedSeriesLogo() async throws {
+        mock.on(
+            "GET", "/UserItems/Resume",
+            json: items([
+                item(
+                    "episode", series: "show", seriesName: "Mad Men", season: 1, episode: 2, ticks: 600_000_000, runTimeTicks: 28_800_000_000,
+                    extra: [
+                        "Overview": "  Don continues to conceal his past.\n",
+                        "ProductionYear": 2007,
+                        "OfficialRating": "TV-14",
+                        "CommunityRating": 8.1,
+                        "ParentLogoItemId": "show",
+                        "ParentLogoImageTag": "show-logo",
+                    ]
+                )
+            ])
+        )
+
+        let current = try await mock.client().startupMedia(lastActiveItemId: nil, recentItemIds: [], recentSeriesIds: [])
+
+        #expect(current.overview == "Don continues to conceal his past.")
+        #expect(current.productionYear == 2007)
+        #expect(current.officialRating == "TV-14")
+        #expect(current.communityRating == 8.1)
+        #expect(current.seasonNumber == 1)
+        #expect(current.episodeNumber == 2)
+        #expect(current.runtimeSeconds == 2_880)
+        #expect(current.logoURL?.absoluteString == "\(mock.serverUrl)/Items/show/Images/Logo?maxWidth=1000&quality=90&tag=show-logo")
+    }
+
+    @Test func usesAMoviesOwnLogoAndNoEpisodeNumbers() async throws {
+        mock.on(
+            "GET", "/UserItems/Resume",
+            json: items([item("movie", type: "Movie", episode: 3, ticks: 1, extra: ["ImageTags": ["Logo": "movie-logo"], "Overview": "   "])])
+        )
+
+        let current = try await mock.client().startupMedia(lastActiveItemId: nil, recentItemIds: [], recentSeriesIds: [])
+
+        #expect(current.logoURL?.absoluteString == "\(mock.serverUrl)/Items/movie/Images/Logo?maxWidth=1000&quality=90&tag=movie-logo")
+        #expect(current.episodeNumber == nil)
+        #expect(current.episodeLabel == nil)
+        #expect(current.overview == nil)
+    }
+}
+
+@Suite struct CurrentMediaTests {
+    @Test func labelsEpisodesAndRuntime() {
+        #expect(CurrentMedia(itemId: "e", title: "E").episodeLabel == nil)
+        #expect(CurrentMedia(itemId: "e", seasonNumber: 1, title: "E").episodeLabel == "S1")
+        #expect(CurrentMedia(itemId: "e", episodeNumber: 2, seasonNumber: 1, title: "E").episodeLabel == "S1 · E2")
+        #expect(CurrentMedia(itemId: "e", episodeNumber: 2, title: "E").episodeLabel == "E2")
+        #expect(CurrentMedia(itemId: "e", runtimeSeconds: 2_880, title: "E").runtimeLabel == "48 min")
+        #expect(CurrentMedia(itemId: "e", runtimeSeconds: 20, title: "E").runtimeLabel == nil)
+    }
+
+    @Test func reportsResumeProgressAndTimeLeft() {
+        let resumable = CurrentMedia(itemId: "e", resumePositionSeconds: 900, runtimeSeconds: 2_880, title: "E")
+
+        #expect(resumable.progress == 900.0 / 2_880.0)
+        #expect(resumable.remainingLabel == "33 min left")
+        #expect(CurrentMedia(itemId: "e", resumePositionSeconds: 2_870, runtimeSeconds: 2_880, title: "E").remainingLabel == "1 min left")
+        #expect(CurrentMedia(itemId: "e", resumePositionSeconds: 2_880, runtimeSeconds: 2_880, title: "E").remainingLabel == "Almost done")
+        #expect(CurrentMedia(itemId: "e", runtimeSeconds: 2_880, title: "E").progress == nil)
+        #expect(CurrentMedia(itemId: "e", resumePositionSeconds: 900, title: "E").remainingLabel == nil)
     }
 }

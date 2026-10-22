@@ -95,13 +95,10 @@ struct PlayerView: View {
             Button(action: action) {
                 HStack(spacing: 12) {
                     if let thumbnailURL = media.thumbnailURL {
-                        AsyncImage(url: thumbnailURL) { image in
-                            image.resizable().scaledToFill()
-                        } placeholder: {
-                            Theme.surface
-                        }
-                        .frame(width: 96, height: 54)
-                        .clipShape(.rect(cornerRadius: 8))
+                        ArtworkImage(url: thumbnailURL, contentMode: .fill) { Theme.surface }
+                            .background(Theme.surface)
+                            .frame(width: 96, height: 54)
+                            .clipShape(.rect(cornerRadius: 8))
                     }
 
                     VStack(alignment: .leading, spacing: 2) {

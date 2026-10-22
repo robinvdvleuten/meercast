@@ -4,9 +4,14 @@ import SwiftUI
 
 @main
 struct MeercastApp: App {
-    @State private var sessions = SessionModel()
+    @State private var sessions: SessionModel
 
     init() {
+        // AsyncImage and Jellyfin calls share `URLSession.shared`; install the
+        // larger artwork cache before anything creates that session.
+        URLCache.shared = URLCache(memoryCapacity: 64 * 1024 * 1024, diskCapacity: 512 * 1024 * 1024)
+        _sessions = State(initialValue: SessionModel())
+
         // `.playback` lets AirPlay continue while the app is backgrounded or
         // the device is locked. Local video still pauses on background: AVKit
         // pauses a player attached to a visible layer, and Picture in Picture

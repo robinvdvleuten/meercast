@@ -6,11 +6,66 @@ enum Theme {
     static let border = Color(red: 44 / 255, green: 44 / 255, blue: 52 / 255)
     static let danger = Color(red: 1, green: 107 / 255, blue: 107 / 255)
 
+    static let titleFont = Font.largeTitle.bold()
+    static let episodeFont = Font.title3.weight(.semibold)
+    static let metadataFont = Font.subheadline.weight(.medium)
+    static let badgeFont = Font.caption.weight(.semibold)
+    static let bodyFont = Font.body
+
     #if os(tvOS)
         static let contentMaxWidth: CGFloat = 1100
+        static let heroColumnWidth: CGFloat = 900
+        static let heroInset: CGFloat = 80
+        static let headerHeight: CGFloat = 120
+        static let detailSpacing: CGFloat = 20
+        static let overviewWidth: CGFloat = 820
+        static let logoMaxWidth: CGFloat = 560
+        static let logoMaxHeight: CGFloat = 200
+        static let progressWidth: CGFloat = 280
+        static let avatarSize: CGFloat = 64
     #else
         static let contentMaxWidth: CGFloat = 560
+        static let heroColumnWidth: CGFloat = 520
+        static let heroInset: CGFloat = 32
+        static let headerHeight: CGFloat = 64
+        static let detailSpacing: CGFloat = 14
+        static let overviewWidth: CGFloat = 520
+        static let logoMaxWidth: CGFloat = 300
+        static let logoMaxHeight: CGFloat = 110
+        static let progressWidth: CGFloat = 140
+        static let avatarSize: CGFloat = 36
     #endif
+}
+
+/// Remote artwork that fades in once loaded. Responses go through the
+/// shared `URLCache` (sized in `MeercastApp`), and Jellyfin's tagged image
+/// URLs are strongly cacheable, so artwork is not refetched on every view.
+struct ArtworkImage<Fallback: View>: View {
+    let url: URL
+    let contentMode: ContentMode
+    @ViewBuilder let fallback: Fallback
+
+    var body: some View {
+        AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.35))) { phase in
+            switch phase {
+            case .success(let image):
+                image.resizable().aspectRatio(contentMode: contentMode).transition(.opacity)
+            case .failure:
+                fallback
+            default:
+                Color.clear
+            }
+        }
+        // A new URL starts a fresh load instead of cross-fading over the
+        // previous image.
+        .id(url)
+    }
+}
+
+extension ArtworkImage where Fallback == Color {
+    init(url: URL, contentMode: ContentMode) {
+        self.init(url: url, contentMode: contentMode) { Color.clear }
+    }
 }
 
 private let avatarColors: [Color] = [
@@ -46,6 +101,26 @@ func avatarInitials(_ name: String?) -> String {
 }
 
 extension View {
+    /// The one dominant action: a white button on touch devices; on tvOS the
+    /// system style, so only the focused button turns white.
+    @ViewBuilder
+    func primaryActionStyle() -> some View {
+        #if os(tvOS)
+            buttonStyle(.bordered)
+        #else
+            buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)
+        #endif
+    }
+
+    @ViewBuilder
+    func secondaryActionStyle() -> some View {
+        #if os(tvOS)
+            buttonStyle(.bordered)
+        #else
+            buttonStyle(.bordered).tint(.white)
+        #endif
+    }
+
     /// Selectable rows: the tvOS card lift on TV, a plain tappable surface on
     /// touch devices.
     @ViewBuilder
@@ -55,6 +130,25 @@ extension View {
         #else
             buttonStyle(.plain)
         #endif
+    }
+}
+
+/// A hero action label. tvOS colours unfocused bordered labels with the
+/// accent, which is hard to read over artwork; keep them white and switch to
+/// dark once the focused platter turns white.
+struct ActionLabel: View {
+    let title: String
+    let systemImage: String
+
+    #if os(tvOS)
+        @Environment(\.isFocused) private var isFocused
+    #endif
+
+    var body: some View {
+        Label(title, systemImage: systemImage)
+            #if os(tvOS)
+                .foregroundStyle(isFocused ? Color.black : Color.white)
+            #endif
     }
 }
 

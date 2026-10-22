@@ -67,14 +67,20 @@ struct UserItemData: Decodable, Equatable, Sendable {
 /// The `BaseItemDto` fields read by queue selection and preview.
 struct JellyfinItem: Decodable, Equatable, Sendable {
     var backdropImageTags: [String]?
+    var communityRating: Double?
     var id: String?
     var imageTags: [String: String]?
     var indexNumber: Int?
     var name: String?
+    var officialRating: String?
+    var overview: String?
     var parentBackdropImageTags: [String]?
     var parentBackdropItemId: String?
     var parentIndexNumber: Int?
+    var parentLogoImageTag: String?
+    var parentLogoItemId: String?
     var premiereDate: String?
+    var productionYear: Int?
     var runTimeTicks: Int64?
     var seriesId: String?
     var seriesName: String?
@@ -84,14 +90,20 @@ struct JellyfinItem: Decodable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case backdropImageTags = "BackdropImageTags"
+        case communityRating = "CommunityRating"
         case id = "Id"
         case imageTags = "ImageTags"
         case indexNumber = "IndexNumber"
         case name = "Name"
+        case officialRating = "OfficialRating"
+        case overview = "Overview"
         case parentBackdropImageTags = "ParentBackdropImageTags"
         case parentBackdropItemId = "ParentBackdropItemId"
         case parentIndexNumber = "ParentIndexNumber"
+        case parentLogoImageTag = "ParentLogoImageTag"
+        case parentLogoItemId = "ParentLogoItemId"
         case premiereDate = "PremiereDate"
+        case productionYear = "ProductionYear"
         case runTimeTicks = "RunTimeTicks"
         case seriesId = "SeriesId"
         case seriesName = "SeriesName"

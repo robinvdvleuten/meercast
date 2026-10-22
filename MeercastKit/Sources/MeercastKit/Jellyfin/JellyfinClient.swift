@@ -4,8 +4,18 @@ import Foundation
 public struct CurrentMedia: Hashable, Identifiable, Sendable {
     public var itemId: String
     public var backdropURL: URL?
+    public var communityRating: Double?
+    /// Episode number; only set for episodes.
+    public var episodeNumber: Int?
+    /// Title artwork (the item's own logo, else its series logo).
+    public var logoURL: URL?
+    public var officialRating: String?
+    public var overview: String?
+    public var productionYear: Int?
     public var resumePositionSeconds: Double
-    public var runtimeLabel: String?
+    public var runtimeSeconds: Double?
+    /// Season number; only set for episodes.
+    public var seasonNumber: Int?
     public var seriesId: String?
     public var seriesName: String?
     public var thumbnailURL: URL?
@@ -16,8 +26,15 @@ public struct CurrentMedia: Hashable, Identifiable, Sendable {
     public init(
         itemId: String,
         backdropURL: URL? = nil,
+        communityRating: Double? = nil,
+        episodeNumber: Int? = nil,
+        logoURL: URL? = nil,
+        officialRating: String? = nil,
+        overview: String? = nil,
+        productionYear: Int? = nil,
         resumePositionSeconds: Double = 0,
-        runtimeLabel: String? = nil,
+        runtimeSeconds: Double? = nil,
+        seasonNumber: Int? = nil,
         seriesId: String? = nil,
         seriesName: String? = nil,
         thumbnailURL: URL? = nil,
@@ -25,12 +42,57 @@ public struct CurrentMedia: Hashable, Identifiable, Sendable {
     ) {
         self.itemId = itemId
         self.backdropURL = backdropURL
+        self.communityRating = communityRating
+        self.episodeNumber = episodeNumber
+        self.logoURL = logoURL
+        self.officialRating = officialRating
+        self.overview = overview
+        self.productionYear = productionYear
         self.resumePositionSeconds = resumePositionSeconds
-        self.runtimeLabel = runtimeLabel
+        self.runtimeSeconds = runtimeSeconds
+        self.seasonNumber = seasonNumber
         self.seriesId = seriesId
         self.seriesName = seriesName
         self.thumbnailURL = thumbnailURL
         self.title = title
+    }
+
+    /// "48 min", or `nil` without a runtime.
+    public var runtimeLabel: String? {
+        guard let runtimeSeconds else {
+            return nil
+        }
+
+        let minutes = Int((runtimeSeconds / 60).rounded())
+
+        return minutes > 0 ? "\(minutes) min" : nil
+    }
+
+    /// "S1 · E2" for episodes; either part alone when the other is missing.
+    public var episodeLabel: String? {
+        let parts = [seasonNumber.map { "S\($0)" }, episodeNumber.map { "E\($0)" }].compactMap(\.self)
+
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// Watched fraction for a resumable item with a known runtime.
+    public var progress: Double? {
+        guard resumePositionSeconds > 0, let runtimeSeconds, runtimeSeconds > 0 else {
+            return nil
+        }
+
+        return min(1, resumePositionSeconds / runtimeSeconds)
+    }
+
+    /// "12 min left" for a resumable item with a known runtime.
+    public var remainingLabel: String? {
+        guard progress != nil, let runtimeSeconds else {
+            return nil
+        }
+
+        let minutes = Int((max(0, runtimeSeconds - resumePositionSeconds) / 60).rounded(.up))
+
+        return minutes > 0 ? "\(minutes) min left" : "Almost done"
     }
 }
 
@@ -68,7 +130,7 @@ public struct PlaybackSource: Equatable, Sendable {
 
 let meercastTag = "meercast"
 private let videoItemTypes = ["Movie", "Episode", "Video", "MusicVideo", "Trailer"]
-private let previewImageTypes = ["Primary", "Backdrop"]
+private let previewImageTypes = ["Primary", "Backdrop", "Logo"]
 private let progressiveDirectPlayContainers = ["mp4", "m4v", "mov"]
 private let ticksPerSecond = 10_000_000.0
 /// Random sample size for the tagged queue page: a representative slice of
@@ -84,6 +146,7 @@ private let seriesEpisodesLookupLimit = 1_000
 /// Thumbnails render at most ~220pt wide, so 640px stays sharp at 3x.
 private let thumbnailImageQuery = [URLQueryItem(name: "maxWidth", value: "640"), URLQueryItem(name: "quality", value: "80")]
 private let backdropImageQuery = [URLQueryItem(name: "maxWidth", value: "1920"), URLQueryItem(name: "quality", value: "80")]
+private let logoImageQuery = [URLQueryItem(name: "maxWidth", value: "1000"), URLQueryItem(name: "quality", value: "90")]
 
 private let avPlayerDeviceProfile = DeviceProfile(
     directPlayProfiles: [
@@ -103,20 +166,30 @@ private let avPlayerDeviceProfile = DeviceProfile(
     ]
 )
 
-/// The shared request shape for meercast item lists. Reading `Tags` needs
-/// `fields=Tags` and reading `UserData` needs `enableUserData`; a server-side
+/// The metadata every item that can become `CurrentMedia` needs. Reading
+/// `Tags` or `Overview` needs them in `fields`, reading `UserData` needs
+/// `enableUserData`, and image tags (including an episode's inherited series
+/// logo) are only returned for the `enableImageTypes` listed. A server-side
 /// `tags` filter alone does not return `Tags`.
-private func meercastItemQuery(userId: String) -> Query {
+private func itemDetailQuery(userId: String) -> Query {
     var query = Query()
 
     query.add("enableImages", true)
     query.add("enableImageTypes", previewImageTypes)
     query.add("enableUserData", true)
-    query.add("fields", ["Tags"])
+    query.add("fields", ["Tags", "Overview"])
     query.add("imageTypeLimit", 1)
+    query.add("userId", userId)
+
+    return query
+}
+
+/// The shared request shape for meercast item lists.
+private func meercastItemQuery(userId: String) -> Query {
+    var query = itemDetailQuery(userId: userId)
+
     query.add("includeItemTypes", videoItemTypes)
     query.add("mediaTypes", ["Video"])
-    query.add("userId", userId)
 
     return query
 }
@@ -376,15 +449,9 @@ public actor JellyfinClient {
         let api = api
         let userId = userId
         let request = Task {
-            var query = Query()
+            var query = itemDetailQuery(userId: userId)
 
-            query.add("enableImages", true)
-            query.add("enableImageTypes", previewImageTypes)
-            query.add("enableUserData", true)
-            query.add("fields", ["Tags"])
-            query.add("imageTypeLimit", 1)
             query.add("limit", seriesEpisodesLookupLimit)
-            query.add("userId", userId)
 
             let result: ItemsResult = try await api.get("/Shows/\(seriesId)/Episodes", query: query.items)
 
@@ -467,18 +534,38 @@ public actor JellyfinClient {
         }
 
         let positionTicks = item.userData?.playbackPositionTicks ?? 0
-        let runtimeMinutes = ((Double(item.runTimeTicks ?? 0) / ticksPerSecond) / 60).rounded()
+        let isEpisode = item.type == "Episode"
 
         return CurrentMedia(
             itemId: itemId,
             backdropURL: backdropURL(item),
+            communityRating: item.communityRating,
+            episodeNumber: isEpisode ? item.indexNumber : nil,
+            logoURL: logoURL(item),
+            officialRating: item.officialRating,
+            overview: item.overview?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty,
+            productionYear: item.productionYear,
             resumePositionSeconds: positionTicks > 0 ? Double(positionTicks) / ticksPerSecond : 0,
-            runtimeLabel: runtimeMinutes > 0 ? "\(Int(runtimeMinutes)) min" : nil,
+            runtimeSeconds: item.runTimeTicks.flatMap { $0 > 0 ? Double($0) / ticksPerSecond : nil },
+            seasonNumber: isEpisode ? item.parentIndexNumber : nil,
             seriesId: item.seriesId,
             seriesName: item.seriesName,
             thumbnailURL: item.imageTags?["Primary"].map { imageURL(itemId: itemId, type: "Primary", tag: $0, query: thumbnailImageQuery) },
             title: item.name ?? "Meercast video"
         )
+    }
+
+    /// The item's own logo, else the logo it inherits from its series.
+    private nonisolated func logoURL(_ item: JellyfinItem) -> URL? {
+        if let id = item.id, let tag = item.imageTags?["Logo"] {
+            return imageURL(itemId: id, type: "Logo", tag: tag, query: logoImageQuery)
+        }
+
+        if let parentId = item.parentLogoItemId, let tag = item.parentLogoImageTag {
+            return imageURL(itemId: parentId, type: "Logo", tag: tag, query: logoImageQuery)
+        }
+
+        return nil
     }
 
     /// The show backdrop. Episodes use only their parent's backdrop, never
@@ -667,6 +754,12 @@ private func playbackTrack(_ stream: MediaStream) -> PlaybackTrack {
         isDefault: stream.isDefault ?? false,
         language: stream.language
     )
+}
+
+extension String {
+    fileprivate var nonEmpty: String? {
+        isEmpty ? nil : self
+    }
 }
 
 private func orderedUnique(_ values: [String]) -> [String] {

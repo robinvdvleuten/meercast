@@ -34,8 +34,9 @@ Update this file in the same change whenever a session, queue, playback, routing
   - `Playback/PreviewModel.swift`, `Playback/PlaybackModel.swift`: screen logic for preview and playback.
   - `Session/`: `SecureStorage` (Keychain), `SessionStorage` (persistence), `SessionModel`/`ActiveSession`, `ServerSetupModel`.
 - `Meercast/` is the thin app target: SwiftUI views plus `PlayerDriver`, the AVFoundation glue. Views render model state and dispatch actions; they hold no domain logic.
-  - `MeercastApp.swift`: app entry (configures the `.playback` audio session) and `RootView`, which derives routing from state: no active session shows `SetupView`, otherwise `PreviewView`, which presents `PlayerView` as a full-screen cover. There is no router and no redirect logic.
-  - `Theme.swift`: colours, avatar helpers, `rowButtonStyle()`, `StatusRow`.
+  - `MeercastApp.swift`: app entry (installs the enlarged shared `URLCache` before anything creates `URLSession.shared`, and configures the `.playback` audio session) and `RootView`, which derives routing from state: no active session shows `SetupView`, otherwise `PreviewView`, which presents `PlayerView` as a full-screen cover. There is no router and no redirect logic.
+  - `Theme.swift`: colours, fonts and per-platform layout metrics, avatar helpers, `ArtworkImage` (cached remote artwork that fades in; a new URL starts a fresh load), `ActionLabel`, `primaryActionStyle()`/`secondaryActionStyle()`, `rowButtonStyle()`, `StatusRow`.
+  - `PreviewView.swift`: the hero. Full-bleed show backdrop with dark scrims; a leading column on TV, iPad, and phone landscape, artwork-on-top on phone portrait. Both layouts scroll when content is taller than the screen. Title art is the item's logo, else its series logo, else the series/item name; episodes add an "S1 · E2 · Episode" line. Then the metadata line (year, runtime, official rating, community rating), resume progress ("12 min left"), one primary Play/Resume plus Shuffle, and the overview. Account actions (Switch user, Change server) live in the avatar menu, not the action row. On tvOS the header is a focus section so "up" from the buttons reaches the avatar, and action labels stay white until focused.
   - `Assets.xcassets`: iOS `AppIcon`, tvOS `App Icon & Top Shelf Image` brand assets, `AccentColor`, `LaunchBackground`.
 
 ## Domain contracts
@@ -76,7 +77,7 @@ All interactions must work with the Siri Remote. Use system controls and styles 
 - Quick Connect is a device login, not a public-user API parameter; selected-user matching is app-level validation in `ServerSetupModel`.
 - `ServerSetupModel` owns the setup state machine. Polling is one cancellable `Task`; cancel, failure, and view disappearance all go through `stopPolling()`, and the loop checks cancellation after every await. Do not add timers or run-id counters.
 - Whenever a Quick Connect token is intentionally discarded (user mismatch, cancelled mid-auth, session-save failure), revoke it server-side with `JellyfinAPI.revokeAccessToken` (`/Sessions/Logout`). Quick Connect never stores the token on the setup api, so it is applied just for the revocation call. Revocation is best-effort (logged, never thrown).
-- The authenticated surface is the `JellyfinClient` actor, created per `ActiveSession` and bound to its api and user id: `startupMedia`, `rankedNextMedia(after:context:)`, `playbackSource(for:)`, `reportPlayback{Started,Progress,Stopped}`. Item-list requests share `meercastItemQuery` rather than duplicating `fields`/`enable*`/`includeItemTypes` per call.
+- The authenticated surface is the `JellyfinClient` actor, created per `ActiveSession` and bound to its api and user id: `startupMedia`, `rankedNextMedia(after:context:)`, `playbackSource(for:)`, `reportPlayback{Started,Progress,Stopped}`. Every request whose items can become `CurrentMedia` (queue page, item lookup, Continue Watching, series episodes) shares `itemDetailQuery`, and item lists add their filters through `meercastItemQuery`, rather than duplicating `fields`/`enable*`/`includeItemTypes` per call.
 
 ### Jellyfin field requests
 
@@ -84,7 +85,8 @@ If app code reads optional Jellyfin metadata, the request must explicitly ask fo
 
 - Reading `Tags` requires `fields=Tags`. A server-side `tags` filter selects items but does not return `Tags`.
 - Reading `UserData` requires `enableUserData=true`.
-- Reading preview image metadata requires the relevant image options (`enableImages`, `enableImageTypes`, `imageTypeLimit`).
+- Reading `Overview` requires `fields=Overview`. `ProductionYear`, `OfficialRating`, and `CommunityRating` are returned without a field flag.
+- Reading preview image metadata requires the relevant image options (`enableImages`, `enableImageTypes`, `imageTypeLimit`). Image tags, including an episode's inherited `ParentLogoItemId`/`ParentLogoImageTag` and `ParentBackdrop*`, only come back for the types listed in `enableImageTypes` (`Primary`, `Backdrop`, `Logo`). URLs are only built for images that have a tag.
 
 When the same endpoint can return optional metadata via `fields` or `enable*` flags, request it there instead of adding a follow-up call. Add request-shape tests in `JellyfinClientTests` whenever a helper depends on optional fields or flags, asserting membership (`values("fields").contains("Tags")`), not exact query strings. Ranking tests must not be changed to compensate for missing API metadata.
 
@@ -124,7 +126,7 @@ Queue behavior is intentionally split:
 Expected queue behavior:
 
 - On fresh startup, a tagged Continue Watching item wins first when it is partially watched (`UserData.PlaybackPositionTicks > 0`).
-- Preview carries `PlaybackPositionTicks` as `resumePositionSeconds`; resumable items show `Resume` and playback starts from that position.
+- Preview carries `PlaybackPositionTicks` as `resumePositionSeconds`; resumable items show `Resume` and playback starts from that position. With a known runtime, `CurrentMedia.progress` and `remainingLabel` drive the progress bar and "N min left".
 - If Continue Watching has no partially watched `meercast` item, the persisted `lastActiveItemId` is only a hint: resolve it fresh and accept it only if it is still tagged `meercast` (directly or through its series) and partially watched.
 - If neither yields an item, use the ranked startup policy.
 - After the resume miss, the `lastActive` lookup and the ranked queue page start together (lookup first); the queue page is awaited only on the fallback path, so an accepted hint neither waits for nor fails on the prefetch (which is cancelled). The resume-hit path does not prefetch the queue page.
