@@ -28,6 +28,10 @@ public final class ServerSetupModel {
     public private(set) var connectedServer: ConnectedServer?
     public private(set) var selectedUser: PublicUser?
     public private(set) var quickConnect: QuickConnectSession?
+    /// When the pending Quick Connect code stops being polled.
+    public private(set) var quickConnectExpiresAt: Date?
+    public private(set) var discoveredServers: [DiscoveredServer] = []
+    public private(set) var isDiscovering = false
     public private(set) var message: String?
 
     public var canEditServer: Bool {
@@ -37,13 +41,32 @@ public final class ServerSetupModel {
     @ObservationIgnored private let sessions: SessionModel
     @ObservationIgnored private let pollInterval: Duration
     @ObservationIgnored private let pollTimeout: Duration
+    @ObservationIgnored private let discover: @Sendable () async -> [DiscoveredServer]
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var hasReconnectedSavedServer = false
 
-    public init(sessions: SessionModel, pollInterval: Duration = .seconds(2), pollTimeout: Duration = .seconds(5 * 60)) {
+    public init(
+        sessions: SessionModel,
+        pollInterval: Duration = .seconds(2),
+        pollTimeout: Duration = .seconds(5 * 60),
+        discover: @escaping @Sendable () async -> [DiscoveredServer] = { await ServerDiscovery.discover() }
+    ) {
         self.sessions = sessions
         self.pollInterval = pollInterval
         self.pollTimeout = pollTimeout
+        self.discover = discover
+    }
+
+    /// Looks for Jellyfin servers on the local network. The previous results
+    /// stay visible until the new search finishes.
+    public func discoverServers() async {
+        guard !isDiscovering else {
+            return
+        }
+
+        isDiscovering = true
+        discoveredServers = await discover()
+        isDiscovering = false
     }
 
     /// Reconnects once to the saved server so its users can be picked again
@@ -54,15 +77,18 @@ public final class ServerSetupModel {
         }
 
         hasReconnectedSavedServer = true
-        await connect(to: savedServerUrl, preserveSavedSessions: true)
+        await connect(to: savedServerUrl)
     }
 
-    /// Connecting to a server without preserving sessions is destructive:
-    /// every saved user is cleared first.
-    public func connect(to serverUrl: String, preserveSavedSessions: Bool = false) async {
+    /// Connecting to another server is destructive: every saved user is
+    /// cleared first. Connecting to the saved server (again, say after it was
+    /// unreachable) keeps its saved users.
+    public func connect(to serverUrl: String) async {
         stopPolling()
 
-        if preserveSavedSessions {
+        let isSavedServer = sessions.savedServerUrl.map { isSameServer($0, serverUrl) } ?? false
+
+        if isSavedServer {
             sessions.clearActiveSession()
         } else {
             sessions.clearAllSessions()
@@ -73,8 +99,9 @@ public final class ServerSetupModel {
         connectedServer = nil
         selectedUser = nil
         quickConnect = nil
+        quickConnectExpiresAt = nil
         message = nil
-        Log.info("setup.connect_started", ["preserveSavedSessions": preserveSavedSessions])
+        Log.info("setup.connect_started", ["isSavedServer": isSavedServer])
 
         do {
             let api = try JellyfinAPI(serverUrl: serverUrl, deviceId: try sessions.deviceId(), urlSession: sessions.urlSession)
@@ -82,8 +109,11 @@ public final class ServerSetupModel {
             async let details = api.serverDetails()
             async let users = api.publicUsers()
 
-            connectedServer = ConnectedServer(api: api, details: try await details, serverUrl: serverUrl, users: try await users)
+            let server = ConnectedServer(api: api, details: try await details, serverUrl: serverUrl, users: try await users)
+
+            connectedServer = server
             status = .serverReady
+            sessions.rememberServer(url: api.baseURL.absoluteString, name: server.details.serverName)
             Log.info("setup.connect_succeeded", ["publicUserCount": connectedServer?.users.count])
         } catch {
             Log.error("setup.connect_failed", ["error": error])
@@ -122,6 +152,7 @@ public final class ServerSetupModel {
             let quickConnect = try await connectedServer.api.startQuickConnect()
 
             self.quickConnect = quickConnect
+            quickConnectExpiresAt = .now + pollTimeout / .seconds(1)
             status = .quickConnectPending
             Log.info("quick_connect.started", ["userId": user.id])
             pollTask = Task { [weak self] in
@@ -136,6 +167,7 @@ public final class ServerSetupModel {
     public func cancelQuickConnect() {
         stopPolling()
         quickConnect = nil
+        quickConnectExpiresAt = nil
         status = .serverReady
         message = nil
         Log.info("quick_connect.cancelled")
@@ -149,6 +181,7 @@ public final class ServerSetupModel {
         connectedServer = nil
         selectedUser = nil
         quickConnect = nil
+        quickConnectExpiresAt = nil
         message = nil
         Log.info("setup.change_server")
     }
@@ -156,6 +189,14 @@ public final class ServerSetupModel {
     public func stopPolling() {
         pollTask?.cancel()
         pollTask = nil
+    }
+
+    private func isSameServer(_ lhs: String, _ rhs: String) -> Bool {
+        guard let lhs = try? normalizeServerUrl(lhs), let rhs = try? normalizeServerUrl(rhs) else {
+            return false
+        }
+
+        return lhs.lowercased() == rhs.lowercased()
     }
 
     private func fail(_ message: String) {

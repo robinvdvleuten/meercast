@@ -149,17 +149,22 @@ final class MockURLProtocol: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
+    /// Every session's custom protocols share one loader thread, so handlers
+    /// run off it: a handler that holds its response back (to order events
+    /// in a test) must not stall other suites' requests.
     override func startLoading() {
-        let response = MockJellyfin.handle(request)
-        let httpResponse = HTTPURLResponse(url: request.url!, statusCode: response.status, httpVersion: "HTTP/1.1", headerFields: nil)!
+        DispatchQueue.global().async { [self] in
+            let response = MockJellyfin.handle(request)
+            let httpResponse = HTTPURLResponse(url: request.url!, statusCode: response.status, httpVersion: "HTTP/1.1", headerFields: nil)!
 
-        client?.urlProtocol(self, didReceive: httpResponse, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didReceive: httpResponse, cacheStoragePolicy: .notAllowed)
 
-        if let body = response.body {
-            client?.urlProtocol(self, didLoad: body)
+            if let body = response.body {
+                client?.urlProtocol(self, didLoad: body)
+            }
+
+            client?.urlProtocolDidFinishLoading(self)
         }
-
-        client?.urlProtocolDidFinishLoading(self)
     }
 
     override func stopLoading() {}

@@ -38,6 +38,20 @@ public struct QueueContext: Codable, Equatable, Sendable {
     }
 }
 
+/// A server this device connected to, offered again on setup.
+public struct RecentServer: Codable, Hashable, Identifiable, Sendable {
+    /// The normalized server URL.
+    public var url: String
+    public var name: String?
+
+    public var id: String { url }
+
+    public init(url: String, name: String?) {
+        self.url = url
+        self.name = name
+    }
+}
+
 struct PersistedUserSession: Codable, Equatable {
     var accessToken: String
     var user: SessionUser
@@ -86,6 +100,7 @@ enum SessionStoreLoadResult: Equatable {
 final class SessionStorage {
     nonisolated static let sessionKey = "meercast.jellyfin.session"
     nonisolated static let queuesKey = "meercast.jellyfin.queues"
+    nonisolated static let recentServersKey = "meercast.jellyfin.recentServers"
 
     let secure: any SecureStorage
     private let defaults: UserDefaults
@@ -141,8 +156,22 @@ final class SessionStorage {
         }
     }
 
-    /// Deletes the session store and all queue context. The device id is
-    /// deliberately kept.
+    /// Recently used servers, most recent first; empty when absent or
+    /// unreadable.
+    func loadRecentServers() -> [RecentServer] {
+        defaults.data(forKey: Self.recentServersKey).flatMap { try? JSONDecoder().decode([RecentServer].self, from: $0) } ?? []
+    }
+
+    func saveRecentServers(_ servers: [RecentServer]) {
+        do {
+            defaults.set(try JSONEncoder().encode(servers), forKey: Self.recentServersKey)
+        } catch {
+            Log.warn("session.recent_servers_write_failed", ["error": error])
+        }
+    }
+
+    /// Deletes the session store and all queue context. The device id and
+    /// recent servers are deliberately kept.
     func clear() throws {
         defaults.removeObject(forKey: Self.queuesKey)
         try secure.removeData(forKey: Self.sessionKey)

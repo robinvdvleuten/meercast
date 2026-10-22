@@ -51,11 +51,15 @@ public final class ActiveSession {
 public final class SessionModel {
     static let restoreErrorMessage = "Unable to restore the saved Jellyfin session."
     static let saveErrorMessage = "Unable to securely store the Jellyfin session."
+    static let recentServerLimit = 5
 
     public private(set) var session: ActiveSession?
     public private(set) var restoreError: String?
     public private(set) var savedServerUrl: String?
     public private(set) var savedUsers: [SessionUser] = []
+    /// Servers this device connected to, most recent first. They outlive
+    /// `Change server`, which is when they are useful.
+    public private(set) var recentServers: [RecentServer] = []
 
     @ObservationIgnored let urlSession: URLSession
     @ObservationIgnored private let storage: SessionStorage
@@ -69,6 +73,7 @@ public final class SessionModel {
     ) {
         self.storage = SessionStorage(secure: secureStorage, defaults: defaults)
         self.urlSession = urlSession
+        recentServers = storage.loadRecentServers()
         restore()
     }
 
@@ -79,6 +84,12 @@ public final class SessionModel {
 
     public func isSaved(_ userId: String?) -> Bool {
         savedUsers.contains { $0.id == userId }
+    }
+
+    /// Moves `url` to the front of the recent servers (best-effort).
+    public func rememberServer(url: String, name: String?) {
+        recentServers = Array(([RecentServer(url: url, name: name)] + recentServers.filter { $0.url != url }).prefix(Self.recentServerLimit))
+        storage.saveRecentServers(recentServers)
     }
 
     /// Persists a freshly authenticated user and activates it. Saved users

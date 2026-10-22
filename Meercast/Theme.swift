@@ -27,6 +27,10 @@ enum Theme {
         static let profileTileWidth: CGFloat = 220
         static let profileSpacing: CGFloat = 48
         static let quickConnectAvatarSize: CGFloat = 120
+        static let quickConnectCodeSize: CGFloat = 104
+        static let setupSpacing: CGFloat = 48
+        static let serverChoicePadding: CGFloat = 32
+        static let stepBadgeSize: CGFloat = 48
     #else
         static let contentMaxWidth: CGFloat = 560
         static let heroColumnWidth: CGFloat = 520
@@ -42,6 +46,10 @@ enum Theme {
         static let profileTileWidth: CGFloat = 100
         static let profileSpacing: CGFloat = 20
         static let quickConnectAvatarSize: CGFloat = 56
+        static let quickConnectCodeSize: CGFloat = 48
+        static let setupSpacing: CGFloat = 28
+        static let serverChoicePadding: CGFloat = 16
+        static let stepBadgeSize: CGFloat = 28
     #endif
 }
 

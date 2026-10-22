@@ -215,4 +215,18 @@ import Testing
         #expect(try fixture.sessions().deviceId() == first)
         #expect(!first.isEmpty)
     }
+
+    @Test func keepsTheFiveMostRecentServersWithoutDuplicates() {
+        let sessions = fixture.sessions()
+
+        for index in 1...6 {
+            sessions.rememberServer(url: "https://server-\(index).test", name: "Server \(index)")
+        }
+
+        sessions.rememberServer(url: "https://server-3.test", name: "Renamed")
+
+        #expect(sessions.recentServers.map(\.url) == (["https://server-3.test"] + [6, 5, 4, 2].map { "https://server-\($0).test" }))
+        #expect(sessions.recentServers.first?.name == "Renamed")
+        #expect(fixture.sessions().recentServers == sessions.recentServers)
+    }
 }

@@ -229,4 +229,81 @@ import Testing
         #expect(sessions.savedUsers.isEmpty)
         #expect(fixture.storedSession == nil)
     }
+
+    @Test func remembersConnectedServersAcrossChangeServer() async throws {
+        let sessions = fixture.sessions()
+        let model = setup(sessions)
+        let recent = RecentServer(url: try normalizeServerUrl(mock.serverUrl), name: "Home")
+
+        await model.connect(to: "  \(mock.serverUrl)/ ")
+        model.editServer()
+
+        #expect(sessions.recentServers == [recent])
+        #expect(fixture.sessions().recentServers == [recent])
+    }
+
+    @Test func doesNotRememberServersThatFailToConnect() async {
+        mock.on("GET", "/Users/Public") { _ in MockJellyfin.Response(status: 503) }
+
+        let sessions = fixture.sessions()
+
+        await setup(sessions).connect(to: mock.serverUrl)
+
+        #expect(sessions.recentServers.isEmpty)
+    }
+
+    @Test func exposesWhenTheQuickConnectCodeExpires() async {
+        mock.on("GET", "/QuickConnect/Connect", json: ["Authenticated": false])
+
+        let model = setup(fixture.sessions(), timeout: .seconds(300))
+
+        await model.connect(to: mock.serverUrl)
+        await model.select(PublicUser(id: "user-1", name: "Robin"))
+
+        let remaining = model.quickConnectExpiresAt?.timeIntervalSinceNow ?? 0
+
+        #expect(remaining > 295 && remaining <= 300)
+
+        model.cancelQuickConnect()
+
+        #expect(model.quickConnectExpiresAt == nil)
+    }
+
+    @Test func publishesDiscoveredServers() async {
+        let server = DiscoveredServer(id: "server-1", name: "Living room", address: "http://192.0.2.10:8096")
+        let model = ServerSetupModel(sessions: fixture.sessions()) { [server] }
+
+        await model.discoverServers()
+
+        #expect(model.discoveredServers == [server])
+        #expect(!model.isDiscovering)
+    }
+
+    @Test func reconnectingToTheSavedServerKeepsSavedUsers() async {
+        fixture.seed(serverUrl: mock.serverUrl, activeUserId: nil)
+        mock.on("GET", "/Users/Public") { _ in MockJellyfin.Response(status: 503) }
+
+        let sessions = fixture.sessions()
+        let model = setup(sessions)
+
+        await model.reconnectSavedServerIfNeeded()
+        #expect(model.status == .failed)
+
+        mock.on("GET", "/Users/Public", json: [["Id": "user-1", "Name": "Robin"]])
+        await model.connect(to: "\(mock.serverUrl)/")
+
+        #expect(model.status == .serverReady)
+        #expect(sessions.isSaved("user-1"))
+    }
+
+    @Test func connectingToAnotherServerClearsSavedUsers() async {
+        fixture.seed(serverUrl: "https://other.example.test", activeUserId: nil)
+
+        let sessions = fixture.sessions()
+
+        await setup(sessions).connect(to: mock.serverUrl)
+
+        #expect(sessions.savedUsers.isEmpty)
+        #expect(fixture.storedSession == nil)
+    }
 }
