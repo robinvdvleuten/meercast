@@ -1,0 +1,222 @@
+import Foundation
+
+// Wire models for the subset of the Jellyfin API this app uses. Property
+// names mirror the Jellyfin OpenAPI schema (PascalCase on the wire). Optional
+// item metadata is only present when the request asks for it; see the
+// `ItemRequest` fields in `JellyfinClient.swift`.
+
+struct ServerInfo: Decodable, Equatable, Sendable {
+    var serverName: String?
+    var version: String?
+
+    enum CodingKeys: String, CodingKey {
+        case serverName = "ServerName"
+        case version = "Version"
+    }
+}
+
+public struct PublicUser: Decodable, Hashable, Identifiable, Sendable {
+    public var id: String?
+    public var name: String?
+
+    public init(id: String?, name: String?) {
+        self.id = id
+        self.name = name
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id = "Id"
+        case name = "Name"
+    }
+}
+
+struct QuickConnectResult: Decodable, Sendable {
+    var authenticated: Bool?
+    var code: String?
+    var secret: String?
+
+    enum CodingKeys: String, CodingKey {
+        case authenticated = "Authenticated"
+        case code = "Code"
+        case secret = "Secret"
+    }
+}
+
+struct AuthenticationResult: Decodable, Sendable {
+    var accessToken: String?
+    var user: PublicUser?
+
+    enum CodingKeys: String, CodingKey {
+        case accessToken = "AccessToken"
+        case user = "User"
+    }
+}
+
+struct UserItemData: Decodable, Equatable, Sendable {
+    var lastPlayedDate: String?
+    var playbackPositionTicks: Int64?
+    var played: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case lastPlayedDate = "LastPlayedDate"
+        case playbackPositionTicks = "PlaybackPositionTicks"
+        case played = "Played"
+    }
+}
+
+/// The `BaseItemDto` fields read by queue selection and preview.
+struct JellyfinItem: Decodable, Equatable, Sendable {
+    var backdropImageTags: [String]?
+    var id: String?
+    var imageTags: [String: String]?
+    var indexNumber: Int?
+    var name: String?
+    var parentBackdropImageTags: [String]?
+    var parentBackdropItemId: String?
+    var parentIndexNumber: Int?
+    var premiereDate: String?
+    var runTimeTicks: Int64?
+    var seriesId: String?
+    var seriesName: String?
+    var tags: [String]?
+    var type: String?
+    var userData: UserItemData?
+
+    enum CodingKeys: String, CodingKey {
+        case backdropImageTags = "BackdropImageTags"
+        case id = "Id"
+        case imageTags = "ImageTags"
+        case indexNumber = "IndexNumber"
+        case name = "Name"
+        case parentBackdropImageTags = "ParentBackdropImageTags"
+        case parentBackdropItemId = "ParentBackdropItemId"
+        case parentIndexNumber = "ParentIndexNumber"
+        case premiereDate = "PremiereDate"
+        case runTimeTicks = "RunTimeTicks"
+        case seriesId = "SeriesId"
+        case seriesName = "SeriesName"
+        case tags = "Tags"
+        case type = "Type"
+        case userData = "UserData"
+    }
+}
+
+struct ItemsResult: Decodable, Sendable {
+    var items: [JellyfinItem]?
+
+    enum CodingKeys: String, CodingKey {
+        case items = "Items"
+    }
+}
+
+struct MediaStream: Decodable, Sendable {
+    var deliveryMethod: String?
+    var displayTitle: String?
+    var index: Int?
+    var isDefault: Bool?
+    var isExternal: Bool?
+    var isForced: Bool?
+    var language: String?
+    var type: String?
+
+    enum CodingKeys: String, CodingKey {
+        case deliveryMethod = "DeliveryMethod"
+        case displayTitle = "DisplayTitle"
+        case index = "Index"
+        case isDefault = "IsDefault"
+        case isExternal = "IsExternal"
+        case isForced = "IsForced"
+        case language = "Language"
+        case type = "Type"
+    }
+}
+
+struct MediaSourceInfo: Decodable, Sendable {
+    var container: String?
+    var id: String?
+    var mediaStreams: [MediaStream]?
+    var requiredHttpHeaders: [String: String?]?
+    var supportsDirectPlay: Bool?
+    var supportsDirectStream: Bool?
+    var transcodingUrl: String?
+
+    enum CodingKeys: String, CodingKey {
+        case container = "Container"
+        case id = "Id"
+        case mediaStreams = "MediaStreams"
+        case requiredHttpHeaders = "RequiredHttpHeaders"
+        case supportsDirectPlay = "SupportsDirectPlay"
+        case supportsDirectStream = "SupportsDirectStream"
+        case transcodingUrl = "TranscodingUrl"
+    }
+}
+
+struct PlaybackInfoResponse: Decodable, Sendable {
+    var mediaSources: [MediaSourceInfo]?
+    var playSessionId: String?
+
+    enum CodingKeys: String, CodingKey {
+        case mediaSources = "MediaSources"
+        case playSessionId = "PlaySessionId"
+    }
+}
+
+// Request bodies. Keys are PascalCased by `JellyfinAPI`'s encoder.
+
+struct QuickConnectDto: Encodable {
+    var secret: String
+}
+
+struct DeviceProfile: Encodable, Sendable {
+    struct DirectPlayProfile: Encodable, Sendable {
+        var audioCodec: String
+        var container: String
+        var type: String
+        var videoCodec: String
+    }
+
+    struct SubtitleProfile: Encodable, Sendable {
+        var format: String
+        var method: String
+    }
+
+    struct TranscodingProfile: Encodable, Sendable {
+        var audioCodec: String
+        var container: String
+        var context: String
+        var enableSubtitlesInManifest: Bool
+        var `protocol`: String
+        var type: String
+        var videoCodec: String
+    }
+
+    var directPlayProfiles: [DirectPlayProfile]
+    var maxStaticBitrate: Int
+    var maxStreamingBitrate: Int
+    var name: String
+    var subtitleProfiles: [SubtitleProfile]
+    var transcodingProfiles: [TranscodingProfile]
+}
+
+struct PlaybackInfoDto: Encodable {
+    var allowAudioStreamCopy = true
+    var allowVideoStreamCopy = true
+    var deviceProfile: DeviceProfile
+    var enableDirectPlay = true
+    var enableDirectStream = true
+    var enableTranscoding = true
+    var userId: String
+}
+
+/// Shared shape of the playstate start/progress/stop bodies; fields a
+/// given report does not use stay `nil` and are omitted.
+struct PlaystateInfo: Encodable {
+    var canSeek: Bool?
+    var failed: Bool?
+    var isPaused: Bool?
+    var itemId: String
+    var mediaSourceId: String?
+    var playMethod: String?
+    var playSessionId: String?
+    var positionTicks: Int64
+}

@@ -1,56 +1,6 @@
 version: 2
 
 updates:
-  - package-ecosystem: "npm"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-    cooldown:
-      default-days: 7
-    labels:
-      - "dependencies"
-    commit-message:
-      prefix: "chore"
-      include: "scope"
-    groups:
-      lint:
-        patterns:
-          - "eslint"
-          - "eslint-*"
-          - "prettier"
-          - "typescript-eslint"
-      test:
-        patterns:
-          - "@react-native/jest-preset"
-          - "@testing-library/*"
-          - "@types/jest"
-          - "jest"
-    ignore:
-      # Ignore major updates of linting and testing libraries,
-      # as they probably require some additional code changes.
-      - dependency-name: "@testing-library/*"
-        update-types:
-          - "version-update:semver-major"
-      - dependency-name: "eslint"
-        update-types:
-          - "version-update:semver-major"
-      - dependency-name: "eslint-*"
-        update-types:
-          - "version-update:semver-major"
-      - dependency-name: "jest"
-        update-types:
-          - "version-update:semver-major"
-      # Expo SDK pins these — upgrade via `npx expo install --fix`, not Dependabot.
-      - dependency-name: "expo"
-      - dependency-name: "expo-*"
-      - dependency-name: "react-native"
-      - dependency-name: "react-native-*"
-        update-types:
-          - "version-update:semver-major"
-          - "version-update:semver-minor"
-      - dependency-name: "react"
-      - dependency-name: "react-dom"
-
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

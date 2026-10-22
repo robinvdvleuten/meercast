@@ -1,0 +1,523 @@
+import Foundation
+import Testing
+
+@testable import MeercastKit
+
+private func playbackInfo() -> [String: Any] {
+    [
+        "MediaSources": [["Id": "media-source-1", "TranscodingUrl": "/videos/item-1/master.m3u8?ApiKey=server-key"]],
+        "PlaySessionId": "play-session-1",
+    ]
+}
+
+private func media(_ itemId: String = "item-1", seriesId: String? = nil) -> CurrentMedia {
+    CurrentMedia(itemId: itemId, seriesId: seriesId, title: itemId)
+}
+
+/// Routes the meercast `/Items` requests by purpose: the random tagged queue
+/// page, single-item lookups by id, and tagged-series eligibility checks.
+private func routeItems(
+    _ mock: MockJellyfin,
+    queue: [[String: Any]] = [],
+    queueStatus: Int = 200,
+    lookup: [[String: Any]] = [],
+    taggedSeries: [String] = []
+) {
+    let queueResponse = MockJellyfin.Response.json(items(queue), status: queueStatus)
+    let lookupData = try! JSONSerialization.data(withJSONObject: lookup)
+
+    mock.on("GET", "/Items") { request in
+        if request.values("includeItemTypes") == ["Series"] {
+            let ids = Set(request.values("ids"))
+
+            return .json(items(taggedSeries.filter(ids.contains).map { ["Id": $0, "Type": "Series", "Tags": ["meercast"]] }))
+        }
+
+        if !request.values("ids").isEmpty {
+            let lookup = try! JSONSerialization.jsonObject(with: lookupData) as! [[String: Any]]
+            let ids = Set(request.values("ids"))
+
+            return .json(items(lookup.filter { ids.contains($0["Id"] as! String) }))
+        }
+
+        return queueResponse
+    }
+}
+
+@Suite struct ServerUrlTests {
+    @Test func normalizesUserEnteredServerUrls() throws {
+        #expect(try normalizeServerUrl("  https://demo.jellyfin.org/stable/  ") == "https://demo.jellyfin.org/stable")
+        #expect(try normalizeServerUrl("jellyfin.local") == "https://jellyfin.local")
+        #expect(try normalizeServerUrl("192.0.2.10:8096") == "https://192.0.2.10:8096")
+        #expect(try normalizeServerUrl("http://192.0.2.10:8096") == "http://192.0.2.10:8096")
+    }
+
+    @Test func rejectsEmptyNonHttpAndUnparseableUrls() {
+        #expect(throws: MeercastError("Enter a Jellyfin server URL.")) { try normalizeServerUrl("   ") }
+        #expect(throws: MeercastError("The Jellyfin server URL must start with http:// or https://.")) { try normalizeServerUrl("ftp://jellyfin.local") }
+        #expect(throws: MeercastError("Enter a valid Jellyfin server URL.")) { try normalizeServerUrl("https://jelly fin") }
+    }
+}
+
+@Suite struct ServerSetupAPITests {
+    let mock = MockJellyfin()
+
+    @Test func fetchesPublicServerDetailsAndUsers() async throws {
+        mock.on("GET", "/System/Info/Public", json: ["ServerName": "Home", "Version": "10.11.0", "Id": "server"])
+        mock.on("GET", "/Users/Public", json: [["Id": "user-1", "Name": "Robin"]])
+
+        #expect(try await mock.api().serverDetails() == ServerDetails(serverName: "Home", version: "10.11.0"))
+        #expect(try await mock.api().publicUsers() == [PublicUser(id: "user-1", name: "Robin")])
+    }
+
+    @Test func identifiesTheDeviceOnEveryRequest() async throws {
+        mock.on("GET", "/Users/Public", json: [[String: Any]]())
+
+        _ = try await mock.api(accessToken: "token").publicUsers()
+
+        let header = try #require(mock.requests.first?.headers["Authorization"])
+
+        #expect(header.hasPrefix("MediaBrowser Client=\"Meercast\", Device=\"Meercast\", DeviceId=\"device-id\""))
+        #expect(header.contains("Token=\"token\""))
+    }
+
+    @Test func startsQuickConnectOnlyWhenEnabled() async throws {
+        mock.on("GET", "/QuickConnect/Enabled", json: true)
+        mock.on("POST", "/QuickConnect/Initiate", json: ["Code": "123456", "Secret": "secret"])
+
+        #expect(try await mock.api().startQuickConnect() == QuickConnectSession(code: "123456", secret: "secret"))
+
+        mock.on("GET", "/QuickConnect/Enabled", json: false)
+
+        await #expect(throws: MeercastError("Quick Connect is not enabled on this server.")) {
+            try await mock.api().startQuickConnect()
+        }
+    }
+
+    @Test func pollsAndAuthenticatesWithTheSecret() async throws {
+        mock.on("GET", "/QuickConnect/Connect", json: ["Authenticated": true])
+        mock.on("POST", "/Users/AuthenticateWithQuickConnect", json: ["AccessToken": "token", "User": ["Id": "user-1", "Name": "Robin"]])
+
+        #expect(try await mock.api().isQuickConnectAuthorized(secret: "secret"))
+        #expect(mock.requests("GET", "/QuickConnect/Connect").first?.value("secret") == "secret")
+
+        let result = try await mock.api().authenticateQuickConnect(secret: "secret")
+
+        #expect(result.accessToken == "token")
+        #expect(result.user == PublicUser(id: "user-1", name: "Robin"))
+        #expect(mock.requests("POST", "/Users/AuthenticateWithQuickConnect").first?.json["Secret"] as? String == "secret")
+    }
+
+    @Test func revokesAccessTokensServerSideBestEffort() async {
+        mock.on("POST", "/Sessions/Logout") { _ in .noContent }
+
+        await mock.api().revokeAccessToken("discarded-token")
+        await mock.api().revokeAccessToken(nil)
+
+        let logouts = mock.requests("POST", "/Sessions/Logout")
+
+        #expect(logouts.count == 1)
+        #expect(logouts.first?.headers["Authorization"]?.contains("Token=\"discarded-token\"") == true)
+
+        mock.on("POST", "/Sessions/Logout") { _ in MockJellyfin.Response(status: 500) }
+        await mock.api().revokeAccessToken("another-token")
+    }
+}
+
+@Suite struct StartupMediaTests {
+    let mock = MockJellyfin()
+
+    @Test func usesTheFirstPartiallyWatchedTaggedResumeItem() async throws {
+        mock.on(
+            "GET", "/UserItems/Resume",
+            json: items([
+                item("not-started", ticks: 0),
+                item("resume-1", series: "series-1", seriesName: "Show", ticks: 300_000_000, runTimeTicks: 13_200_000_000),
+            ])
+        )
+
+        let current = try await mock.client().startupMedia(lastActiveItemId: nil, recentItemIds: [], recentSeriesIds: [])
+
+        #expect(current.itemId == "resume-1")
+        #expect(current.resumePositionSeconds == 30)
+        #expect(current.runtimeLabel == "22 min")
+        #expect(current.seriesName == "Show")
+
+        let request = try #require(mock.requests("GET", "/UserItems/Resume").first)
+
+        #expect(request.values("fields").contains("Tags"))
+        #expect(request.value("enableUserData") == "true")
+        #expect(request.value("userId") == "user-1")
+        #expect(request.value("limit") == "100")
+        // The resume-hit path stays minimal: no queue page prefetch.
+        #expect(mock.requests("GET", "/Items").isEmpty)
+    }
+
+    @Test func qualifiesAnUntaggedResumeEpisodeThroughItsTaggedSeries() async throws {
+        mock.on("GET", "/UserItems/Resume", json: items([item("episode", series: "tagged-series", tags: [], ticks: 10)]))
+        routeItems(mock, taggedSeries: ["tagged-series"])
+
+        let current = try await mock.client().startupMedia(lastActiveItemId: nil, recentItemIds: [], recentSeriesIds: [])
+
+        #expect(current.itemId == "episode")
+
+        let seriesCheck = try #require(mock.requests("GET", "/Items").first)
+
+        #expect(seriesCheck.values("ids") == ["tagged-series"])
+        #expect(seriesCheck.values("includeItemTypes") == ["Series"])
+        #expect(seriesCheck.values("tags") == ["meercast"])
+        #expect(seriesCheck.values("fields").contains("Tags"))
+    }
+
+    @Test func fallsBackToRankingWhenTheResumeSeriesIsNotTagged() async throws {
+        mock.on("GET", "/UserItems/Resume", json: items([item("untagged", series: "other-series", tags: [], ticks: 10)]))
+        routeItems(mock, queue: [item("movie-1", type: "Movie")])
+
+        let current = try await mock.client().startupMedia(lastActiveItemId: nil, recentItemIds: [], recentSeriesIds: [])
+
+        #expect(current.itemId == "movie-1")
+
+        let queuePage = try #require(mock.requests("GET", "/Items").last)
+
+        #expect(queuePage.values("sortBy") == ["Random"])
+        #expect(queuePage.value("limit") == "100")
+        #expect(queuePage.value("recursive") == "true")
+        #expect(queuePage.values("tags") == ["meercast"])
+        #expect(queuePage.values("fields").contains("Tags"))
+        #expect(queuePage.value("enableUserData") == "true")
+    }
+
+    @Test func acceptsAValidLastActiveHintEvenWhenTheQueuePrefetchFails() async throws {
+        mock.on("GET", "/UserItems/Resume", json: items([]))
+        routeItems(mock, queueStatus: 500, lookup: [item("last-active", ticks: 50)])
+
+        let current = try await mock.client().startupMedia(lastActiveItemId: "last-active", recentItemIds: [], recentSeriesIds: [])
+
+        #expect(current.itemId == "last-active")
+    }
+
+    @Test func ignoresAStaleLastActiveHint() async throws {
+        mock.on("GET", "/UserItems/Resume", json: items([]))
+        routeItems(mock, queue: [item("ranked", type: "Movie")], lookup: [item("finished", ticks: 0)])
+
+        let current = try await mock.client().startupMedia(lastActiveItemId: "finished", recentItemIds: [], recentSeriesIds: [])
+
+        #expect(current.itemId == "ranked")
+    }
+
+    @Test func demotesRecentlyCompletedItemsInTheRankedFallback() async throws {
+        mock.on("GET", "/UserItems/Resume", json: items([]))
+        routeItems(mock, queue: [item("just-watched", type: "Movie"), item("fresh", type: "Movie")])
+
+        let current = try await mock.client().startupMedia(lastActiveItemId: nil, recentItemIds: ["just-watched"], recentSeriesIds: [])
+
+        #expect(current.itemId == "fresh")
+    }
+
+    @Test func failsWhenNoTaggedVideoExists() async {
+        mock.on("GET", "/UserItems/Resume", json: items([]))
+        routeItems(mock)
+
+        await #expect(throws: MeercastError("No meercast video found.")) {
+            try await mock.client().startupMedia(lastActiveItemId: nil, recentItemIds: [], recentSeriesIds: [])
+        }
+    }
+
+    @Test func resolvesARankedSeriesCandidateToTheFirstUnplayedEpisodeAfterProgress() async throws {
+        mock.on("GET", "/UserItems/Resume", json: items([]))
+        routeItems(mock, queue: [item("e1", series: "show", season: 1, episode: 1)])
+        mock.on(
+            "GET", "/Shows/show/Episodes",
+            json: items([
+                item("e1", series: "show", season: 1, episode: 1, played: true),
+                // Started then abandoned: Jellyfin bumped LastPlayedDate, but
+                // there is no position and it is not played.
+                item("e2", series: "show", season: 1, episode: 2, lastPlayed: "2026-01-01T00:00:00.0000000Z"),
+                item("e3", series: "show", season: 1, episode: 3, played: true),
+                item("e4", series: "show", season: 1, episode: 4),
+            ])
+        )
+
+        let current = try await mock.client().startupMedia(lastActiveItemId: nil, recentItemIds: [], recentSeriesIds: [])
+
+        #expect(current.itemId == "e4")
+
+        let episodes = try #require(mock.requests("GET", "/Shows/show/Episodes").first)
+
+        #expect(episodes.value("enableUserData") == "true")
+        #expect(episodes.values("fields").contains("Tags"))
+        #expect(episodes.value("userId") == "user-1")
+    }
+
+    @Test func prefersAPartiallyWatchedEpisodeOfTheRankedSeries() async throws {
+        mock.on("GET", "/UserItems/Resume", json: items([]))
+        routeItems(mock, queue: [item("e1", series: "show", season: 1, episode: 1)])
+        mock.on(
+            "GET", "/Shows/show/Episodes",
+            json: items([
+                item("e1", series: "show", season: 1, episode: 1, played: true),
+                item("e2", series: "show", season: 1, episode: 2, ticks: 180_000_000),
+                item("e3", series: "show", season: 1, episode: 3),
+            ])
+        )
+
+        let current = try await mock.client().startupMedia(lastActiveItemId: nil, recentItemIds: [], recentSeriesIds: [])
+
+        #expect(current.itemId == "e2")
+        #expect(current.resumePositionSeconds == 18)
+    }
+}
+
+@Suite struct RankedNextMediaTests {
+    let mock = MockJellyfin()
+
+    @Test func excludesTheCurrentItemAndRequestedItemsAndSeries() async throws {
+        routeItems(
+            mock,
+            queue: [
+                item("current", type: "Movie"),
+                item("skipped", type: "Movie"),
+                item("skipped-series-episode", series: "skipped-series"),
+                item("eligible", type: "Movie"),
+            ]
+        )
+
+        let next = try await mock.client().rankedNextMedia(
+            after: media("current"),
+            context: PlaybackQueueContext(excludeItemIds: ["skipped"], excludeSeriesIds: ["skipped-series"])
+        )
+
+        #expect(next?.itemId == "eligible")
+    }
+
+    @Test func neverResolvesToTheCurrentlyPlayingEpisode() async throws {
+        routeItems(mock, queue: [item("e2", series: "show", season: 1, episode: 2)])
+        mock.on(
+            "GET", "/Shows/show/Episodes",
+            json: items([
+                item("e1", series: "show", season: 1, episode: 1, played: true),
+                item("current", series: "show", season: 1, episode: 2, ticks: 50),
+                item("e2", series: "show", season: 1, episode: 3),
+            ])
+        )
+
+        let next = try await mock.client().rankedNextMedia(after: media("current", seriesId: "show"), context: PlaybackQueueContext())
+
+        #expect(next?.itemId == "e2")
+    }
+
+    @Test func skipsASeriesWhoseRemainingEpisodesAreAllExcluded() async throws {
+        routeItems(mock, queue: [item("left", series: "exhausted"), item("movie", type: "Movie")])
+        mock.on("GET", "/Shows/exhausted/Episodes", json: items([item("left", series: "exhausted"), item("only-left", series: "exhausted")]))
+
+        let next = try await mock.client().rankedNextMedia(
+            after: media("current"),
+            context: PlaybackQueueContext(excludeItemIds: ["only-left", "left"])
+        )
+
+        #expect(next?.itemId == "movie")
+    }
+
+    @Test func returnsNilWhenExclusionsExhaustThePool() async throws {
+        routeItems(mock, queue: [item("current", type: "Movie")])
+
+        #expect(try await mock.client().rankedNextMedia(after: media("current"), context: PlaybackQueueContext()) == nil)
+    }
+
+    @Test func cachesSeriesEpisodePagesUntilPlaybackChangesWatchState() async throws {
+        routeItems(mock, queue: [item("e1", series: "show", season: 1, episode: 1)])
+        mock.on("GET", "/Shows/show/Episodes", json: items([item("e1", series: "show", season: 1, episode: 1)]))
+        mock.on("POST", "/Items/e1/PlaybackInfo", json: playbackInfo())
+        mock.on("POST", "/Sessions/Playing/Stopped") { _ in .noContent }
+
+        let client = mock.client()
+
+        _ = try await client.rankedNextMedia(after: media("other"), context: PlaybackQueueContext())
+        _ = try await client.rankedNextMedia(after: media("other"), context: PlaybackQueueContext())
+        #expect(mock.requests("GET", "/Shows/show/Episodes").count == 1)
+
+        let source = try await client.playbackSource(for: media("e1", seriesId: "show"))
+
+        try await client.reportPlaybackStopped(source, positionSeconds: 10)
+        _ = try await client.rankedNextMedia(after: media("other"), context: PlaybackQueueContext())
+        #expect(mock.requests("GET", "/Shows/show/Episodes").count == 2)
+    }
+}
+
+@Suite struct PlaybackSourceTests {
+    let mock = MockJellyfin()
+
+    @Test func prefersDirectPlayWithHeaderAuthorization() async throws {
+        mock.on(
+            "POST", "/Items/item-1/PlaybackInfo",
+            json: [
+                "MediaSources": [
+                    [
+                        "Container": "mp4", "Id": "media-source-1", "RequiredHttpHeaders": ["X-Media-Source": "direct"],
+                        "SupportsDirectPlay": true, "SupportsDirectStream": true, "TranscodingUrl": "/videos/item-1/master.m3u8",
+                    ]
+                ],
+                "PlaySessionId": "play-session-1",
+            ]
+        )
+
+        let source = try await mock.client().playbackSource(for: media())
+        let url = try #require(URLComponents(url: source.url, resolvingAgainstBaseURL: false))
+        let query = Dictionary(uniqueKeysWithValues: (url.queryItems ?? []).map { ($0.name, $0.value) })
+
+        #expect(source.playMethod == .directPlay)
+        #expect(source.mediaSourceId == "media-source-1")
+        #expect(source.playSessionId == "play-session-1")
+        #expect(url.path == "/Videos/item-1/stream.mp4")
+        #expect(query["static"] == "true")
+        #expect(query["mediaSourceId"] == "media-source-1")
+        #expect(query["playSessionId"] == "play-session-1")
+        #expect(query["deviceId"] == "device-id")
+        #expect(!source.url.absoluteString.contains("access-token"))
+        #expect(source.headers["Authorization"]?.contains("Token=\"access-token\"") == true)
+        #expect(source.headers["X-Media-Source"] == "direct")
+
+        let request = try #require(mock.requests("POST", "/Items/item-1/PlaybackInfo").first)
+        let profile = try #require(request.json["DeviceProfile"] as? [String: Any])
+
+        #expect(request.json["UserId"] as? String == "user-1")
+        #expect(request.json["EnableDirectPlay"] as? Bool == true)
+        #expect(request.value("userId") == "user-1")
+        #expect(profile["Name"] as? String == "Meercast AVPlayer")
+        #expect((profile["TranscodingProfiles"] as? [[String: Any]])?.first?["Protocol"] as? String == "hls")
+    }
+
+    @Test func usesDirectStreamWhenDirectPlayIsUnavailable() async throws {
+        mock.on(
+            "POST", "/Items/item-1/PlaybackInfo",
+            json: ["MediaSources": [["Container": "mkv", "Id": "ms", "SupportsDirectPlay": true, "SupportsDirectStream": true]], "PlaySessionId": "ps"]
+        )
+
+        let source = try await mock.client().playbackSource(for: media())
+
+        #expect(source.playMethod == .directStream)
+        #expect(source.url.path() == "/Videos/item-1/stream.mp4")
+        #expect(source.url.query()?.contains("enableAutoStreamCopy=true") == true)
+        #expect(source.headers["Authorization"] != nil)
+    }
+
+    @Test func fallsBackToTranscodingResolvedAgainstTheServerBasePath() async throws {
+        mock.on("POST", "/stable/Items/item-1/PlaybackInfo", json: playbackInfo())
+
+        let api = try JellyfinAPI(serverUrl: mock.serverUrl + "/stable", deviceId: "device-id", accessToken: "token", urlSession: MockJellyfin.urlSession)
+        let source = try await JellyfinClient(api: api, userId: "user-1").playbackSource(for: media())
+
+        #expect(source.playMethod == .transcode)
+        #expect(source.url.absoluteString == "\(mock.serverUrl)/stable/videos/item-1/master.m3u8?ApiKey=server-key")
+        #expect(source.headers.isEmpty)
+    }
+
+    @Test func mapsAudioAndSubtitleTrackMetadata() async throws {
+        mock.on(
+            "POST", "/Items/item-1/PlaybackInfo",
+            json: [
+                "MediaSources": [
+                    [
+                        "Id": "ms", "TranscodingUrl": "/master.m3u8",
+                        "MediaStreams": [
+                            ["Index": 0, "Type": "Video"],
+                            ["Index": 1, "Type": "Audio", "DisplayTitle": "English", "IsDefault": true, "Language": "eng"],
+                            ["Index": 2, "Type": "Subtitle", "DeliveryMethod": "External", "IsExternal": true, "IsForced": true, "Language": "nld"],
+                            ["Type": "Audio"],
+                        ],
+                    ]
+                ]
+            ]
+        )
+
+        let source = try await mock.client().playbackSource(for: media())
+
+        #expect(source.audioTracks == [PlaybackTrack(displayTitle: "English", index: 1, isDefault: true, language: "eng")])
+        #expect(
+            source.subtitleTracks == [
+                PlaybackTrack(displayTitle: nil, index: 2, isDefault: false, language: "nld", deliveryMethod: "External", isExternal: true, isForced: true)
+            ]
+        )
+    }
+
+    @Test func rejectsPlaybackWithoutAPlayableSource() async {
+        mock.on("POST", "/Items/item-1/PlaybackInfo", json: ["MediaSources": [["Id": "ms"]]])
+
+        await #expect(throws: MeercastError("Unable to start playback.")) {
+            try await mock.client().playbackSource(for: media())
+        }
+    }
+
+    @Test func reportsPlaystateWithTicksAndPlayMethod() async throws {
+        mock.on("POST", "/Items/item-1/PlaybackInfo", json: playbackInfo())
+
+        for path in ["/Sessions/Playing", "/Sessions/Playing/Progress", "/Sessions/Playing/Stopped"] {
+            mock.on("POST", path) { _ in .noContent }
+        }
+
+        let client = mock.client()
+        let source = try await client.playbackSource(for: media())
+
+        try await client.reportPlaybackStarted(source, positionSeconds: 1.5)
+        try await client.reportPlaybackProgress(source, positionSeconds: 12, isPaused: true)
+        try await client.reportPlaybackStopped(source, positionSeconds: 20)
+
+        let start = try #require(mock.requests("POST", "/Sessions/Playing").first?.json)
+        let progress = try #require(mock.requests("POST", "/Sessions/Playing/Progress").first?.json)
+        let stop = try #require(mock.requests("POST", "/Sessions/Playing/Stopped").first?.json)
+
+        #expect(start["ItemId"] as? String == "item-1")
+        #expect(start["MediaSourceId"] as? String == "media-source-1")
+        #expect(start["PlaySessionId"] as? String == "play-session-1")
+        #expect(start["PositionTicks"] as? Int == 15_000_000)
+        #expect(start["PlayMethod"] as? String == "Transcode")
+        #expect(start["CanSeek"] as? Bool == true)
+        #expect(progress["IsPaused"] as? Bool == true)
+        #expect(progress["PositionTicks"] as? Int == 120_000_000)
+        #expect(stop["Failed"] as? Bool == false)
+        #expect(stop["PositionTicks"] as? Int == 200_000_000)
+    }
+}
+
+@Suite struct PreviewImageTests {
+    let mock = MockJellyfin()
+
+    @Test func requestsResizedThumbnailsAndShowBackdrops() async throws {
+        mock.on(
+            "GET", "/UserItems/Resume",
+            json: items([
+                item(
+                    "episode", series: "show", ticks: 1,
+                    extra: [
+                        "ImageTags": ["Primary": "primary-tag"],
+                        "BackdropImageTags": ["episode-still"],
+                        "ParentBackdropItemId": "show",
+                        "ParentBackdropImageTags": ["show-backdrop"],
+                    ]
+                )
+            ])
+        )
+
+        let current = try await mock.client().startupMedia(lastActiveItemId: nil, recentItemIds: [], recentSeriesIds: [])
+
+        #expect(current.thumbnailURL?.absoluteString == "\(mock.serverUrl)/Items/episode/Images/Primary?maxWidth=640&quality=80&tag=primary-tag")
+        // Episodes never use their own still as the show backdrop.
+        #expect(current.backdropURL?.absoluteString == "\(mock.serverUrl)/Items/show/Images/Backdrop?maxWidth=1920&quality=80&tag=show-backdrop")
+    }
+
+    @Test func usesAMoviesOwnBackdropAndAllowsMissingImages() async throws {
+        mock.on("GET", "/UserItems/Resume", json: items([item("movie", type: "Movie", ticks: 1, extra: ["BackdropImageTags": ["movie-backdrop"]])]))
+
+        let movie = try await mock.client().startupMedia(lastActiveItemId: nil, recentItemIds: [], recentSeriesIds: [])
+
+        #expect(movie.backdropURL?.absoluteString == "\(mock.serverUrl)/Items/movie/Images/Backdrop?maxWidth=1920&quality=80&tag=movie-backdrop")
+
+        mock.on("GET", "/UserItems/Resume", json: items([item("plain", type: "Video", ticks: 1)]))
+
+        let plain = try await mock.client().startupMedia(lastActiveItemId: nil, recentItemIds: [], recentSeriesIds: [])
+
+        // Without image tags there is nothing to fetch, so no URL is built.
+        #expect(plain.backdropURL == nil)
+        #expect(plain.thumbnailURL == nil)
+    }
+}

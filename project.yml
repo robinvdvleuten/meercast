@@ -1,0 +1,64 @@
+# XcodeGen spec; generate Meercast.xcodeproj with `xcodegen generate`.
+name: Meercast
+options:
+  bundleIdPrefix: com.meercast
+  deploymentTarget:
+    iOS: "18.0"
+    tvOS: "18.0"
+  developmentLanguage: en
+packages:
+  MeercastKit:
+    path: MeercastKit
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  Meercast:
+    type: application
+    platform: auto
+    supportedDestinations: [iOS, tvOS]
+    sources:
+      - Meercast
+    dependencies:
+      - package: MeercastKit
+    info:
+      path: Meercast/Info.plist
+      properties:
+        CFBundleDisplayName: Meercast
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        # AirPlay playback continues while backgrounded or locked.
+        UIBackgroundModes: [audio]
+        # Plain-http Jellyfin servers on the local network (IPs, .local).
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSLocalNetworkUsageDescription: Meercast connects to Jellyfin servers on your local network.
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.meercast
+        TARGETED_DEVICE_FAMILY: "1,2,3"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        "ASSETCATALOG_COMPILER_APPICON_NAME[sdk=appletv*]": App Icon & Top Shelf Image
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+schemes:
+  Meercast:
+    build:
+      targets:
+        Meercast: all
+    test:
+      targets:
+        - package: MeercastKit/MeercastKitTests
