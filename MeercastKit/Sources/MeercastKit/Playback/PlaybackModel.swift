@@ -2,10 +2,11 @@ import Foundation
 import Observation
 
 /// Playback orchestration, independent of the native player: resolve the
-/// source for the current item, look up the ranked next item, report
-/// Jellyfin playstate, persist queue context, and advance on natural end or
-/// Up Next. A player driver feeds it events (with the player's position)
-/// and swaps its single player's item whenever `source` changes.
+/// source for the current item, look up the ranked next item and the item's
+/// skippable segments, report Jellyfin playstate, persist queue context, and
+/// advance on natural end, credits, or Up Next. A player driver feeds it
+/// events (with the player's position), swaps its single player's item
+/// whenever `source` changes, and performs seeks for skip prompts.
 @MainActor
 @Observable
 public final class PlaybackModel {
@@ -15,9 +16,19 @@ public final class PlaybackModel {
         case ready(PlaybackSource)
     }
 
+    /// A prompt to jump past an intro or recap.
+    public struct SkipPrompt: Equatable, Sendable {
+        public var title: String
+        public var targetSeconds: Double
+    }
+
     /// Jellyfin progress cadence; the driver sends time updates this often.
     public static let reportingInterval: Duration = .seconds(10)
+    /// UI cadence for skip prompts and the Up Next countdown.
+    public static let tickInterval: Duration = .seconds(1)
     static let upNextRemainingSeconds = 30.0
+    /// How long Up Next counts down into the credits before advancing.
+    static let creditsCountdownSeconds = 10.0
 
     public let session: ActiveSession
     public private(set) var media: CurrentMedia
@@ -25,14 +36,22 @@ public final class PlaybackModel {
     /// The ranked item after `media`; shared by Up Next and natural-end
     /// autoplay.
     public private(set) var nextMedia: CurrentMedia?
+    /// The Up Next window: the credits when the item has an outro segment,
+    /// otherwise its final 30 seconds.
     public private(set) var isNearEnd = false
+    /// The Up Next window opened because the credits started.
+    public private(set) var isInCredits = false
+    /// Whole seconds until the next item starts on its own; `nil` while
+    /// nothing is counting down.
+    public private(set) var upNextCountdown: Int?
+    public private(set) var skipPrompt: SkipPrompt?
 
     public var source: PlaybackSource? {
         if case .ready(let source) = state { source } else { nil }
     }
 
     public var upNext: CurrentMedia? {
-        isNearEnd ? nextMedia : nil
+        isNearEnd && creditsDismissedItemId != media.itemId ? nextMedia : nil
     }
 
     /// The playstate session being reported, keyed by its source. `nil`
@@ -48,6 +67,10 @@ public final class PlaybackModel {
     /// The persisted `lastActive` payload only changes with the item, so
     /// repeat pauses of one item skip storage entirely.
     @ObservationIgnored private var lastActiveWrittenItemId: String?
+    @ObservationIgnored private var segments: [MediaSegment] = []
+    /// "Watch Credits" hides Up Next for this item; natural end still advances.
+    @ObservationIgnored private var creditsDismissedItemId: String?
+    @ObservationIgnored private var segmentsTask: Task<Void, Never>?
     @ObservationIgnored private var sourceTask: Task<Void, Never>?
     @ObservationIgnored private var nextTask: Task<Void, Never>?
     @ObservationIgnored private var prefetchTask: Task<Void, Never>?
@@ -63,45 +86,100 @@ public final class PlaybackModel {
         load(media)
     }
 
-    /// Leaving playback: report stop at `position` and persist `lastActive`.
+    /// Leaving playback: report stop at `position`, persist `lastActive`,
+    /// and carry the position back to preview so it offers Resume.
     public func stop(at position: Double?) {
         updatePosition(position)
+
+        if let (source, position) = report, position > 0, session.currentMedia?.itemId == source.media.itemId {
+            session.currentMedia?.resumePositionSeconds = position
+        }
+
         endReport(endedNaturally: false)
         pendingNaturalEndItemId = nil
 
-        for task in [sourceTask, nextTask, prefetchTask] {
+        for task in [sourceTask, nextTask, prefetchTask, segmentsTask] {
             task?.cancel()
         }
     }
 
+    /// Up Next pressed. During the credits the item counts as finished;
+    /// earlier it is an interruption that keeps `lastActive`.
     public func playUpNext(at position: Double?) {
         guard let nextMedia else {
             return
         }
 
-        Log.info("play.up_next_pressed", ["itemId": nextMedia.itemId, "sourceItemId": media.itemId])
+        Log.info("play.up_next_pressed", ["itemId": nextMedia.itemId, "sourceItemId": media.itemId, "isInCredits": isInCredits])
         updatePosition(position)
-        playNext(nextMedia)
+
+        if isInCredits {
+            finishItem()
+        } else {
+            playNext(nextMedia)
+        }
+    }
+
+    /// Keep watching the credits: hide Up Next and stop the countdown. The
+    /// natural end still autoplays the next item.
+    public func watchCredits() {
+        Log.info("play.watch_credits_pressed", ["itemId": media.itemId])
+        creditsDismissedItemId = media.itemId
+        upNextCountdown = nil
     }
 
     // MARK: Player events
 
-    public func playerTimeUpdated(position: Double, duration: Double?) {
-        let remaining = duration.flatMap { $0.isFinite && $0 > 0 ? max(0, $0 - position) : nil }
-        let isNearEnd = remaining.map { $0 > 0 && $0 <= Self.upNextRemainingSeconds } ?? false
-
-        if isNearEnd != self.isNearEnd {
-            self.isNearEnd = isNearEnd
-        }
-
-        prefetchNextSourceIfNeeded()
-
+    /// Progress reporting, at `reportingInterval`.
+    public func playerTimeUpdated(position: Double) {
         guard report != nil else {
             return
         }
 
         updatePosition(position)
         sendProgress(isPaused: false)
+    }
+
+    /// UI state, at `tickInterval`: skip prompts, the Up Next window, its
+    /// countdown, and advancing once the credits countdown runs out.
+    public func playerTick(position: Double, duration: Double?) {
+        guard report != nil, position.isFinite else {
+            return
+        }
+
+        let remaining = duration.flatMap { $0.isFinite && $0 > 0 ? max(0, $0 - position) : nil }
+        let creditsStart = segments.first { $0.kind == .outro }?.startSeconds
+        let isInCredits = creditsStart.map { position >= $0 } ?? false
+        let isNearEnd = creditsStart == nil ? (remaining.map { $0 > 0 && $0 <= Self.upNextRemainingSeconds } ?? false) : isInCredits
+        let skipPrompt =
+            segments
+            .first { $0.kind != .outro && position >= $0.startSeconds && position < $0.endSeconds - 1 }
+            .map { SkipPrompt(title: $0.kind == .intro ? "Skip Intro" : "Skip Recap", targetSeconds: $0.endSeconds) }
+
+        setIfChanged(\.isNearEnd, isNearEnd)
+        setIfChanged(\.isInCredits, isInCredits)
+        setIfChanged(\.skipPrompt, skipPrompt)
+        prefetchNextSourceIfNeeded()
+
+        guard upNext != nil else {
+            setIfChanged(\.upNextCountdown, nil)
+            return
+        }
+
+        if isInCredits, let creditsStart {
+            let secondsLeft = Int((Self.creditsCountdownSeconds - (position - creditsStart)).rounded(.up))
+
+            guard secondsLeft > 0 else {
+                Log.info("play.credits_autoplay_next", ["itemId": media.itemId])
+                updatePosition(position)
+                finishItem()
+                return
+            }
+
+            setIfChanged(\.upNextCountdown, secondsLeft)
+        } else {
+            setIfChanged(\.upNextCountdown, remaining.map { Int($0.rounded(.up)) })
+        }
     }
 
     public func playerPlayingChanged(isPlaying: Bool, position: Double) {
@@ -123,6 +201,12 @@ public final class PlaybackModel {
         }
 
         updatePosition(position)
+        finishItem()
+    }
+
+    /// The item counts as watched (natural end, or skipping the credits):
+    /// update the queue history and advance to the next item.
+    private func finishItem() {
         endReport(endedNaturally: true)
 
         let completed = media
@@ -154,7 +238,7 @@ public final class PlaybackModel {
     // MARK: Loading
 
     private func load(_ media: CurrentMedia) {
-        for task in [sourceTask, nextTask, prefetchTask] {
+        for task in [sourceTask, nextTask, prefetchTask, segmentsTask] {
             task?.cancel()
         }
 
@@ -162,6 +246,10 @@ public final class PlaybackModel {
         state = .loading
         nextMedia = nil
         isNearEnd = false
+        isInCredits = false
+        upNextCountdown = nil
+        skipPrompt = nil
+        segments = []
         prefetchItemId = nil
 
         if let prefetchedSource, prefetchedSource.media.itemId == media.itemId {
@@ -174,6 +262,24 @@ public final class PlaybackModel {
         }
 
         nextTask = Task { await loadNextMedia(after: media) }
+        segmentsTask = Task { await loadSegments(media) }
+    }
+
+    /// Best-effort: without segments there is simply no skip prompt and Up
+    /// Next falls back to the final 30 seconds.
+    private func loadSegments(_ media: CurrentMedia) async {
+        do {
+            let segments = try await client.mediaSegments(itemId: media.itemId)
+
+            guard !Task.isCancelled else {
+                return
+            }
+
+            self.segments = segments
+            Log.info("play.media_segments_ready", ["itemId": media.itemId, "segmentCount": segments.count])
+        } catch {
+            Log.info("play.media_segments_unavailable", ["error": error, "itemId": media.itemId])
+        }
     }
 
     private func loadSource(_ media: CurrentMedia) async {
@@ -275,6 +381,12 @@ public final class PlaybackModel {
     private func clearPendingNaturalEnd(_ media: CurrentMedia) {
         if pendingNaturalEndItemId == media.itemId {
             pendingNaturalEndItemId = nil
+        }
+    }
+
+    private func setIfChanged<Value: Equatable>(_ keyPath: ReferenceWritableKeyPath<PlaybackModel, Value>, _ value: Value) {
+        if self[keyPath: keyPath] != value {
+            self[keyPath: keyPath] = value
         }
     }
 

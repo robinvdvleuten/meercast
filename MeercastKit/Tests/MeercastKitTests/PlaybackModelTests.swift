@@ -123,6 +123,19 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         mock.on("POST", "/Items/current/PlaybackInfo") { _ in playbackInfo("current") }
         mock.on("POST", "/Items/next/PlaybackInfo") { _ in playbackInfo("next") }
         mock.on("GET", "/Items", json: items([item("current", type: "Movie"), item("next", type: "Movie")]))
+        mock.on("GET", "/MediaSegments/current", json: items([]))
+        mock.on("GET", "/MediaSegments/next", json: items([]))
+    }
+
+    /// Intro 10–40 s and credits from 90 s for the current item.
+    private func routeSegments() {
+        mock.on(
+            "GET", "/MediaSegments/current",
+            json: items([
+                ["Type": "Outro", "StartTicks": 900_000_000, "EndTicks": 1_000_000_000],
+                ["Type": "Intro", "StartTicks": 100_000_000, "EndTicks": 400_000_000],
+            ])
+        )
     }
 
     private func start(resumeAt resume: Double = 0) throws -> PlaybackModel {
@@ -169,10 +182,10 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
 
         await eventually { model.source != nil && model.nextMedia != nil }
 
-        model.playerTimeUpdated(position: 60, duration: 100)
+        model.playerTick(position: 60, duration: 100)
         #expect(model.upNext == nil)
 
-        model.playerTimeUpdated(position: 75, duration: 100)
+        model.playerTick(position: 75, duration: 100)
         #expect(model.upNext?.itemId == "next")
     }
 
@@ -180,7 +193,7 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         let model = try start()
 
         await eventually { model.source != nil && model.nextMedia != nil }
-        model.playerTimeUpdated(position: 80, duration: 100)
+        model.playerTick(position: 80, duration: 100)
         await eventually { mock.requests("POST", "/Items/next/PlaybackInfo").count == 1 }
         try await Task.sleep(for: .milliseconds(20))
 
@@ -244,7 +257,7 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         let model = try start()
 
         await eventually { model.source != nil && model.nextMedia != nil }
-        model.playerTimeUpdated(position: 80, duration: 100)
+        model.playerTick(position: 80, duration: 100)
         model.playUpNext(at: 81)
 
         #expect(model.media.itemId == "next")
@@ -256,7 +269,7 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         let model = try start()
 
         await eventually { model.source != nil }
-        model.playerTimeUpdated(position: 10, duration: 100)
+        model.playerTimeUpdated(position: 10)
         model.playerPlayingChanged(isPlaying: false, position: 12)
         model.playerPlayingChanged(isPlaying: true, position: 12)
         await eventually { reported("/Sessions/Playing/Progress").count == 3 }
@@ -295,6 +308,8 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         #expect(reported("/Sessions/Playing/Stopped").count == 1)
         #expect(reported("/Sessions/Playing/Stopped").first?["PositionTicks"] as? Int == 550_000_000)
         #expect(model.session.queue.lastActiveItemId == "current")
+        // Preview offers Resume from where playback was left.
+        #expect(model.session.currentMedia?.resumePositionSeconds == 55)
     }
 
     @Test func keepsPlayingWhenReportingFails() async throws {
@@ -306,5 +321,94 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         await eventually { !reported("/Sessions/Playing").isEmpty }
 
         #expect(model.state == .ready(model.source!))
+    }
+
+    @Test func promptsToSkipTheIntroWhileInsideIt() async throws {
+        routeSegments()
+
+        let model = try start()
+
+        await eventually { model.source != nil }
+        try await Task.sleep(for: .milliseconds(30))
+
+        model.playerTick(position: 5, duration: 100)
+        #expect(model.skipPrompt == nil)
+
+        model.playerTick(position: 12, duration: 100)
+        #expect(model.skipPrompt == PlaybackModel.SkipPrompt(title: "Skip Intro", targetSeconds: 40))
+
+        model.playerTick(position: 39.5, duration: 100)
+        #expect(model.skipPrompt == nil)
+    }
+
+    @Test func countsDownIntoTheCreditsAndThenAdvancesAsFinished() async throws {
+        routeSegments()
+
+        let model = try start()
+
+        await eventually { model.source != nil && model.nextMedia != nil }
+        try await Task.sleep(for: .milliseconds(30))
+
+        model.playerTick(position: 80, duration: 100)
+        #expect(model.upNext == nil)
+
+        model.playerTick(position: 91, duration: 100)
+        #expect(model.isInCredits)
+        #expect(model.upNext?.itemId == "next")
+        #expect(model.upNextCountdown == 9)
+
+        model.playerTick(position: 100.5, duration: 101)
+
+        #expect(model.media.itemId == "next")
+        #expect(model.session.queue.recentCompletedItemIds == ["current"])
+        #expect(model.session.queue.lastActiveItemId == nil)
+    }
+
+    @Test func watchCreditsHidesUpNextUntilTheNaturalEnd() async throws {
+        routeSegments()
+
+        let model = try start()
+
+        await eventually { model.source != nil && model.nextMedia != nil }
+        try await Task.sleep(for: .milliseconds(30))
+
+        model.playerTick(position: 91, duration: 100)
+        model.watchCredits()
+        model.playerTick(position: 99, duration: 100)
+
+        #expect(model.upNext == nil)
+        #expect(model.upNextCountdown == nil)
+        #expect(model.media.itemId == "current")
+
+        model.playerDidPlayToEnd(position: 100)
+
+        #expect(model.media.itemId == "next")
+    }
+
+    @Test func upNextDuringTheCreditsCountsAsFinished() async throws {
+        routeSegments()
+
+        let model = try start()
+
+        await eventually { model.source != nil && model.nextMedia != nil }
+        try await Task.sleep(for: .milliseconds(30))
+
+        model.playerTick(position: 92, duration: 100)
+        model.playUpNext(at: 92)
+
+        #expect(model.media.itemId == "next")
+        #expect(model.session.queue.recentCompletedItemIds == ["current"])
+        #expect(model.session.queue.lastActiveItemId == nil)
+    }
+
+    @Test func countsDownTheFinalSecondsWithoutSegments() async throws {
+        let model = try start()
+
+        await eventually { model.source != nil && model.nextMedia != nil }
+
+        model.playerTick(position: 91.2, duration: 100)
+
+        #expect(model.isInCredits == false)
+        #expect(model.upNextCountdown == 9)
     }
 }

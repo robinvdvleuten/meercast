@@ -1,8 +1,9 @@
 import AVFoundation
 import MeercastKit
 import Observation
+import UIKit
 
-/// Owns the one persistent `AVPlayer` for a playback screen and connects it
+/// Owns the one persistent `AVPlayer` for a playback session and connects it
 /// to `PlaybackModel`: swaps the item whenever the model's source changes
 /// (never recreating the player, so HLS transcodes do not overlap), seeks to
 /// the resume position before playing, and feeds player events back with
@@ -12,10 +13,11 @@ final class PlayerDriver {
     let player = AVPlayer()
 
     private weak var model: PlaybackModel?
-    private var timeObserver: Any?
+    private var timeObservers: [Any] = []
     private var observations: [NSKeyValueObservation] = []
     private var itemObservation: NSKeyValueObservation?
     private var endObserver: (any NSObjectProtocol)?
+    private var artworkTask: Task<Void, Never>?
     private var loadedSource: PlaybackSource?
     /// Play state last forwarded for `loadedSource`; `nil` until its item is
     /// told to play, so buffering flips and the previous item's end-of-play
@@ -28,22 +30,23 @@ final class PlayerDriver {
         return seconds.isFinite ? seconds : nil
     }
 
+    private var duration: Double? {
+        let seconds = player.currentItem?.duration.seconds
+
+        return seconds?.isFinite == true ? seconds : nil
+    }
+
     func attach(_ model: PlaybackModel) {
         self.model = model
 
-        let interval = CMTime(seconds: Double(PlaybackModel.reportingInterval.components.seconds), preferredTimescale: 1)
-
-        timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
-            MainActor.assumeIsolated {
-                guard let self, time.seconds.isFinite else {
-                    return
-                }
-
-                let duration = self.player.currentItem?.duration.seconds
-
-                self.model?.playerTimeUpdated(position: time.seconds, duration: duration?.isFinite == true ? duration : nil)
-            }
-        }
+        timeObservers = [
+            addTimeObserver(every: PlaybackModel.reportingInterval) { driver, position in
+                driver.model?.playerTimeUpdated(position: position)
+            },
+            addTimeObserver(every: PlaybackModel.tickInterval) { driver, position in
+                driver.model?.playerTick(position: position, duration: driver.duration)
+            },
+        ]
         observations.append(
             player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
                 let status = player.timeControlStatus
@@ -72,15 +75,16 @@ final class PlayerDriver {
         player.pause()
         player.replaceCurrentItem(with: nil)
 
-        if let timeObserver {
-            player.removeTimeObserver(timeObserver)
+        for observer in timeObservers {
+            player.removeTimeObserver(observer)
         }
 
         if let endObserver {
             NotificationCenter.default.removeObserver(endObserver)
         }
 
-        timeObserver = nil
+        artworkTask?.cancel()
+        timeObservers = []
         endObserver = nil
         observations = []
         itemObservation = nil
@@ -89,6 +93,11 @@ final class PlayerDriver {
 
     func playUpNext() {
         model?.playUpNext(at: position)
+    }
+
+    func skip(to seconds: Double) {
+        Log.info("video.skip_segment", ["targetSeconds": seconds])
+        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
     /// Replaces the player's item with `source`. A `nil` source (the next
@@ -105,11 +114,9 @@ final class PlayerDriver {
         // go into the URL.
         let asset = AVURLAsset(url: source.url, options: ["AVURLAssetHTTPHeaderFieldsKey": source.headers])
         let item = AVPlayerItem(asset: asset)
-        let title = AVMutableMetadataItem()
 
-        title.identifier = .commonIdentifierTitle
-        title.value = source.media.title as NSString
-        item.externalMetadata = [title]
+        item.externalMetadata = Self.metadata(for: source.media)
+        loadArtwork(for: source.media, into: item)
 
         Log.info("video.source_replace_started", ["itemId": source.media.itemId, "playSessionId": source.playSessionId])
         itemObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
@@ -120,6 +127,80 @@ final class PlayerDriver {
             }
         }
         player.replaceCurrentItem(with: item)
+    }
+
+    // MARK: Metadata
+
+    /// Shown by the player UI (title, subtitle, description) and, on tvOS,
+    /// in the swipe-down info panel.
+    private static func metadata(for media: CurrentMedia) -> [AVMetadataItem] {
+        var items: [AVMetadataItem] = [metadataItem(.commonIdentifierTitle, media.headline as NSString)]
+
+        if let episodeLine = media.episodeLine {
+            items.append(metadataItem(.iTunesMetadataTrackSubTitle, episodeLine as NSString))
+        }
+
+        if let overview = media.overview {
+            items.append(metadataItem(.commonIdentifierDescription, overview as NSString))
+        }
+
+        if let officialRating = media.officialRating {
+            items.append(metadataItem(.iTunesMetadataContentRating, officialRating as NSString))
+        }
+
+        return items
+    }
+
+    private static func metadataItem(_ identifier: AVMetadataIdentifier, _ value: any NSCopying & NSObjectProtocol) -> AVMutableMetadataItem {
+        let item = AVMutableMetadataItem()
+
+        item.identifier = identifier
+        item.value = value
+        item.extendedLanguageTag = "und"
+
+        return item
+    }
+
+    /// Artwork arrives after the item starts; Jellyfin may serve WebP, so it
+    /// is re-encoded as JPEG for the info panel.
+    private func loadArtwork(for media: CurrentMedia, into item: AVPlayerItem) {
+        artworkTask?.cancel()
+
+        guard let url = media.thumbnailURL ?? media.backdropURL else {
+            return
+        }
+
+        artworkTask = Task { [weak self] in
+            guard
+                let (data, _) = try? await URLSession.shared.data(from: url),
+                let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.85),
+                !Task.isCancelled,
+                let self, self.player.currentItem === item
+            else {
+                return
+            }
+
+            let artwork = Self.metadataItem(.commonIdentifierArtwork, jpeg as NSData)
+
+            artwork.dataType = kCMMetadataBaseDataType_JPEG as String
+            item.externalMetadata.append(artwork)
+        }
+    }
+
+    // MARK: Player events
+
+    private func addTimeObserver(every interval: Duration, _ handler: @escaping @MainActor (PlayerDriver, Double) -> Void) -> Any {
+        let time = CMTime(seconds: Double(interval.components.seconds), preferredTimescale: 1)
+
+        return player.addPeriodicTimeObserver(forInterval: time, queue: .main) { [weak self] time in
+            MainActor.assumeIsolated {
+                guard let self, time.seconds.isFinite else {
+                    return
+                }
+
+                handler(self, time.seconds)
+            }
+        }
     }
 
     private func itemStatusChanged(_ status: AVPlayerItem.Status, _ source: PlaybackSource) {

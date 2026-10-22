@@ -47,12 +47,17 @@ struct PreviewView: View {
         .background(Theme.background)
         .overlay(alignment: .top) { header }
         .defaultFocus($focus, .play)
+        // While the suggestion loads, the avatar is the only focusable view
+        // and takes focus; hand it to Play once there is something to play.
+        .onChange(of: current != nil) { _, hasMedia in
+            if hasMedia {
+                focus = .play
+            }
+        }
         .task {
             await preview.loadIfNeeded()
         }
-        .fullScreenCover(item: $playingMedia) { media in
-            PlayerView(session: preview.session, media: media)
-        }
+        .playerPresentation(media: $playingMedia, session: preview.session)
     }
 
     // MARK: Layouts

@@ -68,6 +68,18 @@ public struct CurrentMedia: Hashable, Identifiable, Sendable {
         return minutes > 0 ? "\(minutes) min" : nil
     }
 
+    /// The series name for episodes, else the item title.
+    public var headline: String {
+        seriesName ?? title
+    }
+
+    /// "S1 · E2 · Episode" for episodes; `nil` for standalone items.
+    public var episodeLine: String? {
+        let line = [episodeLabel, seriesName == nil ? nil : title].compactMap(\.self).joined(separator: " · ")
+
+        return line.isEmpty ? nil : line
+    }
+
     /// "S1 · E2" for episodes; either part alone when the other is missing.
     public var episodeLabel: String? {
         let parts = [seasonNumber.map { "S\($0)" }, episodeNumber.map { "E\($0)" }].compactMap(\.self)
@@ -114,6 +126,25 @@ public struct PlaybackTrack: Equatable, Sendable {
     public var deliveryMethod: String?
     public var isExternal = false
     public var isForced = false
+}
+
+/// A skippable part of an item, from Jellyfin media segments (10.10+).
+public struct MediaSegment: Equatable, Sendable {
+    public enum Kind: String, Sendable {
+        case intro = "Intro"
+        case recap = "Recap"
+        case outro = "Outro"
+    }
+
+    public var kind: Kind
+    public var startSeconds: Double
+    public var endSeconds: Double
+
+    public init(kind: Kind, startSeconds: Double, endSeconds: Double) {
+        self.kind = kind
+        self.startSeconds = startSeconds
+        self.endSeconds = endSeconds
+    }
 }
 
 public struct PlaybackSource: Equatable, Sendable {
@@ -316,6 +347,29 @@ public actor JellyfinClient {
         }
 
         return source
+    }
+
+    /// Intro, recap, and outro (credits) segments of an item, ordered by
+    /// start. Servers without media segment support answer 404.
+    public func mediaSegments(itemId: String) async throws -> [MediaSegment] {
+        var query = Query()
+
+        query.add("includeSegmentTypes", [MediaSegment.Kind.intro, .recap, .outro].map(\.rawValue))
+
+        let result: MediaSegmentsResult = try await api.get("/MediaSegments/\(itemId)", query: query.items)
+
+        return (result.items ?? [])
+            .compactMap { segment -> MediaSegment? in
+                guard
+                    let kind = segment.type.flatMap(MediaSegment.Kind.init(rawValue:)),
+                    let start = segment.startTicks, let end = segment.endTicks, end > start
+                else {
+                    return nil
+                }
+
+                return MediaSegment(kind: kind, startSeconds: Double(start) / ticksPerSecond, endSeconds: Double(end) / ticksPerSecond)
+            }
+            .sorted { $0.startSeconds < $1.startSeconds }
     }
 
     public func reportPlaybackStarted(_ source: PlaybackSource, positionSeconds: Double) async throws {

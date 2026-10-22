@@ -163,6 +163,26 @@ struct MediaSourceInfo: Decodable, Sendable {
     }
 }
 
+struct MediaSegmentDto: Decodable, Sendable {
+    var endTicks: Int64?
+    var startTicks: Int64?
+    var type: String?
+
+    enum CodingKeys: String, CodingKey {
+        case endTicks = "EndTicks"
+        case startTicks = "StartTicks"
+        case type = "Type"
+    }
+}
+
+struct MediaSegmentsResult: Decodable, Sendable {
+    var items: [MediaSegmentDto]?
+
+    enum CodingKeys: String, CodingKey {
+        case items = "Items"
+    }
+}
+
 struct PlaybackInfoResponse: Decodable, Sendable {
     var mediaSources: [MediaSourceInfo]?
     var playSessionId: String?

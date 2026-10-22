@@ -595,3 +595,39 @@ private func routeItems(
         #expect(CurrentMedia(itemId: "e", resumePositionSeconds: 900, title: "E").remainingLabel == nil)
     }
 }
+
+@Suite struct MediaSegmentTests {
+    let mock = MockJellyfin()
+
+    @Test func requestsSkippableSegmentsAndConvertsTicks() async throws {
+        mock.on(
+            "GET", "/MediaSegments/item-1",
+            json: items([
+                ["Type": "Outro", "StartTicks": 25_000_000_000, "EndTicks": 26_000_000_000],
+                ["Type": "Intro", "StartTicks": 300_000_000, "EndTicks": 900_000_000],
+                ["Type": "Commercial", "StartTicks": 1, "EndTicks": 2],
+                ["Type": "Recap", "StartTicks": 5, "EndTicks": 5],
+            ])
+        )
+
+        let segments = try await mock.client().mediaSegments(itemId: "item-1")
+
+        #expect(
+            segments == [
+                MediaSegment(kind: .intro, startSeconds: 30, endSeconds: 90),
+                MediaSegment(kind: .outro, startSeconds: 2_500, endSeconds: 2_600),
+            ]
+        )
+        #expect(mock.requests("GET", "/MediaSegments/item-1").first?.values("includeSegmentTypes") == ["Intro", "Recap", "Outro"])
+    }
+
+    @Test func titlesEpisodesAndStandaloneItems() {
+        let episode = CurrentMedia(itemId: "e", episodeNumber: 2, seasonNumber: 1, seriesName: "Mad Men", title: "Ladies Room")
+        let movie = CurrentMedia(itemId: "m", title: "Alien")
+
+        #expect(episode.headline == "Mad Men")
+        #expect(episode.episodeLine == "S1 · E2 · Ladies Room")
+        #expect(movie.headline == "Alien")
+        #expect(movie.episodeLine == nil)
+    }
+}
