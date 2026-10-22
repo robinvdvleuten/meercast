@@ -18,15 +18,19 @@ struct ServerInfo: Decodable, Equatable, Sendable {
 public struct PublicUser: Decodable, Hashable, Identifiable, Sendable {
     public var id: String?
     public var name: String?
+    /// Cache tag of the user's profile photo; `nil` when there is none.
+    public var primaryImageTag: String?
 
-    public init(id: String?, name: String?) {
+    public init(id: String?, name: String?, primaryImageTag: String? = nil) {
         self.id = id
         self.name = name
+        self.primaryImageTag = primaryImageTag
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "Id"
         case name = "Name"
+        case primaryImageTag = "PrimaryImageTag"
     }
 }
 

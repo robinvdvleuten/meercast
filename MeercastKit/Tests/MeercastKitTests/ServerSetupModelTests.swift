@@ -79,7 +79,7 @@ import Testing
     }
 
     @Test func authorizesAnUnsavedUserWithQuickConnect() async throws {
-        authorize(as: ["Id": "user-1", "Name": "Robin"])
+        authorize(as: ["Id": "user-1", "Name": "Robin", "PrimaryImageTag": "photo"])
 
         let sessions = fixture.sessions()
         let model = setup(sessions)
@@ -92,7 +92,7 @@ import Testing
 
         await eventually { model.status == .authenticated }
 
-        #expect(sessions.session?.user == SessionUser(id: "user-1", name: "Robin"))
+        #expect(sessions.session?.user == SessionUser(id: "user-1", name: "Robin", imageTag: "photo"))
         #expect(fixture.storedSession?["activeUserId"] as? String == "user-1")
         #expect(mock.requests("POST", "/Users/AuthenticateWithQuickConnect").first?.json["Secret"] as? String == "secret")
     }

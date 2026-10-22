@@ -8,6 +8,8 @@ import Observation
 @Observable
 public final class ActiveSession {
     public let user: SessionUser
+    /// The user's profile photo, when they have one.
+    public let userImageURL: URL?
     public let client: JellyfinClient
     public private(set) var queue: QueueContext
     /// Preview ranks the current item once; play consumes it and must not
@@ -18,6 +20,7 @@ public final class ActiveSession {
 
     init(user: SessionUser, client: JellyfinClient, queue: QueueContext, persistQueue: @escaping (QueueContext) -> Void) {
         self.user = user
+        self.userImageURL = client.api.userImageURL(userId: user.id, tag: user.imageTag)
         self.client = client
         self.queue = queue
         self.persistQueue = persistQueue
@@ -100,12 +103,20 @@ public final class SessionModel {
         Log.info("session.saved_authenticated_user", ["savedUserCount": users.count, "userId": user.id])
     }
 
-    /// Activates a saved user without Quick Connect.
-    public func activateSavedUser(_ userId: String) throws {
+    /// Activates a saved user without Quick Connect. `profile` is the user
+    /// as the server lists them now, which refreshes the saved name and
+    /// photo.
+    public func activateSavedUser(_ userId: String, profile: PublicUser? = nil) throws {
         let deviceId = try deviceId()
 
-        guard var store = persistedStore, let userSession = store.users[userId] else {
+        guard var store = persistedStore, var userSession = store.users[userId] else {
             throw MeercastError("No saved Jellyfin session exists for this user.")
+        }
+
+        if let profile, profile.id == userId {
+            userSession.user.name = profile.name ?? userSession.user.name
+            userSession.user.imageTag = profile.primaryImageTag
+            store.users[userId] = userSession
         }
 
         store.activeUserId = userId

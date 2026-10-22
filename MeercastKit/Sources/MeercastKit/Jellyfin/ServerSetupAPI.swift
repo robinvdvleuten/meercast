@@ -28,6 +28,20 @@ extension JellyfinAPI {
         try await get("/Users/Public")
     }
 
+    /// The user's profile photo, or `nil` when they have none.
+    public func userImageURL(userId: String?, tag: String?) -> URL? {
+        guard let userId, let tag else {
+            return nil
+        }
+
+        var query = Query()
+
+        query.add("userId", userId)
+        query.add("tag", tag)
+
+        return url("/UserImage", query: query.items)
+    }
+
     public func startQuickConnect() async throws -> QuickConnectSession {
         let isEnabled: Bool = try await get("/QuickConnect/Enabled")
 

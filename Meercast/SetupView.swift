@@ -36,7 +36,7 @@ struct SetupView: View {
                 }
 
                 if setup.status == .loadingServer {
-                    StatusRow(text: "Loading server and public users...")
+                    StatusRow(text: "Loading server and profiles...")
                 }
 
                 if let server = setup.connectedServer {
@@ -100,80 +100,118 @@ struct SetupView: View {
             .accessibilityLabel("Jellyfin server URL")
     }
 
+    /// "Who's watching?": one profile per public user, with their photo.
     private func users(_ server: ServerSetupModel.ConnectedServer) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Jellyfin users")
-                .font(.headline)
-            Text([server.details.serverName ?? "Jellyfin server", server.details.version].compactMap(\.self).joined(separator: " · "))
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Who's watching?")
+                    .font(.title2.bold())
+                Text([server.details.serverName ?? "Jellyfin server", server.details.version].compactMap(\.self).joined(separator: " · "))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
 
             if server.users.isEmpty {
                 Text("No public users are available on this server.")
                     .foregroundStyle(.secondary)
             }
 
-            ForEach(server.users) { user in
-                userRow(user)
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: Theme.profileTileWidth), spacing: Theme.profileSpacing, alignment: .top)],
+                alignment: .leading,
+                spacing: Theme.profileSpacing
+            ) {
+                ForEach(server.users) { user in
+                    profile(user, imageURL: server.api.userImageURL(userId: user.id, tag: user.primaryImageTag))
+                }
             }
         }
     }
 
-    private func userRow(_ user: PublicUser) -> some View {
+    private func profile(_ user: PublicUser, imageURL: URL?) -> some View {
         let isSelected = setup.selectedUser?.id == user.id
+        let isSaved = sessions.isSaved(user.id)
 
         return Button {
             Task { await setup.select(user) }
         } label: {
-            HStack(spacing: 14) {
-                Text(avatarInitials(user.name))
-                    .font(.headline)
-                    .foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
-                    .background(avatarColor(user.name), in: .circle)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(user.name ?? "Unnamed user")
-                        .font(.body.weight(.semibold))
-                    Text(sessions.isSaved(user.id) ? "Saved session" : "Requires Quick Connect once")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer()
-
-                if isSelected {
-                    Image(systemName: "checkmark")
-                        .foregroundStyle(.tint)
-                }
-            }
-            .padding(14)
-            #if os(iOS)
-                .background(Theme.surface, in: .rect(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(isSelected ? Color.accentColor : Theme.border))
-            #endif
-            .contentShape(.rect)
+            ProfileTile(name: user.name, imageURL: imageURL, isSaved: isSaved, isSelected: isSelected)
         }
-        .rowButtonStyle()
+        .profileButtonStyle()
         .disabled(setup.status != .serverReady)
         .focused($focus, equals: .user(user.id))
         .accessibilityLabel("Select \(user.name ?? "Jellyfin user")")
+        .accessibilityHint(isSaved ? "Saved session" : "Requires Quick Connect once")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
+    /// A profile: photo, name, and whether it needs Quick Connect. On tvOS
+    /// the tile lifts with a white ring while focused.
+    private struct ProfileTile: View {
+        let name: String?
+        let imageURL: URL?
+        let isSaved: Bool
+        let isSelected: Bool
+
+        @Environment(\.isFocused) private var isFocused
+
+        var body: some View {
+            VStack(spacing: 10) {
+                UserAvatar(name: name, imageURL: imageURL, size: Theme.profileAvatarSize)
+                    .overlay {
+                        Circle().strokeBorder(ringColor, lineWidth: isFocused || isSelected ? 5 : 0)
+                    }
+                    .scaleEffect(isFocused ? 1.1 : 1)
+                    .shadow(color: .black.opacity(isFocused ? 0.5 : 0), radius: 18, y: 10)
+
+                VStack(spacing: 2) {
+                    Text(name ?? "Unnamed user")
+                        .font(.headline)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                    Text(isSaved ? "Saved" : "Quick Connect")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .foregroundStyle(isFocused ? .white : .primary)
+            }
+            .frame(width: Theme.profileTileWidth)
+            .contentShape(.rect)
+            .animation(.easeOut(duration: 0.15), value: isFocused)
+        }
+
+        private var ringColor: Color {
+            isFocused ? .white : .accentColor
+        }
+    }
+
     private func quickConnectPanel(_ quickConnect: QuickConnectSession) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Quick Connect code")
-                .font(.headline)
-            Text(quickConnect.code)
-                .font(.system(size: 44, weight: .bold, design: .monospaced))
-                .kerning(6)
-                #if os(iOS)
-                    .textSelection(.enabled)
-                #endif
-            Text("Authorize this code in Jellyfin for \(setup.selectedUser?.name ?? "the selected user").")
+        HStack(alignment: .top, spacing: 20) {
+            if let user = setup.selectedUser {
+                UserAvatar(
+                    name: user.name,
+                    imageURL: setup.connectedServer?.api.userImageURL(userId: user.id, tag: user.primaryImageTag),
+                    size: Theme.quickConnectAvatarSize
+                )
+            }
+
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Quick Connect code")
+                    .font(.headline)
+                Text(quickConnect.code)
+                    .font(.system(size: 44, weight: .bold, design: .monospaced))
+                    .kerning(6)
+                    .foregroundStyle(Color.accentColor)
+                    #if os(iOS)
+                        .textSelection(.enabled)
+                    #endif
+                Text(
+                    "On a signed-in Jellyfin app, open your profile, choose Quick Connect, and enter this code for \(setup.selectedUser?.name ?? "the selected user")."
+                )
                 .foregroundStyle(.secondary)
-            StatusRow(text: "Waiting for authorization...")
+                .fixedSize(horizontal: false, vertical: true)
+                StatusRow(text: "Waiting for authorization...")
+            }
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)

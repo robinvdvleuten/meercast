@@ -104,7 +104,7 @@ public final class ServerSetupModel {
             Log.info("setup.saved_user_selected", ["userId": userId])
 
             do {
-                try sessions.activateSavedUser(userId)
+                try sessions.activateSavedUser(userId, profile: user)
                 status = .authenticated
             } catch {
                 Log.error("setup.saved_user_activation_failed", ["error": error, "userId": userId])
@@ -243,7 +243,7 @@ public final class ServerSetupModel {
             try sessions.saveAuthenticatedSession(
                 accessToken: accessToken,
                 serverUrl: server.serverUrl,
-                user: SessionUser(id: userId, name: user.name)
+                user: SessionUser(id: userId, name: user.name, imageTag: user.primaryImageTag)
             )
         } catch {
             await server.api.revokeAccessToken(accessToken)

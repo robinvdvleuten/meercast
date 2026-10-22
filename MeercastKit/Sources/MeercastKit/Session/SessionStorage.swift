@@ -3,10 +3,13 @@ import Foundation
 public struct SessionUser: Codable, Hashable, Identifiable, Sendable {
     public var id: String
     public var name: String?
+    /// Profile photo cache tag, refreshed whenever the user is picked.
+    public var imageTag: String?
 
-    public init(id: String, name: String?) {
+    public init(id: String, name: String?, imageTag: String? = nil) {
         self.id = id
         self.name = name
+        self.imageTag = imageTag
     }
 }
 

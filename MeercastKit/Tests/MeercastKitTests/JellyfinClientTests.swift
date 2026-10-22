@@ -70,6 +70,16 @@ private func routeItems(
         #expect(try await mock.api().publicUsers() == [PublicUser(id: "user-1", name: "Robin")])
     }
 
+    @Test func decodesProfilePhotoTagsAndBuildsTheirUrls() async throws {
+        mock.on("GET", "/Users/Public", json: [["Id": "user-1", "Name": "Robin", "PrimaryImageTag": "photo-tag"], ["Id": "user-2", "Name": "Sam"]])
+
+        let users = try await mock.api().publicUsers()
+
+        #expect(users.map(\.primaryImageTag) == ["photo-tag", nil])
+        #expect(mock.api().userImageURL(userId: "user-1", tag: "photo-tag")?.absoluteString == "\(mock.serverUrl)/UserImage?userId=user-1&tag=photo-tag")
+        #expect(mock.api().userImageURL(userId: "user-2", tag: nil) == nil)
+    }
+
     @Test func identifiesTheDeviceOnEveryRequest() async throws {
         mock.on("GET", "/Users/Public", json: [[String: Any]]())
 

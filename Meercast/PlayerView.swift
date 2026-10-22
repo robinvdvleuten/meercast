@@ -313,8 +313,6 @@ private struct PlayerStatusView: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(.white)
-                    .foregroundStyle(.black)
 
                     if isInCredits {
                         Button("Watch Credits", action: watchCredits)

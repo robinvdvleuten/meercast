@@ -192,11 +192,7 @@ struct PreviewView: View {
             Label {
                 Text("Account, \(user.name ?? "signed in")")
             } icon: {
-                Text(avatarInitials(user.name))
-                    .font(.headline)
-                    .foregroundStyle(.white)
-                    .frame(width: Theme.avatarSize, height: Theme.avatarSize)
-                    .background(avatarColor(user.name), in: .circle)
+                UserAvatar(name: user.name, imageURL: preview.session.userImageURL, size: Theme.avatarSize)
             }
             .labelStyle(.iconOnly)
         }
@@ -303,7 +299,6 @@ struct PreviewView: View {
         HStack(spacing: 12) {
             ProgressView(value: progress)
                 .progressViewStyle(.linear)
-                .tint(.white)
                 .frame(width: Theme.progressWidth)
 
             Text(remainingLabel)

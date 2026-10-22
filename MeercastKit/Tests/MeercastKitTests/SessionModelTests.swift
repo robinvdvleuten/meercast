@@ -147,6 +147,20 @@ import Testing
         #expect(throws: MeercastError("No saved Jellyfin session exists for this user.")) { try sessions.activateSavedUser("unknown") }
     }
 
+    @Test func refreshesASavedUsersNameAndPhotoWhenActivated() throws {
+        fixture.seed(serverUrl: serverUrl, activeUserId: nil)
+
+        let sessions = fixture.sessions()
+
+        try sessions.activateSavedUser("user-1", profile: PublicUser(id: "user-1", name: "Robin V", primaryImageTag: "new-photo"))
+
+        let stored = try #require((fixture.storedSession?["users"] as? [String: [String: Any]])?["user-1"]?["user"] as? [String: Any])
+
+        #expect(stored["name"] as? String == "Robin V")
+        #expect(stored["imageTag"] as? String == "new-photo")
+        #expect(sessions.session?.userImageURL?.absoluteString == "\(serverUrl)/UserImage?userId=user-1&tag=new-photo")
+    }
+
     @Test func switchUserClearsTheActiveSessionButKeepsSavedUsers() {
         fixture.seed(serverUrl: serverUrl)
 

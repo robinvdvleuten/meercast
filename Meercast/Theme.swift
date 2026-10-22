@@ -23,6 +23,10 @@ enum Theme {
         static let logoMaxHeight: CGFloat = 200
         static let progressWidth: CGFloat = 280
         static let avatarSize: CGFloat = 64
+        static let profileAvatarSize: CGFloat = 180
+        static let profileTileWidth: CGFloat = 220
+        static let profileSpacing: CGFloat = 48
+        static let quickConnectAvatarSize: CGFloat = 120
     #else
         static let contentMaxWidth: CGFloat = 560
         static let heroColumnWidth: CGFloat = 520
@@ -34,6 +38,10 @@ enum Theme {
         static let logoMaxHeight: CGFloat = 110
         static let progressWidth: CGFloat = 140
         static let avatarSize: CGFloat = 36
+        static let profileAvatarSize: CGFloat = 84
+        static let profileTileWidth: CGFloat = 100
+        static let profileSpacing: CGFloat = 20
+        static let quickConnectAvatarSize: CGFloat = 56
     #endif
 }
 
@@ -59,6 +67,28 @@ struct ArtworkImage<Fallback: View>: View {
         // A new URL starts a fresh load instead of cross-fading over the
         // previous image.
         .id(url)
+    }
+}
+
+/// A user's profile photo, falling back to coloured initials.
+struct UserAvatar: View {
+    let name: String?
+    let imageURL: URL?
+    let size: CGFloat
+
+    var body: some View {
+        Text(avatarInitials(name))
+            .font(.system(size: size * 0.38, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(avatarColor(name))
+            .overlay {
+                if let imageURL {
+                    ArtworkImage(url: imageURL, contentMode: .fill)
+                }
+            }
+            .clipShape(.circle)
+            .accessibilityHidden(true)
     }
 }
 
@@ -101,14 +131,14 @@ func avatarInitials(_ name: String?) -> String {
 }
 
 extension View {
-    /// The one dominant action: a white button on touch devices; on tvOS the
-    /// system style, so only the focused button turns white.
+    /// The one dominant action, filled with the coral accent. tvOS fills a
+    /// tinted bordered button and turns it white while focused.
     @ViewBuilder
     func primaryActionStyle() -> some View {
         #if os(tvOS)
-            buttonStyle(.bordered)
+            buttonStyle(.bordered).tint(.accentColor)
         #else
-            buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)
+            buttonStyle(.borderedProminent)
         #endif
     }
 
@@ -121,12 +151,12 @@ extension View {
         #endif
     }
 
-    /// Selectable rows: the tvOS card lift on TV, a plain tappable surface on
-    /// touch devices.
+    /// Profile tiles draw their own focus effect (see `ProfileTile`), so the
+    /// system adds no platter.
     @ViewBuilder
-    func rowButtonStyle() -> some View {
+    func profileButtonStyle() -> some View {
         #if os(tvOS)
-            buttonStyle(.card)
+            buttonStyle(.borderless)
         #else
             buttonStyle(.plain)
         #endif
