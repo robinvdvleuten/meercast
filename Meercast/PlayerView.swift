@@ -58,6 +58,9 @@ final class PlaybackPresentation: NSObject, AVPlayerViewControllerDelegate {
     private let playerViewController = AVPlayerViewController()
     private let onDismiss: () -> Void
     private var isFinished = false
+    #if os(iOS)
+        private let trackButton = TrackButtonVisibility()
+    #endif
 
     init(session: ActiveSession, media: CurrentMedia, onDismiss: @escaping () -> Void) {
         playback = PlaybackModel(session: session, media: media)
@@ -72,6 +75,10 @@ final class PlaybackPresentation: NSObject, AVPlayerViewControllerDelegate {
             playerViewController.modalPresentationStyle = .fullScreen
             playerViewController.allowsPictureInPicturePlayback = false
             playerViewController.updatesNowPlayingInfoCenter = false
+        #else
+            // The Audio and Subtitles menu owns subtitles. AVKit's own menu cannot
+            // tell which one the driver selected, so it would show them as off.
+            playerViewController.allowedSubtitleOptionLanguages = []
         #endif
 
         addOverlays()
@@ -87,6 +94,9 @@ final class PlaybackPresentation: NSObject, AVPlayerViewControllerDelegate {
         #if os(tvOS)
             track { [weak self] in
                 self?.updateContextualActions()
+            }
+            track { [weak self] in
+                self?.updateTransportBarItems()
             }
         #endif
 
@@ -154,7 +164,7 @@ final class PlaybackPresentation: NSObject, AVPlayerViewControllerDelegate {
             // Skip and Up Next stay visible whatever the controls do, sized
             // to their content so the rest of the screen keeps its gestures,
             // and placed above the scrubber and its trailing buttons.
-            let actions = UIHostingController(rootView: PlayerActionsView(playback: playback, driver: driver))
+            let actions = UIHostingController(rootView: PlayerActionsView(playback: playback, driver: driver, trackButton: trackButton))
 
             actions.sizingOptions = .intrinsicContentSize
             actions.view.backgroundColor = .clear
@@ -166,8 +176,24 @@ final class PlaybackPresentation: NSObject, AVPlayerViewControllerDelegate {
                 actions.view.bottomAnchor.constraint(equalTo: playerViewController.view.safeAreaLayoutGuide.bottomAnchor, constant: -132),
             ])
             actions.didMove(toParent: playerViewController)
+
+            // AVKit has no hook for custom controls on iOS and does not say
+            // when its own appear, so the track button follows the same cue:
+            // a tap shows it for a while.
+            let tap = UITapGestureRecognizer(target: self, action: #selector(playerTapped))
+
+            tap.cancelsTouchesInView = false
+            tap.delegate = self
+            playerViewController.view.addGestureRecognizer(tap)
+            trackButton.reveal()
         #endif
     }
+
+    #if os(iOS)
+        @objc private func playerTapped() {
+            trackButton.reveal()
+        }
+    #endif
 
     #if os(tvOS)
         /// Skip and Up Next's actions use the transport bar's native contextual
@@ -201,6 +227,67 @@ final class PlaybackPresentation: NSObject, AVPlayerViewControllerDelegate {
 
             playerViewController.contextualActions = actions
         }
+
+        /// One Audio and Subtitles menu in the transport bar, or Try Again after
+        /// a failure: AVKit keeps the bar up on a failed item and shows no
+        /// contextual actions there. While the next source loads, the previous
+        /// items stay rather than flicker away.
+        private func updateTransportBarItems() {
+            if case .failed = playback.state {
+                playerViewController.transportBarCustomMenuItems = [
+                    UIAction(title: "Try Again", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
+                        self?.driver.retry()
+                    }
+                ]
+                return
+            }
+
+            guard let source = playback.source else {
+                return
+            }
+
+            guard source.offersTrackChoice else {
+                playerViewController.transportBarCustomMenuItems = []
+                return
+            }
+
+            var sections: [UIMenu] = []
+
+            if source.audioTracks.count > 1 {
+                sections.append(
+                    UIMenu(
+                        title: "Audio", options: .displayInline,
+                        children: source.audioTracks.map { track in
+                            UIAction(title: track.title, state: track.index == source.selectedAudioIndex ? .on : .off) { [weak self] _ in
+                                self?.driver.selectAudioTrack(track.index)
+                            }
+                        }
+                    )
+                )
+            }
+
+            if !source.subtitleTracks.isEmpty {
+                let off = UIAction(title: "Off", state: source.selectedSubtitleIndex == nil ? .on : .off) { [weak self] _ in
+                    self?.driver.selectSubtitleTrack(nil)
+                }
+
+                sections.append(
+                    UIMenu(
+                        title: "Subtitles", options: .displayInline,
+                        children: [off]
+                            + source.subtitleTracks.map { track in
+                                UIAction(title: track.title, state: track.index == source.selectedSubtitleIndex ? .on : .off) { [weak self] _ in
+                                    self?.driver.selectSubtitleTrack(track.index)
+                                }
+                            }
+                    )
+                )
+            }
+
+            playerViewController.transportBarCustomMenuItems = [
+                UIMenu(title: "Audio and Subtitles", image: UIImage(systemName: "text.bubble"), children: sections)
+            ]
+        }
     #endif
 
     /// Runs `apply` now and again whenever an observed value it reads changes.
@@ -216,6 +303,40 @@ final class PlaybackPresentation: NSObject, AVPlayerViewControllerDelegate {
         }
     }
 }
+
+#if os(iOS)
+    extension PlaybackPresentation: UIGestureRecognizerDelegate {
+        /// Watches taps without taking them from the player's own gestures.
+        nonisolated func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            true
+        }
+    }
+
+    /// Fades the track button out with the player's controls. It stays in the
+    /// view hierarchy when hidden, so an open menu does not close under the
+    /// user's finger.
+    @MainActor
+    @Observable
+    private final class TrackButtonVisibility {
+        private(set) var isVisible = false
+        @ObservationIgnored private var hideTask: Task<Void, Never>?
+
+        func reveal() {
+            isVisible = true
+            hideTask?.cancel()
+            hideTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(5))
+
+                if !Task.isCancelled {
+                    self?.isVisible = false
+                }
+            }
+        }
+    }
+#endif
 
 private struct PlayerContentOverlay: View {
     let playback: PlaybackModel
@@ -394,9 +515,23 @@ private struct CountdownRing: View {
     private struct PlayerActionsView: View {
         let playback: PlaybackModel
         let driver: PlayerDriver
+        let trackButton: TrackButtonVisibility
 
         var body: some View {
             VStack(alignment: .trailing, spacing: 12) {
+                if case .failed = playback.state {
+                    Button {
+                        driver.retry()
+                    } label: {
+                        Label("Try Again", systemImage: "arrow.clockwise")
+                            .font(.headline)
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 12)
+                            .background(.ultraThinMaterial, in: .capsule)
+                    }
+                    .buttonStyle(.plain)
+                }
+
                 if let skipPrompt = playback.skipPrompt {
                     Button {
                         driver.skip(to: skipPrompt.targetSeconds)
@@ -434,10 +569,63 @@ private struct CountdownRing: View {
                     }
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
+
+                if let source = playback.source, source.offersTrackChoice {
+                    TrackMenu(source: source, driver: driver)
+                        .opacity(trackButton.isVisible ? 1 : 0)
+                        .allowsHitTesting(trackButton.isVisible)
+                }
             }
             .foregroundStyle(.white)
             .animation(.easeInOut(duration: 0.25), value: playback.skipPrompt)
             .animation(.easeInOut(duration: 0.25), value: playback.upNext)
+            .animation(.easeInOut(duration: 0.25), value: trackButton.isVisible)
+        }
+    }
+
+    private struct TrackMenu: View {
+        let source: PlaybackSource
+        let driver: PlayerDriver
+
+        var body: some View {
+            Menu {
+                if source.audioTracks.count > 1 {
+                    Section("Audio") {
+                        ForEach(source.audioTracks, id: \.index) { track in
+                            choice(track.title, isSelected: track.index == source.selectedAudioIndex) {
+                                driver.selectAudioTrack(track.index)
+                            }
+                        }
+                    }
+                }
+
+                if !source.subtitleTracks.isEmpty {
+                    Section("Subtitles") {
+                        choice("Off", isSelected: source.selectedSubtitleIndex == nil) {
+                            driver.selectSubtitleTrack(nil)
+                        }
+
+                        ForEach(source.subtitleTracks, id: \.index) { track in
+                            choice(track.title, isSelected: track.index == source.selectedSubtitleIndex) {
+                                driver.selectSubtitleTrack(track.index)
+                            }
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "text.bubble")
+                    .font(.headline)
+                    .frame(width: 44, height: 44)
+                    .background(.ultraThinMaterial, in: .circle)
+                    .accessibilityLabel("Audio and Subtitles")
+            }
+        }
+
+        /// A toggle gets the menu's native checkmark and, unlike an inline
+        /// picker, keeps its section's header. Choosing the current track
+        /// again does nothing in the model.
+        private func choice(_ title: String, isSelected: Bool, select: @escaping () -> Void) -> some View {
+            Toggle(title, isOn: Binding(get: { isSelected }, set: { _ in select() }))
         }
     }
 #endif

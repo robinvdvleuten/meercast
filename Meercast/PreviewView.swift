@@ -13,7 +13,9 @@ struct PreviewView: View {
 
     @State private var preview: PreviewModel
     @State private var playingMedia: CurrentMedia?
+    @State private var refreshTask: Task<Void, Never>?
     @FocusState private var focus: Focus?
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
@@ -56,6 +58,18 @@ struct PreviewView: View {
         }
         .task {
             await preview.loadIfNeeded()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active, playingMedia == nil {
+                refreshTask = Task { await preview.refreshIfStale() }
+            }
+        }
+        // Playback owns the suggestion from here; a late refresh must not
+        // swap it underneath the player.
+        .onChange(of: playingMedia) { _, media in
+            if media != nil {
+                refreshTask?.cancel()
+            }
         }
         .playerPresentation(media: $playingMedia, session: preview.session)
     }

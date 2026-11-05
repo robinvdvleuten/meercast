@@ -1,4 +1,6 @@
+import CoreMedia
 import Foundation
+import VideoToolbox
 
 /// The lightweight item metadata shown by preview and handed to playback.
 public struct CurrentMedia: Hashable, Identifiable, Sendable {
@@ -122,8 +124,7 @@ public enum PlayMethod: String, Sendable {
     case transcode = "Transcode"
 }
 
-/// Descriptive track metadata from Jellyfin `MediaStreams`. There is no
-/// track picker yet; AVFoundation and Jellyfin defaults choose tracks.
+/// An audio or subtitle stream from Jellyfin `MediaStreams`.
 public struct PlaybackTrack: Equatable, Sendable {
     public var displayTitle: String?
     public var index: Int
@@ -133,6 +134,31 @@ public struct PlaybackTrack: Equatable, Sendable {
     public var deliveryMethod: String?
     public var isExternal = false
     public var isForced = false
+    /// A text subtitle, as opposed to an image format the server burns in.
+    public var isText = false
+
+    /// What the track menus show.
+    public var title: String {
+        displayTitle ?? language ?? "Track \(index)"
+    }
+}
+
+/// How to negotiate a playable source. The defaults take the best source
+/// Jellyfin offers with the tracks it prefers for the user; playback narrows
+/// them to recover from failures and apply the user's track choices.
+public struct PlaybackOptions: Equatable, Sendable {
+    public var allowsAudioCopy = true
+    public var allowsDirect = true
+    public var allowsVideoCopy = true
+    public var audioStreamIndex: Int?
+    /// Jellyfin ignores stream indexes without the media source they belong to.
+    public var mediaSourceId: String?
+    /// A negative index turns subtitles off.
+    public var subtitleStreamIndex: Int?
+    /// Ask for HLS in TS only, for text subtitles to line up with the video.
+    var requiresTSSegments = false
+
+    public init() {}
 }
 
 /// A skippable part of an item, from Jellyfin media segments (10.10+).
@@ -163,7 +189,26 @@ public struct PlaybackSource: Equatable, Sendable {
     public var mediaSourceId: String?
     public var playMethod: PlayMethod
     public var playSessionId: String?
+    /// The audio stream this source plays.
+    public var selectedAudioIndex: Int?
+    /// The subtitle stream this source shows; `nil` when subtitles are off.
+    public var selectedSubtitleIndex: Int?
     public var url: URL
+
+    public var selectedSubtitle: PlaybackTrack? {
+        subtitleTracks.first { $0.index == selectedSubtitleIndex }
+    }
+
+    /// Whether there is anything to choose in the track menus.
+    public var offersTrackChoice: Bool {
+        audioTracks.count > 1 || !subtitleTracks.isEmpty
+    }
+
+    /// A direct source only ever plays the file's default audio and no
+    /// subtitles; any other selection has to come through HLS.
+    var playsFileDefaultTracks: Bool {
+        selectedSubtitleIndex == nil && selectedAudioIndex == fileDefaultAudioIndex(audioTracks)
+    }
 }
 
 let meercastTag = "meercast"
@@ -186,23 +231,99 @@ private let thumbnailImageQuery = [URLQueryItem(name: "maxWidth", value: "1280")
 private let backdropImageQuery = [URLQueryItem(name: "maxWidth", value: "1920"), URLQueryItem(name: "quality", value: "80")]
 private let logoImageQuery = [URLQueryItem(name: "maxWidth", value: "1000"), URLQueryItem(name: "quality", value: "90")]
 
-private let avPlayerDeviceProfile = DeviceProfile(
-    directPlayProfiles: [
-        .init(audioCodec: "aac,mp3,ac3,eac3", container: progressiveDirectPlayContainers.joined(separator: ","), type: "Video", videoCodec: "h264,hevc")
-    ],
-    maxStaticBitrate: 120_000_000,
-    maxStreamingBitrate: 120_000_000,
-    name: "Meercast AVPlayer",
-    subtitleProfiles: [
-        .init(format: "vtt", method: "External"),
-        .init(format: "vtt", method: "Hls"),
-    ],
-    transcodingProfiles: [
-        .init(
-            audioCodec: "aac,mp3,ac3,eac3", container: "ts", context: "Streaming", enableSubtitlesInManifest: true, protocol: "hls", type: "Video",
-            videoCodec: "h264")
-    ]
-)
+/// The cap when the connection cannot be measured, and the most any
+/// measurement asks for.
+private let maxPlaybackBitrate = 120_000_000
+private let minPlaybackBitrate = 1_000_000
+/// Each download only runs when the previous one came in above its threshold:
+/// a small download on a fast link mostly measures latency.
+private let bitrateTestSteps: [(bytes: Int, nextAbove: Double)] = [(500_000, 5_000_000), (2_000_000, 25_000_000), (8_000_000, .infinity)]
+/// Headroom for the variance a short download does not show.
+private let bitrateTestHeadroom = 0.7
+/// Devices move between networks, so a measurement does not last for ever.
+private let bitrateMeasurementLifetime = Duration.seconds(600)
+
+/// What `AVPlayer` plays. Apple's HLS only carries HEVC in fMP4, so that comes
+/// first: Jellyfin remuxes H.264 and HEVC into it rather than re-encoding, and
+/// encodes to H.264 when it has to. TS stays as the fallback for media Jellyfin
+/// flags as needing the most compatible profile, and is the only option for
+/// text subtitles (see `playbackSource(for:options:)`). Hls precedes External
+/// so transcoded text subtitles join the manifest.
+///
+/// The codec conditions cover what `AVPlayer` cannot show yet does not report:
+/// 10-bit H.264 plays as a black picture and `hev1`-tagged HEVC as audio only,
+/// both with the clock running, so recovery never sees a failure. Jellyfin
+/// re-encodes the former and remuxes the latter with the `hvc1` tag.
+private func avPlayerDeviceProfile(decodesHEVC: Bool, maxBitrate: Int, requiresTSSegments: Bool) -> DeviceProfile {
+    let fmp4 = DeviceProfile.TranscodingProfile(
+        audioCodec: "aac,ac3,eac3", container: "mp4", context: "Streaming", enableSubtitlesInManifest: true, protocol: "hls", type: "Video",
+        videoCodec: decodesHEVC ? "h264,hevc" : "h264")
+    let ts = DeviceProfile.TranscodingProfile(
+        audioCodec: "aac,mp3,ac3,eac3", container: "ts", context: "Streaming", enableSubtitlesInManifest: true, protocol: "hls", type: "Video",
+        videoCodec: "h264")
+
+    return DeviceProfile(
+        codecProfiles: [
+            .init(codec: "h264", conditions: [.init(condition: "LessThanEqual", property: "VideoBitDepth", value: "8")]),
+            .init(codec: "hevc", conditions: [.init(condition: "EqualsAny", property: "VideoCodecTag", value: "hvc1|dvh1")]),
+        ],
+        directPlayProfiles: [
+            .init(
+                audioCodec: "aac,mp3,ac3,eac3", container: progressiveDirectPlayContainers.joined(separator: ","), type: "Video",
+                videoCodec: decodesHEVC ? "h264,hevc" : "h264")
+        ],
+        maxStaticBitrate: maxBitrate,
+        maxStreamingBitrate: maxBitrate,
+        name: "Meercast AVPlayer",
+        subtitleProfiles: [
+            .init(format: "vtt", method: "Hls"),
+            .init(format: "vtt", method: "External"),
+        ],
+        transcodingProfiles: requiresTSSegments ? [ts] : [fmp4, ts]
+    )
+}
+
+/// The simulator reports no hardware decoder, yet plays HEVC through its host.
+private func deviceDecodesHEVC() -> Bool {
+    #if targetEnvironment(simulator)
+        true
+    #else
+        VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)
+    #endif
+}
+
+private func measuredPlaybackBitrate(_ api: JellyfinAPI) async -> Int {
+    var measured: Double?
+
+    for step in bitrateTestSteps {
+        let clock = ContinuousClock()
+        let started = clock.now
+
+        guard let data = try? await api.bitrateTestData(size: step.bytes), !data.isEmpty else {
+            break
+        }
+
+        let elapsed = started.duration(to: clock.now) / .seconds(1)
+        let bitsPerSecond = elapsed > 0 ? Double(data.count * 8) / elapsed : Double(maxPlaybackBitrate)
+
+        measured = bitsPerSecond
+
+        if bitsPerSecond < step.nextAbove {
+            break
+        }
+    }
+
+    guard let measured else {
+        Log.info("jellyfin.bitrate_test_unavailable")
+        return maxPlaybackBitrate
+    }
+
+    let bitrate = min(maxPlaybackBitrate, max(minPlaybackBitrate, Int(measured * bitrateTestHeadroom)))
+
+    Log.info("jellyfin.bitrate_measured", ["bitrate": bitrate])
+
+    return bitrate
+}
 
 /// The metadata every item that can become `CurrentMedia` needs. Reading
 /// `Tags` or `Overview` needs them in `fields`, reading `UserData` needs
@@ -241,10 +362,17 @@ public actor JellyfinClient {
     /// series repeatedly. Tasks are cached so concurrent callers share one
     /// request; failures are evicted so the next call retries.
     private var seriesEpisodesCache: [String: Task<[JellyfinItem], any Error>] = [:]
+    private var bitrateMeasurement: (task: Task<Int, Never>, startedAt: ContinuousClock.Instant)?
+    private nonisolated let decodesHEVC: Bool
 
     public init(api: JellyfinAPI, userId: String) {
+        self.init(api: api, userId: userId, decodesHEVC: deviceDecodesHEVC())
+    }
+
+    init(api: JellyfinAPI, userId: String, decodesHEVC: Bool) {
         self.api = api
         self.userId = userId
+        self.decodesHEVC = decodesHEVC
     }
 
     // MARK: Queue selection
@@ -332,28 +460,99 @@ public actor JellyfinClient {
     // MARK: Playback
 
     /// Negotiates a playable source: direct play, then direct stream, then
-    /// HLS transcode.
-    public func playbackSource(for media: CurrentMedia) async throws -> PlaybackSource {
+    /// HLS. Jellyfin only offers HLS once direct play is ruled out, so tracks
+    /// a direct source cannot play take a second request; if that fails, what
+    /// the first one found is still better than nothing.
+    ///
+    /// Text subtitles also take TS. Jellyfin 12.4 times them for TS, whose
+    /// segments it offsets by 10 seconds, so with fMP4 they show 10 seconds
+    /// late. That costs a re-encode for HEVC, which TS cannot carry. Jellyfin's
+    /// master branch sends the right timing for fMP4; drop this once the
+    /// supported servers do.
+    public func playbackSource(for media: CurrentMedia, options: PlaybackOptions = PlaybackOptions()) async throws -> PlaybackSource {
+        let maxBitrate = await maxStreamingBitrate()
+        let source = try await negotiatedSource(for: media, options, maxBitrate: maxBitrate)
+        let showsTextSubtitle = source.selectedSubtitle?.isText == true
+        let directCannotPlayTracks = source.playMethod != .transcode && !source.playsFileDefaultTracks
+
+        guard directCannotPlayTracks || (showsTextSubtitle && !options.requiresTSSegments) else {
+            return source
+        }
+
+        var streamed = options
+
+        streamed.allowsDirect = false
+        streamed.requiresTSSegments = showsTextSubtitle
+        streamed.audioStreamIndex = source.selectedAudioIndex
+        streamed.mediaSourceId = source.mediaSourceId
+        streamed.subtitleStreamIndex = source.selectedSubtitleIndex ?? -1
+
+        do {
+            return try await negotiatedSource(for: media, streamed, maxBitrate: maxBitrate)
+        } catch {
+            Log.info("jellyfin.track_stream_unavailable", ["error": error, "itemId": media.itemId])
+            return source
+        }
+    }
+
+    private func negotiatedSource(for media: CurrentMedia, _ options: PlaybackOptions, maxBitrate: Int) async throws -> PlaybackSource {
         var query = Query()
 
-        query.add("allowAudioStreamCopy", true)
-        query.add("allowVideoStreamCopy", true)
-        query.add("enableDirectPlay", true)
-        query.add("enableDirectStream", true)
+        query.add("allowAudioStreamCopy", options.allowsAudioCopy)
+        query.add("allowVideoStreamCopy", options.allowsVideoCopy)
+        query.add("audioStreamIndex", options.audioStreamIndex)
+        query.add("enableDirectPlay", options.allowsDirect)
+        query.add("enableDirectStream", options.allowsDirect)
         query.add("enableTranscoding", true)
+        query.add("maxStreamingBitrate", maxBitrate)
+        query.add("mediaSourceId", options.mediaSourceId)
+        query.add("subtitleStreamIndex", options.subtitleStreamIndex)
         query.add("userId", userId)
 
         let info: PlaybackInfoResponse = try await api.post(
             "/Items/\(media.itemId)/PlaybackInfo",
             query: query.items,
-            body: PlaybackInfoDto(deviceProfile: avPlayerDeviceProfile, userId: userId)
+            body: PlaybackInfoDto(
+                allowAudioStreamCopy: options.allowsAudioCopy,
+                allowVideoStreamCopy: options.allowsVideoCopy,
+                audioStreamIndex: options.audioStreamIndex,
+                deviceProfile: avPlayerDeviceProfile(decodesHEVC: decodesHEVC, maxBitrate: maxBitrate, requiresTSSegments: options.requiresTSSegments),
+                enableDirectPlay: options.allowsDirect,
+                enableDirectStream: options.allowsDirect,
+                maxStreamingBitrate: maxBitrate,
+                mediaSourceId: options.mediaSourceId,
+                subtitleStreamIndex: options.subtitleStreamIndex,
+                userId: userId
+            )
         )
 
-        guard let source = selectPlaybackSource(media, info.mediaSources ?? [], playSessionId: info.playSessionId) else {
+        guard let source = selectPlaybackSource(media, info.mediaSources ?? [], options, playSessionId: info.playSessionId) else {
             throw MeercastError("Unable to start playback.")
         }
 
         return source
+    }
+
+    /// The connection's capacity, measured against the server and shared by
+    /// concurrent callers. Never throws: without a measurement Jellyfin gets
+    /// the device's upper limit.
+    private func maxStreamingBitrate() async -> Int {
+        if let bitrateMeasurement, bitrateMeasurement.startedAt.duration(to: .now) < bitrateMeasurementLifetime {
+            return await bitrateMeasurement.task.value
+        }
+
+        let api = api
+        let task = Task { await measuredPlaybackBitrate(api) }
+
+        bitrateMeasurement = (task, .now)
+
+        return await task.value
+    }
+
+    /// Forgets every cached series page, for when watch state may have changed
+    /// elsewhere (another device, while the app was in the background).
+    public func discardCachedSeriesEpisodes() {
+        seriesEpisodesCache = [:]
     }
 
     /// Intro, recap, and outro (credits) segments of an item, ordered by
@@ -382,20 +581,13 @@ public actor JellyfinClient {
     public func reportPlaybackStarted(_ source: PlaybackSource, positionSeconds: Double) async throws {
         invalidateSeriesEpisodes(source.media.seriesId)
 
-        var info = playstateInfo(source, positionSeconds)
-
-        info.canSeek = true
-        info.playMethod = source.playMethod.rawValue
-
-        try await api.post("/Sessions/Playing", body: info)
+        try await api.post("/Sessions/Playing", body: activePlaystateInfo(source, positionSeconds))
     }
 
     public func reportPlaybackProgress(_ source: PlaybackSource, positionSeconds: Double, isPaused: Bool) async throws {
-        var info = playstateInfo(source, positionSeconds)
+        var info = activePlaystateInfo(source, positionSeconds)
 
-        info.canSeek = true
         info.isPaused = isPaused
-        info.playMethod = source.playMethod.rawValue
 
         try await api.post("/Sessions/Playing/Progress", body: info)
     }
@@ -651,10 +843,32 @@ public actor JellyfinClient {
         return api.url("/Items/\(itemId)/Images/\(type)", query: query.items)
     }
 
-    private nonisolated func selectPlaybackSource(_ media: CurrentMedia, _ mediaSources: [MediaSourceInfo], playSessionId: String?) -> PlaybackSource? {
-        mediaSources.lazy.compactMap { self.directPlaySource(media, $0, playSessionId) }.first
-            ?? mediaSources.lazy.compactMap { self.directStreamSource(media, $0, playSessionId) }.first
-            ?? mediaSources.lazy.compactMap { self.transcodeSource(media, $0, playSessionId) }.first
+    private nonisolated func selectPlaybackSource(
+        _ media: CurrentMedia,
+        _ mediaSources: [MediaSourceInfo],
+        _ options: PlaybackOptions,
+        playSessionId: String?
+    ) -> PlaybackSource? {
+        var source: PlaybackSource?
+
+        if options.allowsDirect {
+            source =
+                mediaSources.lazy.compactMap { self.directPlaySource(media, $0, playSessionId) }.first
+                ?? mediaSources.lazy.compactMap { self.directStreamSource(media, $0, playSessionId) }.first
+        }
+
+        guard var source = source ?? mediaSources.lazy.compactMap({ self.transcodeSource(media, $0, playSessionId) }).first else {
+            return nil
+        }
+
+        // The request's choice wins; Jellyfin's echo may be missing on servers
+        // that do not report it.
+        let mediaSource = mediaSources.first { $0.id == source.mediaSourceId }
+
+        source.selectedAudioIndex = options.audioStreamIndex ?? mediaSource?.defaultAudioStreamIndex ?? fileDefaultAudioIndex(source.audioTracks)
+        source.selectedSubtitleIndex = (options.subtitleStreamIndex ?? mediaSource?.defaultSubtitleStreamIndex).flatMap { $0 >= 0 ? $0 : nil }
+
+        return source
     }
 
     private nonisolated func directPlaySource(_ media: CurrentMedia, _ mediaSource: MediaSourceInfo, _ playSessionId: String?) -> PlaybackSource? {
@@ -730,6 +944,7 @@ public actor JellyfinClient {
                 track.deliveryMethod = stream.deliveryMethod
                 track.isExternal = stream.isExternal ?? false
                 track.isForced = stream.isForced ?? false
+                track.isText = stream.isTextSubtitleStream ?? false
 
                 return track
             },
@@ -754,6 +969,20 @@ public actor JellyfinClient {
             playSessionId: source.playSessionId,
             positionTicks: Int64(max(0, (positionSeconds * ticksPerSecond).rounded()))
         )
+    }
+
+    /// Reporting the tracks in use is how Jellyfin remembers the user's choice
+    /// (`RememberAudioSelections`, `RememberSubtitleSelections`), so the app
+    /// keeps no track preference of its own.
+    private nonisolated func activePlaystateInfo(_ source: PlaybackSource, _ positionSeconds: Double) -> PlaystateInfo {
+        var info = playstateInfo(source, positionSeconds)
+
+        info.audioStreamIndex = source.selectedAudioIndex
+        info.canSeek = true
+        info.playMethod = source.playMethod.rawValue
+        info.subtitleStreamIndex = source.selectedSubtitleIndex ?? -1
+
+        return info
     }
 }
 
@@ -806,6 +1035,11 @@ private func normalizedContainer(_ container: String?) -> String? {
     let first = container?.split(separator: ",").first?.trimmingCharacters(in: .whitespaces).lowercased()
 
     return first?.isEmpty == false ? first : nil
+}
+
+/// The audio stream a file plays when nothing asks for another.
+private func fileDefaultAudioIndex(_ tracks: [PlaybackTrack]) -> Int? {
+    (tracks.first(where: \.isDefault) ?? tracks.first)?.index
 }
 
 private func playbackTrack(_ stream: MediaStream) -> PlaybackTrack {

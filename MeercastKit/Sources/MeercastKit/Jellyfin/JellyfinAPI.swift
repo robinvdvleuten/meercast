@@ -37,6 +37,10 @@ public func normalizeServerUrl(_ serverUrl: String) throws -> String {
 public struct JellyfinAPI: Sendable {
     public static let clientName = "Meercast"
     public static let deviceName = "Meercast"
+    /// How long an API request may sit idle before failing, so an unreachable
+    /// server is reported quickly. Media streams go through `AVPlayer` and do
+    /// not use this.
+    static let requestTimeout: TimeInterval = 15
 
     public let baseURL: URL
     public let deviceId: String
@@ -118,8 +122,24 @@ public struct JellyfinAPI: Sendable {
         _ = try await send("POST", path, query: query, body: body)
     }
 
-    private func send(_ method: String, _ path: String, query: [URLQueryItem], body: (any Encodable)?) async throws -> Data {
-        var request = URLRequest(url: url(path, query: query))
+    /// Downloads `size` bytes of throwaway data, never from a cache, to
+    /// measure the connection to the server.
+    func bitrateTestData(size: Int) async throws -> Data {
+        var query = Query()
+
+        query.add("size", size)
+
+        return try await send("GET", "/Playback/BitrateTest", query: query.items, body: nil, cachePolicy: .reloadIgnoringLocalCacheData)
+    }
+
+    private func send(
+        _ method: String,
+        _ path: String,
+        query: [URLQueryItem],
+        body: (any Encodable)?,
+        cachePolicy: URLRequest.CachePolicy = .useProtocolCachePolicy
+    ) async throws -> Data {
+        var request = URLRequest(url: url(path, query: query), cachePolicy: cachePolicy, timeoutInterval: Self.requestTimeout)
 
         request.httpMethod = method
         request.setValue(authorizationHeader, forHTTPHeaderField: "Authorization")

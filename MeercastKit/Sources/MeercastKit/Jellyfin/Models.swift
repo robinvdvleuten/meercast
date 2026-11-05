@@ -132,6 +132,7 @@ struct MediaStream: Decodable, Sendable {
     var isDefault: Bool?
     var isExternal: Bool?
     var isForced: Bool?
+    var isTextSubtitleStream: Bool?
     var language: String?
     var type: String?
 
@@ -142,6 +143,7 @@ struct MediaStream: Decodable, Sendable {
         case isDefault = "IsDefault"
         case isExternal = "IsExternal"
         case isForced = "IsForced"
+        case isTextSubtitleStream = "IsTextSubtitleStream"
         case language = "Language"
         case type = "Type"
     }
@@ -149,6 +151,10 @@ struct MediaStream: Decodable, Sendable {
 
 struct MediaSourceInfo: Decodable, Sendable {
     var container: String?
+    /// The streams Jellyfin chose for this user and request; a subtitle index
+    /// below zero means off.
+    var defaultAudioStreamIndex: Int?
+    var defaultSubtitleStreamIndex: Int?
     var id: String?
     var mediaStreams: [MediaStream]?
     var requiredHttpHeaders: [String: String?]?
@@ -158,6 +164,8 @@ struct MediaSourceInfo: Decodable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case container = "Container"
+        case defaultAudioStreamIndex = "DefaultAudioStreamIndex"
+        case defaultSubtitleStreamIndex = "DefaultSubtitleStreamIndex"
         case id = "Id"
         case mediaStreams = "MediaStreams"
         case requiredHttpHeaders = "RequiredHttpHeaders"
@@ -204,6 +212,19 @@ struct QuickConnectDto: Encodable {
 }
 
 struct DeviceProfile: Encodable, Sendable {
+    struct CodecProfile: Encodable, Sendable {
+        struct Condition: Encodable, Sendable {
+            var condition: String
+            var isRequired = true
+            var property: String
+            var value: String
+        }
+
+        var codec: String
+        var conditions: [Condition]
+        var type = "Video"
+    }
+
     struct DirectPlayProfile: Encodable, Sendable {
         var audioCodec: String
         var container: String
@@ -226,6 +247,7 @@ struct DeviceProfile: Encodable, Sendable {
         var videoCodec: String
     }
 
+    var codecProfiles: [CodecProfile]
     var directPlayProfiles: [DirectPlayProfile]
     var maxStaticBitrate: Int
     var maxStreamingBitrate: Int
@@ -235,18 +257,23 @@ struct DeviceProfile: Encodable, Sendable {
 }
 
 struct PlaybackInfoDto: Encodable {
-    var allowAudioStreamCopy = true
-    var allowVideoStreamCopy = true
+    var allowAudioStreamCopy: Bool
+    var allowVideoStreamCopy: Bool
+    var audioStreamIndex: Int?
     var deviceProfile: DeviceProfile
-    var enableDirectPlay = true
-    var enableDirectStream = true
+    var enableDirectPlay: Bool
+    var enableDirectStream: Bool
     var enableTranscoding = true
+    var maxStreamingBitrate: Int
+    var mediaSourceId: String?
+    var subtitleStreamIndex: Int?
     var userId: String
 }
 
 /// Shared shape of the playstate start/progress/stop bodies; fields a
 /// given report does not use stay `nil` and are omitted.
 struct PlaystateInfo: Encodable {
+    var audioStreamIndex: Int?
     var canSeek: Bool?
     var failed: Bool?
     var isPaused: Bool?
@@ -255,4 +282,5 @@ struct PlaystateInfo: Encodable {
     var playMethod: String?
     var playSessionId: String?
     var positionTicks: Int64
+    var subtitleStreamIndex: Int?
 }

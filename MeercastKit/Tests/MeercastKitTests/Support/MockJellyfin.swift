@@ -13,6 +13,7 @@ final class MockJellyfin: Sendable {
         var query: [String: [String]]
         var headers: [String: String]
         var body: Data?
+        var timeoutInterval: TimeInterval = 0
 
         func value(_ name: String) -> String? {
             query[name]?.first
@@ -30,12 +31,18 @@ final class MockJellyfin: Sendable {
     struct Response: Sendable {
         var status = 200
         var body: Data?
+        /// Fails at the connection level instead of answering.
+        var failure: URLError.Code?
 
         static func json(_ object: Any, status: Int = 200) -> Response {
             Response(status: status, body: try! JSONSerialization.data(withJSONObject: object, options: [.fragmentsAllowed]))
         }
 
         static let noContent = Response(status: 204)
+
+        static func failing(_ code: URLError.Code) -> Response {
+            Response(failure: code)
+        }
     }
 
     typealias Handler = @Sendable (Request) -> Response
@@ -67,8 +74,8 @@ final class MockJellyfin: Sendable {
         try! JellyfinAPI(serverUrl: serverUrl, deviceId: "device-id", accessToken: accessToken, urlSession: Self.urlSession)
     }
 
-    func client(userId: String = "user-1") -> JellyfinClient {
-        JellyfinClient(api: api(accessToken: "access-token"), userId: userId)
+    func client(userId: String = "user-1", decodesHEVC: Bool = true) -> JellyfinClient {
+        JellyfinClient(api: api(accessToken: "access-token"), userId: userId, decodesHEVC: decodesHEVC)
     }
 
     func on(_ method: String, _ path: String, _ handler: @escaping Handler) {
@@ -108,7 +115,8 @@ final class MockJellyfin: Sendable {
             path: url.path(),
             query: query,
             headers: urlRequest.allHTTPHeaderFields ?? [:],
-            body: urlRequest.httpBody ?? urlRequest.httpBodyStream.map(readAll)
+            body: urlRequest.httpBody ?? urlRequest.httpBodyStream.map(readAll),
+            timeoutInterval: urlRequest.timeoutInterval
         )
         let key = "\(request.method) \(request.path)"
         let handler = state.withLock { state in
@@ -155,6 +163,12 @@ final class MockURLProtocol: URLProtocol, @unchecked Sendable {
     override func startLoading() {
         DispatchQueue.global().async { [self] in
             let response = MockJellyfin.handle(request)
+
+            if let failure = response.failure {
+                client?.urlProtocol(self, didFailWithError: URLError(failure))
+                return
+            }
+
             let httpResponse = HTTPURLResponse(url: request.url!, statusCode: response.status, httpVersion: "HTTP/1.1", headerFields: nil)!
 
             client?.urlProtocol(self, didReceive: httpResponse, cacheStoragePolicy: .notAllowed)

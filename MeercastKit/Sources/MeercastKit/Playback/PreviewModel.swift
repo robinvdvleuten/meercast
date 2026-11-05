@@ -2,8 +2,9 @@ import Foundation
 import Observation
 
 /// Preview: rank the startup item once into `currentMedia`, and let the
-/// user Shuffle away from a bad suggestion. Preview never creates a player,
-/// preflights a stream, reports playstate, or persists queue context.
+/// user Shuffle away from a bad suggestion, and pick a fresh one when the app
+/// returns after a while. Preview never creates a player, preflights a stream,
+/// reports playstate, or persists queue context.
 @MainActor
 @Observable
 public final class PreviewModel {
@@ -18,13 +19,25 @@ public final class PreviewModel {
     /// presses do not bounce back to earlier suggestions.
     @ObservationIgnored private var shuffleExcludedItemIds: [String] = []
     @ObservationIgnored private var shuffleExcludedSeriesIds: [String] = []
+    @ObservationIgnored private var lastLoadedAt = Date()
+    @ObservationIgnored private var isRefreshing = false
+    private let staleAfter: TimeInterval
+    /// Waits before looking again after a connection failure, which is common
+    /// right after launch while the network or the server wakes up.
+    private let connectionRetryDelays: [Duration]
 
     public var isLoading: Bool {
         session.currentMedia == nil && loadError == nil
     }
 
-    public init(session: ActiveSession) {
+    public init(
+        session: ActiveSession,
+        staleAfter: TimeInterval = 15 * 60,
+        connectionRetryDelays: [Duration] = [.seconds(2), .seconds(4)]
+    ) {
         self.session = session
+        self.staleAfter = staleAfter
+        self.connectionRetryDelays = connectionRetryDelays
     }
 
     public func loadIfNeeded() async {
@@ -47,17 +60,14 @@ public final class PreviewModel {
         )
 
         do {
-            let media = try await session.client.startupMedia(
-                lastActiveItemId: queue.lastActiveItemId,
-                recentItemIds: queue.recentCompletedItemIds,
-                recentSeriesIds: queue.recentCompletedSeriesIds
-            )
+            let media = try await startupMedia()
 
             guard !Task.isCancelled else {
                 return
             }
 
             session.currentMedia = media
+            lastLoadedAt = Date()
             Log.info("preview.media_lookup_succeeded", ["itemId": media.itemId, "seriesId": media.seriesId])
         } catch {
             guard !Task.isCancelled else {
@@ -66,6 +76,79 @@ public final class PreviewModel {
 
             Log.error("preview.media_lookup_failed", ["error": error, "userId": session.user.id])
             fail(error, fallback: "Unable to load the meercast video.")
+        }
+    }
+
+    /// The app returned to the foreground: try a failed lookup again, and
+    /// replace a suggestion that may have gone stale (watched elsewhere, or a
+    /// resume position that moved on). A failure keeps the suggestion on
+    /// screen, unless the server rejected the token: then nothing can play.
+    public func refreshIfStale(now: Date = Date()) async {
+        guard let current = session.currentMedia else {
+            if loadError != nil {
+                await loadIfNeeded()
+            }
+
+            return
+        }
+
+        guard !isShuffling, !isRefreshing, now.timeIntervalSince(lastLoadedAt) >= staleAfter else {
+            return
+        }
+
+        isRefreshing = true
+        defer { isRefreshing = false }
+
+        Log.info("preview.refresh_started", ["itemId": current.itemId])
+        await session.client.discardCachedSeriesEpisodes()
+
+        do {
+            let media = try await startupMedia()
+
+            // Shuffle may have replaced the suggestion in the meantime.
+            guard !Task.isCancelled, session.currentMedia?.itemId == current.itemId else {
+                return
+            }
+
+            session.currentMedia = media
+            lastLoadedAt = now
+            loadError = nil
+            shuffleExcludedItemIds = []
+            shuffleExcludedSeriesIds = []
+            Log.info("preview.refresh_succeeded", ["itemId": media.itemId])
+        } catch {
+            guard !Task.isCancelled else {
+                return
+            }
+
+            Log.error("preview.refresh_failed", ["error": error, "itemId": current.itemId])
+
+            if (error as? JellyfinHTTPError)?.status == 401 {
+                session.currentMedia = nil
+                fail(error, fallback: "Unable to load the meercast video.")
+            }
+        }
+    }
+
+    private func startupMedia() async throws -> CurrentMedia {
+        let queue = session.queue
+        var delays = connectionRetryDelays[...]
+
+        while true {
+            do {
+                return try await session.client.startupMedia(
+                    lastActiveItemId: queue.lastActiveItemId,
+                    recentItemIds: queue.recentCompletedItemIds,
+                    recentSeriesIds: queue.recentCompletedSeriesIds
+                )
+            } catch {
+                guard isConnectionFailure(error), let delay = delays.popFirst() else {
+                    throw error
+                }
+
+                Log.info("preview.media_lookup_retrying", ["error": error])
+                try await Task.sleep(for: delay)
+            }
         }
     }
 
@@ -136,6 +219,16 @@ public final class PreviewModel {
             )
         )
     }
+}
+
+/// Failures that arrive fast and often pass by themselves. A timeout is not
+/// one: the user has already waited, so they get the error and Try Again.
+private func isConnectionFailure(_ error: any Error) -> Bool {
+    guard let error = error as? URLError else {
+        return false
+    }
+
+    return [.cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .networkConnectionLost, .notConnectedToInternet].contains(error.code)
 }
 
 private func prependUnique(_ value: String, _ values: [String]) -> [String] {

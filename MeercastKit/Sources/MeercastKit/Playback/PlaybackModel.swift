@@ -6,7 +6,8 @@ import Observation
 /// skippable segments, report Jellyfin playstate, persist queue context, and
 /// advance on natural end, credits, or Up Next. A player driver feeds it
 /// events (with the player's position), swaps its single player's item
-/// whenever `source` changes, and performs seeks for skip prompts.
+/// whenever `source` changes, and performs seeks for skip prompts. Playback
+/// failures climb a ladder here: see `playerFailed(_:position:)`.
 @MainActor
 @Observable
 public final class PlaybackModel {
@@ -29,6 +30,9 @@ public final class PlaybackModel {
     static let upNextRemainingSeconds = 30.0
     /// How long Up Next counts down into the credits before advancing.
     static let creditsCountdownSeconds = 10.0
+    /// This much playback proves a source's format works, so its failure is
+    /// treated as a lost connection, not an unplayable file.
+    static let provenPlaybackSeconds = 10.0
 
     public let session: ActiveSession
     public private(set) var media: CurrentMedia
@@ -69,12 +73,16 @@ public final class PlaybackModel {
     /// Up-next source resolved near the end, consumed when it starts.
     @ObservationIgnored private var prefetchedSource: PlaybackSource?
     @ObservationIgnored private var prefetchItemId: String?
+    var hasPrefetchedSource: Bool { prefetchedSource != nil }
     /// The persisted `lastActive` payload only changes with the item, so
     /// repeat pauses of one item skip storage entirely.
     @ObservationIgnored private var lastActiveWrittenItemId: String?
     @ObservationIgnored private var segments: [MediaSegment] = []
     /// "Watch Credits" hides Up Next for this item; natural end still advances.
     @ObservationIgnored private var creditsDismissedItemId: String?
+    /// What the current item's source is negotiated with: fallbacks and the
+    /// user's track choices. Reset for every item.
+    @ObservationIgnored private var options = PlaybackOptions()
     @ObservationIgnored private var segmentsTask: Task<Void, Never>?
     @ObservationIgnored private var sourceTask: Task<Void, Never>?
     @ObservationIgnored private var nextTask: Task<Void, Never>?
@@ -234,10 +242,118 @@ public final class PlaybackModel {
         }
     }
 
-    public func playerFailed(_ message: String) {
-        Log.error("play.player_failed", ["itemId": media.itemId, "message": message])
-        state = .failed(message)
+    /// The player gave up on the current source. Picks up from where it
+    /// stopped, in this order: a source that had been playing is requested
+    /// again (the connection dropped). Otherwise the file is the likely cause,
+    /// so a direct source falls back to HLS, then HLS stops copying audio
+    /// (cheap for the server), then video too. Only when that fails as well
+    /// does the user see `message`, with `retry()` as the way forward.
+    public func playerFailed(_ message: String, position: Double?) {
+        guard let source else {
+            return
+        }
+
+        if let position, position > 0 {
+            updatePosition(position)
+        }
+
+        let resume = report?.position ?? source.media.resumePositionSeconds
+        let hadBeenPlaying = abs(resume - source.media.resumePositionSeconds) >= Self.provenPlaybackSeconds
+        let hasFallback = hadBeenPlaying || applyNextFallback(after: source)
+
+        Log.error("play.player_failed", ["hasFallback": hasFallback, "itemId": media.itemId, "message": message, "playMethod": source.playMethod.rawValue])
         endReport(endedNaturally: false, failed: true)
+        carryPosition(resume)
+
+        if hasFallback {
+            reloadSource()
+        } else {
+            state = .failed(message)
+        }
+    }
+
+    /// Try Again after a failure, from where playback stopped.
+    public func retry() {
+        guard case .failed = state else {
+            return
+        }
+
+        Log.info("play.retry_pressed", ["itemId": media.itemId])
+        reloadSource()
+
+        if nextMedia == nil {
+            nextTask = Task { await loadNextMedia(after: media) }
+        }
+    }
+
+    public func selectAudioTrack(_ index: Int, at position: Double?) {
+        guard let source, source.selectedAudioIndex != index else {
+            return
+        }
+
+        switchTracks(from: source, at: position, audio: index, subtitle: source.selectedSubtitleIndex)
+    }
+
+    /// `nil` turns subtitles off.
+    public func selectSubtitleTrack(_ index: Int?, at position: Double?) {
+        guard let source, source.selectedSubtitleIndex != index else {
+            return
+        }
+
+        switchTracks(from: source, at: position, audio: source.selectedAudioIndex, subtitle: index)
+    }
+
+    /// Selected tracks always come through HLS, which remuxes when it can:
+    /// one path for every container, including the subtitles and audio tracks
+    /// `AVPlayer` cannot pick from a direct source.
+    private func switchTracks(from source: PlaybackSource, at position: Double?, audio: Int?, subtitle: Int?) {
+        Log.info("play.tracks_selected", ["audioIndex": audio, "itemId": media.itemId, "subtitleIndex": subtitle])
+        updatePosition(position)
+
+        let resume = report?.position ?? source.media.resumePositionSeconds
+
+        options.allowsDirect = false
+        options.audioStreamIndex = audio
+        options.mediaSourceId = source.mediaSourceId
+        options.subtitleStreamIndex = subtitle ?? -1
+        endReport(endedNaturally: false)
+        carryPosition(resume)
+        reloadSource()
+    }
+
+    /// Narrows `options` to the next rung; `false` once none is left.
+    private func applyNextFallback(after source: PlaybackSource) -> Bool {
+        if source.playMethod != .transcode {
+            options.allowsDirect = false
+        } else if options.allowsAudioCopy {
+            options.allowsAudioCopy = false
+        } else if options.allowsVideoCopy {
+            options.allowsVideoCopy = false
+        } else {
+            return false
+        }
+
+        // Keep the tracks that were playing through the change of source.
+        options.audioStreamIndex = source.selectedAudioIndex
+        options.mediaSourceId = source.mediaSourceId
+        options.subtitleStreamIndex = source.selectedSubtitleIndex ?? -1
+
+        return true
+    }
+
+    /// The next source starts here, and preview offers Resume from here.
+    private func carryPosition(_ position: Double) {
+        media.resumePositionSeconds = position
+
+        if session.currentMedia?.itemId == media.itemId {
+            session.currentMedia?.resumePositionSeconds = position
+        }
+    }
+
+    private func reloadSource() {
+        sourceTask?.cancel()
+        state = .loading
+        sourceTask = Task { await loadSource(media) }
     }
 
     // MARK: Loading
@@ -256,6 +372,7 @@ public final class PlaybackModel {
         skipPrompt = nil
         segments = []
         prefetchItemId = nil
+        options = PlaybackOptions()
 
         if let prefetchedSource, prefetchedSource.media.itemId == media.itemId {
             self.prefetchedSource = nil
@@ -291,7 +408,7 @@ public final class PlaybackModel {
         Log.info("play.playback_source_lookup_started", ["itemId": media.itemId])
 
         do {
-            let source = try await client.playbackSource(for: media)
+            let source = try await client.playbackSource(for: media, options: options)
 
             guard !Task.isCancelled else {
                 return

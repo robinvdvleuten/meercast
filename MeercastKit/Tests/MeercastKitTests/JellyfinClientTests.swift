@@ -454,6 +454,269 @@ private func routeItems(
         )
     }
 
+    @Test func offersRemuxableFMP4BeforeTheCompatibleTSFallback() async throws {
+        mock.on("POST", "/Items/item-1/PlaybackInfo", json: playbackInfo())
+        _ = try await mock.client().playbackSource(for: media())
+
+        let request = try #require(mock.requests("POST", "/Items/item-1/PlaybackInfo").first)
+        let profile = try #require(request.json["DeviceProfile"] as? [String: Any])
+        let transcoding = try #require(profile["TranscodingProfiles"] as? [[String: Any]])
+        let subtitles = try #require(profile["SubtitleProfiles"] as? [[String: Any]])
+
+        #expect(transcoding.map { $0["Container"] as? String } == ["mp4", "ts"])
+        // H.264 first: it is what Jellyfin encodes to when it cannot remux.
+        #expect(transcoding[0]["VideoCodec"] as? String == "h264,hevc")
+        #expect(transcoding[1]["VideoCodec"] as? String == "h264")
+        #expect(transcoding.allSatisfy { $0["Protocol"] as? String == "hls" && $0["EnableSubtitlesInManifest"] as? Bool == true })
+        #expect(subtitles.first?["Method"] as? String == "Hls")
+    }
+
+    /// `AVPlayer` reports no failure for these: the clock runs over a black
+    /// picture or an audio-only screen, so the server must avoid them.
+    @Test func rulesOutVideoThePlayerCannotShowButDoesNotReport() async throws {
+        mock.on("POST", "/Items/item-1/PlaybackInfo", json: playbackInfo())
+        _ = try await mock.client().playbackSource(for: media())
+
+        let request = try #require(mock.requests("POST", "/Items/item-1/PlaybackInfo").first)
+        let profile = try #require(request.json["DeviceProfile"] as? [String: Any])
+        let codecProfiles = try #require(profile["CodecProfiles"] as? [[String: Any]])
+        let condition = { (codec: String) -> [String: Any]? in
+            let codecProfile = codecProfiles.first { $0["Codec"] as? String == codec }
+
+            return (codecProfile?["Conditions"] as? [[String: Any]])?.first
+        }
+
+        #expect(codecProfiles.allSatisfy { $0["Type"] as? String == "Video" })
+        #expect(condition("h264")?["Property"] as? String == "VideoBitDepth")
+        #expect(condition("h264")?["Condition"] as? String == "LessThanEqual")
+        #expect(condition("h264")?["Value"] as? String == "8")
+        #expect(condition("h264")?["IsRequired"] as? Bool == true)
+        #expect(condition("hevc")?["Property"] as? String == "VideoCodecTag")
+        #expect(condition("hevc")?["Value"] as? String == "hvc1|dvh1")
+    }
+
+    @Test func doesNotAdvertiseHEVCToDevicesThatCannotDecodeIt() async throws {
+        mock.on("POST", "/Items/item-1/PlaybackInfo", json: playbackInfo())
+        _ = try await mock.client(decodesHEVC: false).playbackSource(for: media())
+
+        let request = try #require(mock.requests("POST", "/Items/item-1/PlaybackInfo").first)
+        let profile = try #require(request.json["DeviceProfile"] as? [String: Any])
+        let codecs = ((profile["DirectPlayProfiles"] as? [[String: Any]]) ?? []) + ((profile["TranscodingProfiles"] as? [[String: Any]]) ?? [])
+
+        #expect(!codecs.isEmpty)
+        #expect(codecs.allSatisfy { $0["VideoCodec"] as? String == "h264" })
+    }
+
+    @Test func capsTheBitrateAtTheMeasuredConnectionAndMeasuresOnce() async throws {
+        mock.on("POST", "/Items/item-1/PlaybackInfo", json: playbackInfo())
+        // About 4 Mbit/s: half a megabyte in a second.
+        mock.on("GET", "/Playback/BitrateTest") { request in
+            Thread.sleep(forTimeInterval: 1)
+            return MockJellyfin.Response(body: Data(count: Int(request.value("size") ?? "") ?? 0))
+        }
+
+        let client = mock.client()
+
+        _ = try await client.playbackSource(for: media())
+        _ = try await client.playbackSource(for: media())
+
+        let request = try #require(mock.requests("POST", "/Items/item-1/PlaybackInfo").first)
+        let bitrate = try #require(request.json["MaxStreamingBitrate"] as? Int)
+        let profile = try #require(request.json["DeviceProfile"] as? [String: Any])
+
+        #expect((1_000_000..<5_000_000).contains(bitrate))
+        #expect(request.value("maxStreamingBitrate") == String(bitrate))
+        #expect(profile["MaxStreamingBitrate"] as? Int == bitrate)
+        // The slow first download ends the measurement, and it is reused.
+        #expect(mock.requests("GET", "/Playback/BitrateTest").count == 1)
+    }
+
+    @Test func fallsBackToTheDeviceLimitWithoutABitrateMeasurement() async throws {
+        mock.on("POST", "/Items/item-1/PlaybackInfo", json: playbackInfo())
+        mock.on("GET", "/Playback/BitrateTest") { _ in MockJellyfin.Response(status: 500) }
+
+        _ = try await mock.client().playbackSource(for: media())
+
+        let request = try #require(mock.requests("POST", "/Items/item-1/PlaybackInfo").first)
+
+        #expect(request.json["MaxStreamingBitrate"] as? Int == 120_000_000)
+    }
+
+    @Test func boundsHowLongAnApiRequestMayWait() async throws {
+        mock.on("POST", "/Items/item-1/PlaybackInfo", json: playbackInfo())
+        _ = try await mock.client().playbackSource(for: media())
+
+        #expect(mock.requests("POST", "/Items/item-1/PlaybackInfo").first?.timeoutInterval == 15)
+    }
+
+    /// A direct-playable file with two audio tracks and one subtitle, for
+    /// which Jellyfin prefers the given streams; HLS once direct play is off.
+    private func routeTrackNegotiation(defaultAudio: Int = 1, defaultSubtitle: Int? = nil, hlsStatus: Int = 200) {
+        mock.on("POST", "/Items/item-1/PlaybackInfo") { request in
+            let streams: [[String: Any]] = [
+                ["Index": 0, "Type": "Video"],
+                ["Index": 1, "Type": "Audio", "DisplayTitle": "English", "IsDefault": true],
+                ["Index": 2, "Type": "Audio", "DisplayTitle": "Japanese"],
+                ["Index": 3, "Type": "Subtitle", "DisplayTitle": "Dutch", "IsTextSubtitleStream": true],
+                ["Index": 4, "Type": "Subtitle", "DisplayTitle": "PGS", "IsTextSubtitleStream": false],
+            ]
+
+            if request.json["EnableDirectPlay"] as? Bool == false {
+                return .json(
+                    [
+                        "MediaSources": [["Id": "ms", "TranscodingUrl": "/master.m3u8", "MediaStreams": streams]],
+                        "PlaySessionId": "hls",
+                    ],
+                    status: hlsStatus
+                )
+            }
+
+            var source: [String: Any] = [
+                "Id": "ms", "Container": "mp4", "SupportsDirectPlay": true, "MediaStreams": streams, "DefaultAudioStreamIndex": defaultAudio,
+            ]
+
+            source["DefaultSubtitleStreamIndex"] = defaultSubtitle
+
+            return .json(["MediaSources": [source], "PlaySessionId": "direct"])
+        }
+    }
+
+    @Test func keepsDirectPlayWhenJellyfinPrefersTheFilesDefaultTracks() async throws {
+        routeTrackNegotiation(defaultAudio: 1, defaultSubtitle: -1)
+
+        let source = try await mock.client().playbackSource(for: media())
+
+        #expect(source.playMethod == .directPlay)
+        #expect(source.selectedAudioIndex == 1)
+        #expect(source.selectedSubtitleIndex == nil)
+        #expect(mock.requests("POST", "/Items/item-1/PlaybackInfo").count == 1)
+    }
+
+    @Test func streamsThePreferredAudioThatDirectPlayCannotSelect() async throws {
+        routeTrackNegotiation(defaultAudio: 2)
+
+        let source = try await mock.client().playbackSource(for: media())
+        let request = try #require(mock.requests("POST", "/Items/item-1/PlaybackInfo").last)
+
+        #expect(source.playMethod == .transcode)
+        #expect(source.selectedAudioIndex == 2)
+        #expect(request.json["AudioStreamIndex"] as? Int == 2)
+        // Jellyfin rejects stream indexes without their media source.
+        #expect(request.json["MediaSourceId"] as? String == "ms")
+        #expect(request.json["EnableDirectStream"] as? Bool == false)
+    }
+
+    @Test func streamsThePreferredSubtitleThatDirectPlayCannotShow() async throws {
+        routeTrackNegotiation(defaultSubtitle: 3)
+
+        let source = try await mock.client().playbackSource(for: media())
+
+        #expect(source.playMethod == .transcode)
+        #expect(source.selectedSubtitle?.displayTitle == "Dutch")
+    }
+
+    private func transcodingContainers(_ request: MockJellyfin.Request?) -> [String?] {
+        let profile = request?.json["DeviceProfile"] as? [String: Any]
+
+        return (profile?["TranscodingProfiles"] as? [[String: Any]] ?? []).map { $0["Container"] as? String }
+    }
+
+    @Test func usesTSSegmentsForTextSubtitlesSoTheyLineUpWithTheVideo() async throws {
+        routeTrackNegotiation(defaultSubtitle: 3)
+
+        _ = try await mock.client().playbackSource(for: media())
+
+        #expect(transcodingContainers(mock.requests("POST", "/Items/item-1/PlaybackInfo").last) == ["ts"])
+    }
+
+    @Test func usesTSSegmentsWhenChoosingATextSubtitleOnAnHlsSource() async throws {
+        routeTrackNegotiation()
+
+        var options = PlaybackOptions()
+
+        options.allowsDirect = false
+        options.mediaSourceId = "ms"
+        options.subtitleStreamIndex = 3
+
+        _ = try await mock.client().playbackSource(for: media(), options: options)
+
+        let requests = mock.requests("POST", "/Items/item-1/PlaybackInfo")
+
+        #expect(requests.count == 2)
+        #expect(transcodingContainers(requests.last) == ["ts"])
+        #expect(requests.last?.json["SubtitleStreamIndex"] as? Int == 3)
+    }
+
+    @Test func keepsFMP4ForBurnedInImageSubtitles() async throws {
+        routeTrackNegotiation()
+
+        var options = PlaybackOptions()
+
+        options.allowsDirect = false
+        options.mediaSourceId = "ms"
+        options.subtitleStreamIndex = 4
+
+        _ = try await mock.client().playbackSource(for: media(), options: options)
+
+        let requests = mock.requests("POST", "/Items/item-1/PlaybackInfo")
+
+        #expect(requests.count == 1)
+        #expect(transcodingContainers(requests.last) == ["mp4", "ts"])
+    }
+
+    @Test func keepsTheDirectSourceWhenItsTracksCannotBeStreamed() async throws {
+        routeTrackNegotiation(defaultAudio: 2, hlsStatus: 500)
+
+        let source = try await mock.client().playbackSource(for: media())
+
+        #expect(source.playMethod == .directPlay)
+    }
+
+    @Test func sendsExplicitOptionsInTheQueryAndBody() async throws {
+        routeTrackNegotiation()
+
+        var options = PlaybackOptions()
+
+        options.allowsDirect = false
+        options.allowsVideoCopy = false
+        options.audioStreamIndex = 2
+        options.mediaSourceId = "ms"
+        options.subtitleStreamIndex = -1
+
+        let source = try await mock.client().playbackSource(for: media(), options: options)
+        let request = try #require(mock.requests("POST", "/Items/item-1/PlaybackInfo").first)
+
+        #expect(source.selectedSubtitleIndex == nil)
+        #expect(source.selectedAudioIndex == 2)
+        #expect(request.value("allowVideoStreamCopy") == "false")
+        #expect(request.value("audioStreamIndex") == "2")
+        #expect(request.value("subtitleStreamIndex") == "-1")
+        #expect(request.value("mediaSourceId") == "ms")
+        #expect(request.json["AllowVideoStreamCopy"] as? Bool == false)
+        #expect(request.json["SubtitleStreamIndex"] as? Int == -1)
+    }
+
+    @Test func reportsTheTracksInUseSoJellyfinCanRememberThem() async throws {
+        routeTrackNegotiation(defaultAudio: 2, defaultSubtitle: 3)
+
+        for path in ["/Sessions/Playing", "/Sessions/Playing/Progress"] {
+            mock.on("POST", path) { _ in .noContent }
+        }
+
+        let client = mock.client()
+        let source = try await client.playbackSource(for: media())
+
+        try await client.reportPlaybackStarted(source, positionSeconds: 0)
+        try await client.reportPlaybackProgress(source, positionSeconds: 1, isPaused: false)
+
+        for path in ["/Sessions/Playing", "/Sessions/Playing/Progress"] {
+            let report = try #require(mock.requests("POST", path).first)
+
+            #expect(report.json["AudioStreamIndex"] as? Int == 2)
+            #expect(report.json["SubtitleStreamIndex"] as? Int == 3)
+        }
+    }
+
     @Test func rejectsPlaybackWithoutAPlayableSource() async {
         mock.on("POST", "/Items/item-1/PlaybackInfo", json: ["MediaSources": [["Id": "ms"]]])
 

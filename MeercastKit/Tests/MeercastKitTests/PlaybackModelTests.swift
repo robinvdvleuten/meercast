@@ -108,6 +108,143 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         #expect(preview.loadError == nil)
     }
 
+    private func routeResume(_ id: String) {
+        mock.on("GET", "/UserItems/Resume", json: items([item(id, ticks: 10_000_000)]))
+    }
+
+    @Test func refreshesAStaleSuggestionWhenReturningToTheForeground() async throws {
+        fixture.seed(serverUrl: mock.serverUrl)
+        routeResume("watched-elsewhere")
+
+        let session = try #require(fixture.sessions().session)
+        let preview = PreviewModel(session: session, staleAfter: 60)
+
+        session.currentMedia = CurrentMedia(itemId: "old", title: "Old")
+        await preview.refreshIfStale(now: Date().addingTimeInterval(61))
+
+        #expect(session.currentMedia?.itemId == "watched-elsewhere")
+    }
+
+    @Test func leavesARecentSuggestionAlone() async throws {
+        fixture.seed(serverUrl: mock.serverUrl)
+        routeResume("other")
+
+        let session = try #require(fixture.sessions().session)
+        let preview = PreviewModel(session: session, staleAfter: 60)
+
+        session.currentMedia = CurrentMedia(itemId: "kept", title: "Kept")
+        await preview.refreshIfStale(now: Date().addingTimeInterval(30))
+
+        #expect(session.currentMedia?.itemId == "kept")
+        #expect(mock.requests.isEmpty)
+    }
+
+    @Test func keepsTheSuggestionWhenARefreshFails() async throws {
+        fixture.seed(serverUrl: mock.serverUrl)
+        mock.on("GET", "/UserItems/Resume") { _ in MockJellyfin.Response(status: 503) }
+
+        let session = try #require(fixture.sessions().session)
+        let preview = PreviewModel(session: session, staleAfter: 0)
+
+        session.currentMedia = CurrentMedia(itemId: "kept", title: "Kept")
+        await preview.refreshIfStale()
+
+        #expect(session.currentMedia?.itemId == "kept")
+        #expect(preview.loadError == nil)
+    }
+
+    @Test func asksForSignInWhenARefreshFindsTheTokenRejected() async throws {
+        fixture.seed(serverUrl: mock.serverUrl)
+        mock.on("GET", "/UserItems/Resume") { _ in MockJellyfin.Response(status: 401) }
+
+        let session = try #require(fixture.sessions().session)
+        let preview = PreviewModel(session: session, staleAfter: 0)
+
+        session.currentMedia = CurrentMedia(itemId: "kept", title: "Kept")
+        await preview.refreshIfStale()
+
+        #expect(session.currentMedia == nil)
+        #expect(preview.requiresSignIn)
+    }
+
+    @Test func retriesAFailedLookupWhenReturningToTheForeground() async throws {
+        fixture.seed(serverUrl: mock.serverUrl)
+        mock.on("GET", "/UserItems/Resume") { _ in MockJellyfin.Response(status: 503) }
+
+        let session = try #require(fixture.sessions().session)
+        let preview = PreviewModel(session: session)
+
+        await preview.loadIfNeeded()
+        #expect(preview.loadError != nil)
+
+        routeResume("back")
+        await preview.refreshIfStale()
+
+        #expect(session.currentMedia?.itemId == "back")
+        #expect(preview.loadError == nil)
+    }
+
+    @Test func refetchesSeriesEpisodesOnRefresh() async throws {
+        fixture.seed(serverUrl: mock.serverUrl)
+        mock.on("GET", "/UserItems/Resume", json: items([]))
+        mock.on("GET", "/Items", json: items([item("e1", series: "show")]))
+        mock.on("GET", "/Shows/show/Episodes", json: items([item("e1", series: "show", episode: 1)]))
+
+        let session = try #require(fixture.sessions().session)
+        let preview = PreviewModel(session: session, staleAfter: 0)
+
+        await preview.loadIfNeeded()
+        await preview.refreshIfStale()
+
+        #expect(mock.requests("GET", "/Shows/show/Episodes").count == 2)
+    }
+
+    @Test func looksAgainAfterAConnectionFailure() async throws {
+        fixture.seed(serverUrl: mock.serverUrl)
+
+        let attempts = Mutex(0)
+
+        mock.on("GET", "/UserItems/Resume") { _ in
+            attempts.withLock { attempts in
+                attempts += 1
+
+                return attempts < 3 ? .failing(.cannotConnectToHost) : .json(items([item("resume", ticks: 10)]))
+            }
+        }
+
+        let session = try #require(fixture.sessions().session)
+        let preview = PreviewModel(session: session, connectionRetryDelays: [.milliseconds(1), .milliseconds(1)])
+
+        await preview.loadIfNeeded()
+
+        #expect(session.currentMedia?.itemId == "resume")
+        #expect(preview.loadError == nil)
+    }
+
+    @Test func givesUpOnConnectionFailuresAfterTheRetries() async throws {
+        fixture.seed(serverUrl: mock.serverUrl)
+        mock.on("GET", "/UserItems/Resume") { _ in .failing(.cannotConnectToHost) }
+
+        let preview = PreviewModel(session: try #require(fixture.sessions().session), connectionRetryDelays: [.milliseconds(1)])
+
+        await preview.loadIfNeeded()
+
+        #expect(mock.requests("GET", "/UserItems/Resume").count == 2)
+        #expect(preview.loadError != nil)
+    }
+
+    @Test func doesNotMakeTheUserWaitAgainAfterATimeout() async throws {
+        fixture.seed(serverUrl: mock.serverUrl)
+        mock.on("GET", "/UserItems/Resume") { _ in .failing(.timedOut) }
+
+        let preview = PreviewModel(session: try #require(fixture.sessions().session), connectionRetryDelays: [.milliseconds(1)])
+
+        await preview.loadIfNeeded()
+
+        #expect(mock.requests("GET", "/UserItems/Resume").count == 1)
+        #expect(preview.loadError != nil)
+    }
+
     @Test func keepsCurrentMediaWhenNoOtherVideoExists() async throws {
         fixture.seed(serverUrl: mock.serverUrl)
         mock.on("GET", "/Items", json: items([item("a", type: "Movie")]))
@@ -196,6 +333,227 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         #expect(model.state == .failed("The Jellyfin server returned an error (500)."))
     }
 
+    /// Direct play until it is ruled out, HLS after, with two audio tracks
+    /// and a subtitle, and a fresh play session per request as on a real server.
+    private func routeNegotiation() {
+        let requestCount = Mutex(0)
+
+        mock.on("POST", "/Items/current/PlaybackInfo") { request in
+            let session = requestCount.withLock { count in
+                count += 1
+
+                return "session-\(count)"
+            }
+            let streams: [[String: Any]] = [
+                ["Index": 1, "Type": "Audio", "DisplayTitle": "English", "IsDefault": true],
+                ["Index": 2, "Type": "Audio", "DisplayTitle": "Japanese"],
+                ["Index": 3, "Type": "Subtitle", "DisplayTitle": "Dutch"],
+            ]
+            var source: [String: Any] = ["Id": "ms", "MediaStreams": streams]
+
+            if request.json["EnableDirectPlay"] as? Bool == false {
+                source["TranscodingUrl"] = "/master.m3u8"
+            } else {
+                source["Container"] = "mp4"
+                source["SupportsDirectPlay"] = true
+            }
+
+            return .json(["MediaSources": [source], "PlaySessionId": session])
+        }
+    }
+
+    private func negotiations() -> [[String: Any]] {
+        reported("/Items/current/PlaybackInfo")
+    }
+
+    /// Waits for the source after `source` to be ready.
+    private func nextSource(of model: PlaybackModel, after source: PlaybackSource?) async -> PlaybackSource? {
+        await eventually { model.source != nil && model.source != source }
+
+        return model.source
+    }
+
+    @Test func fallsBackFromDirectPlayToHlsAtTheSamePosition() async throws {
+        routeNegotiation()
+
+        let model = try start(resumeAt: 42)
+        let direct = await nextSource(of: model, after: nil)
+
+        #expect(direct?.playMethod == .directPlay)
+
+        model.playerFailed("Unable to play this video.", position: 43)
+
+        let hls = await nextSource(of: model, after: direct)
+
+        await eventually { !reported("/Sessions/Playing/Stopped").isEmpty }
+
+        #expect(hls?.playMethod == .transcode)
+        #expect(hls?.media.resumePositionSeconds == 43)
+        #expect(negotiations().last?["AllowVideoStreamCopy"] as? Bool == true)
+        #expect(reported("/Sessions/Playing/Stopped").first?["Failed"] as? Bool == true)
+        #expect(model.session.currentMedia?.resumePositionSeconds == 43)
+    }
+
+    @Test func stopsCopyingAudioThenVideoThenShowsTheFailure() async throws {
+        routeNegotiation()
+
+        let model = try start()
+        let direct = await nextSource(of: model, after: nil)
+
+        model.playerFailed("Unable to play this video.", position: nil)
+
+        let remux = await nextSource(of: model, after: direct)
+
+        model.playerFailed("Unable to play this video.", position: nil)
+
+        // Audio goes first: far cheaper for the server to re-encode than video.
+        let reencodedAudio = await nextSource(of: model, after: remux)
+
+        #expect(negotiations().last?["AllowAudioStreamCopy"] as? Bool == false)
+        #expect(negotiations().last?["AllowVideoStreamCopy"] as? Bool == true)
+
+        model.playerFailed("Unable to play this video.", position: nil)
+
+        let reencoded = await nextSource(of: model, after: reencodedAudio)
+
+        #expect(negotiations().last?["AllowAudioStreamCopy"] as? Bool == false)
+        #expect(negotiations().last?["AllowVideoStreamCopy"] as? Bool == false)
+        #expect(reencoded?.playMethod == .transcode)
+
+        model.playerFailed("Unable to play this video.", position: nil)
+
+        #expect(model.state == .failed("Unable to play this video."))
+        #expect(negotiations().count == 4)
+    }
+
+    @Test func requestsTheSameKindOfSourceAfterAFailureMidPlayback() async throws {
+        routeNegotiation()
+
+        let model = try start()
+        let first = await nextSource(of: model, after: nil)
+
+        model.playerTimeUpdated(position: 600)
+        model.playerFailed("The network connection was lost.", position: 605)
+
+        let second = await nextSource(of: model, after: first)
+
+        #expect(second?.playMethod == .directPlay)
+        #expect(second?.media.resumePositionSeconds == 605)
+    }
+
+    @Test func keepsTheResumePositionWhenTheFailedPlayerReportsNone() async throws {
+        routeNegotiation()
+
+        let model = try start(resumeAt: 42)
+        let first = await nextSource(of: model, after: nil)
+
+        model.playerFailed("Unable to play this video.", position: 0)
+
+        let second = await nextSource(of: model, after: first)
+
+        #expect(second?.media.resumePositionSeconds == 42)
+    }
+
+    @Test func triesAgainFromWherePlaybackStopped() async throws {
+        mock.on("POST", "/Items/current/PlaybackInfo") { _ in MockJellyfin.Response(status: 500) }
+
+        let model = try start(resumeAt: 42)
+
+        await eventually { model.state != .loading }
+        routeNegotiation()
+        model.retry()
+
+        let source = await nextSource(of: model, after: nil)
+
+        #expect(source?.media.resumePositionSeconds == 42)
+    }
+
+    @Test func ignoresAFailureWithoutASource() async throws {
+        mock.on("POST", "/Items/current/PlaybackInfo") { _ in MockJellyfin.Response(status: 500) }
+
+        let model = try start()
+
+        await eventually { model.state != .loading }
+        model.playerFailed("Unable to play this video.", position: 1)
+
+        #expect(model.state == .failed("The Jellyfin server returned an error (500)."))
+    }
+
+    @Test func switchesAudioThroughHlsFromTheCurrentPosition() async throws {
+        routeNegotiation()
+
+        let model = try start()
+        let direct = await nextSource(of: model, after: nil)
+
+        model.selectAudioTrack(2, at: 50)
+
+        let hls = await nextSource(of: model, after: direct)
+        let request = try #require(negotiations().last)
+
+        #expect(hls?.playMethod == .transcode)
+        #expect(hls?.selectedAudioIndex == 2)
+        #expect(hls?.media.resumePositionSeconds == 50)
+        #expect(request["AudioStreamIndex"] as? Int == 2)
+        #expect(request["MediaSourceId"] as? String == "ms")
+        await eventually { !reported("/Sessions/Playing/Stopped").isEmpty }
+        // Switching is not a failure.
+        #expect(reported("/Sessions/Playing/Stopped").first?["Failed"] as? Bool != true)
+    }
+
+    @Test func switchesSubtitlesOnAndOffKeepingTheAudio() async throws {
+        routeNegotiation()
+
+        let model = try start()
+        let direct = await nextSource(of: model, after: nil)
+
+        model.selectAudioTrack(2, at: 1)
+
+        let japanese = await nextSource(of: model, after: direct)
+
+        model.selectSubtitleTrack(3, at: 2)
+
+        let subtitled = await nextSource(of: model, after: japanese)
+
+        #expect(subtitled?.selectedSubtitle?.displayTitle == "Dutch")
+        #expect(subtitled?.selectedAudioIndex == 2)
+
+        model.selectSubtitleTrack(nil, at: 3)
+
+        let off = await nextSource(of: model, after: subtitled)
+
+        #expect(off?.selectedSubtitleIndex == nil)
+        #expect(negotiations().last?["SubtitleStreamIndex"] as? Int == -1)
+    }
+
+    @Test func ignoresSelectingTheTrackAlreadyPlaying() async throws {
+        routeNegotiation()
+
+        let model = try start()
+
+        await eventually { model.source != nil }
+        model.selectAudioTrack(1, at: 1)
+        model.selectSubtitleTrack(nil, at: 1)
+
+        #expect(model.source != nil)
+        #expect(negotiations().count == 1)
+    }
+
+    @Test func startsTheNextItemWithoutTheFallbacksOfThePreviousOne() async throws {
+        routeNegotiation()
+
+        let model = try start()
+        let direct = await nextSource(of: model, after: nil)
+
+        await eventually { model.nextMedia != nil }
+        model.playerFailed("Unable to play this video.", position: nil)
+        _ = await nextSource(of: model, after: direct)
+        model.playerDidPlayToEnd(position: 100)
+        await eventually { model.media.itemId == "next" && model.source != nil }
+
+        #expect(model.source?.playMethod == .directPlay)
+        #expect(mock.requests("POST", "/Items/next/PlaybackInfo").first?.json["EnableDirectPlay"] as? Bool == true)
+    }
+
     @Test func showsUpNextOnlyInTheFinalThirtySeconds() async throws {
         let model = try start()
 
@@ -216,8 +574,7 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
 
         await eventually { model.source != nil && model.nextMedia != nil }
         model.playerTick(position: 80, duration: 100)
-        await eventually { mock.requests("POST", "/Items/next/PlaybackInfo").count == 1 }
-        try await Task.sleep(for: .milliseconds(20))
+        await eventually { model.hasPrefetchedSource }
 
         model.playerDidPlayToEnd(position: 100)
 
