@@ -102,8 +102,7 @@ struct SetupView: View {
             Label {
                 Text("Meercast")
             } icon: {
-                Image(systemName: "play.tv.fill")
-                    .foregroundStyle(Color.accentColor)
+                BrandMark(height: Theme.setupMarkHeight, relativeTo: .largeTitle)
             }
             .font(.largeTitle.bold())
 

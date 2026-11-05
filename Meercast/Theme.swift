@@ -32,6 +32,8 @@ enum Theme {
         static let setupSpacing: CGFloat = 48
         static let serverChoicePadding: CGFloat = 32
         static let stepBadgeSize: CGFloat = 48
+        static let setupMarkHeight: CGFloat = 54
+        static let headerMarkHeight: CGFloat = 30
         static let upNextTileWidth: CGFloat = 640
         static let upNextTileHeight: CGFloat = 440
         static let upNextLogoHeight: CGFloat = 72
@@ -58,6 +60,8 @@ enum Theme {
         static let setupSpacing: CGFloat = 28
         static let serverChoicePadding: CGFloat = 16
         static let stepBadgeSize: CGFloat = 28
+        static let setupMarkHeight: CGFloat = 26
+        static let headerMarkHeight: CGFloat = 14
         static let upNextTileWidth: CGFloat = 310
         static let upNextTileHeight: CGFloat = 206
         static let upNextLogoHeight: CGFloat = 40
@@ -90,6 +94,22 @@ struct ArtworkImage<Fallback: View>: View {
         // A new URL starts a fresh load instead of cross-fading over the
         // previous image.
         .id(url)
+    }
+}
+
+/// The folded M logo in its brand colours, scaling with the text beside it.
+struct BrandMark: View {
+    @ScaledMetric private var height: CGFloat
+
+    init(height: CGFloat, relativeTo textStyle: Font.TextStyle) {
+        _height = ScaledMetric(wrappedValue: height, relativeTo: textStyle)
+    }
+
+    var body: some View {
+        Image(decorative: "Logo")
+            .resizable()
+            .scaledToFit()
+            .frame(height: height)
     }
 }
 

@@ -156,9 +156,13 @@ struct PreviewView: View {
 
     private var header: some View {
         HStack {
-            Text("Meercast")
-                .font(.headline.weight(.bold))
-                .foregroundStyle(.white.opacity(0.9))
+            Label {
+                Text("Meercast")
+            } icon: {
+                BrandMark(height: Theme.headerMarkHeight, relativeTo: .headline)
+            }
+            .font(.headline.weight(.bold))
+            .foregroundStyle(.white.opacity(0.9))
 
             Spacer()
 
