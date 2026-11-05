@@ -54,6 +54,11 @@ public final class PlaybackModel {
         isNearEnd && creditsDismissedItemId != media.itemId ? nextMedia : nil
     }
 
+    /// How much of the Up Next countdown is left, from 1 down to 0.
+    public var upNextCountdownProgress: Double? {
+        upNextCountdown.map { min(1, Double($0) / (isInCredits ? Self.creditsCountdownSeconds : Self.upNextRemainingSeconds)) }
+    }
+
     /// The playstate session being reported, keyed by its source. `nil`
     /// before start and after stop.
     @ObservationIgnored private var report: (source: PlaybackSource, position: Double)?

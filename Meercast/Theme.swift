@@ -1,3 +1,4 @@
+import MeercastKit
 import SwiftUI
 
 enum Theme {
@@ -31,6 +32,13 @@ enum Theme {
         static let setupSpacing: CGFloat = 48
         static let serverChoicePadding: CGFloat = 32
         static let stepBadgeSize: CGFloat = 48
+        static let upNextTileWidth: CGFloat = 640
+        static let upNextTileHeight: CGFloat = 440
+        static let upNextLogoHeight: CGFloat = 72
+        static let upNextPadding: CGFloat = 28
+        static let upNextSpacing: CGFloat = 12
+        static let upNextCornerRadius: CGFloat = 24
+        static let upNextRingSize: CGFloat = 72
     #else
         static let contentMaxWidth: CGFloat = 560
         static let heroColumnWidth: CGFloat = 520
@@ -50,6 +58,13 @@ enum Theme {
         static let setupSpacing: CGFloat = 28
         static let serverChoicePadding: CGFloat = 16
         static let stepBadgeSize: CGFloat = 28
+        static let upNextTileWidth: CGFloat = 310
+        static let upNextTileHeight: CGFloat = 206
+        static let upNextLogoHeight: CGFloat = 40
+        static let upNextPadding: CGFloat = 14
+        static let upNextSpacing: CGFloat = 6
+        static let upNextCornerRadius: CGFloat = 18
+        static let upNextRingSize: CGFloat = 34
     #endif
 }
 
@@ -187,6 +202,53 @@ struct ActionLabel: View {
             #if os(tvOS)
                 .foregroundStyle(isFocused ? Color.black : Color.white)
             #endif
+    }
+}
+
+/// Year, runtime, official rating, and community rating, in the caller's font.
+struct MediaMetadataLine: View {
+    let media: CurrentMedia
+
+    var body: some View {
+        let parts = [media.productionYear.map(String.init), media.runtimeLabel].compactMap(\.self)
+
+        HStack(spacing: 10) {
+            if !parts.isEmpty {
+                Text(parts.joined(separator: " · "))
+            }
+
+            if let officialRating = media.officialRating {
+                Text(officialRating)
+                    .font(Theme.badgeFont)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(.white.opacity(0.6)))
+            }
+
+            if let communityRating = media.communityRating {
+                Label(communityRating.formatted(.number.precision(.fractionLength(1))), systemImage: "star.fill")
+                    .labelStyle(.titleAndIcon)
+            }
+        }
+        .foregroundStyle(.white.opacity(0.8))
+    }
+}
+
+/// A resumable item's progress bar and "12 min left".
+struct ResumeProgressRow: View {
+    let progress: Double
+    let remainingLabel: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ProgressView(value: progress)
+                .progressViewStyle(.linear)
+                .frame(width: Theme.progressWidth)
+
+            Text(remainingLabel)
+                .foregroundStyle(.white.opacity(0.8))
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 

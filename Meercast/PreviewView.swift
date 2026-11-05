@@ -213,10 +213,12 @@ struct PreviewView: View {
                 swapping(current) {
                     VStack(alignment: .leading, spacing: Theme.detailSpacing) {
                         titleBlock(current)
-                        metadata(current)
+                        MediaMetadataLine(media: current)
+                            .font(Theme.metadataFont)
 
                         if let progress = current.progress, let remainingLabel = current.remainingLabel {
-                            resumeProgress(progress, remainingLabel)
+                            ResumeProgressRow(progress: progress, remainingLabel: remainingLabel)
+                                .font(Theme.metadataFont)
                         }
                     }
                 }
@@ -346,44 +348,6 @@ struct PreviewView: View {
             .foregroundStyle(.white)
             .lineLimit(2)
             .minimumScaleFactor(0.7)
-    }
-
-    private func metadata(_ current: CurrentMedia) -> some View {
-        let parts = [current.productionYear.map(String.init), current.runtimeLabel].compactMap(\.self)
-
-        return HStack(spacing: 10) {
-            if !parts.isEmpty {
-                Text(parts.joined(separator: " · "))
-            }
-
-            if let officialRating = current.officialRating {
-                Text(officialRating)
-                    .font(Theme.badgeFont)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(.white.opacity(0.6)))
-            }
-
-            if let communityRating = current.communityRating {
-                Label(communityRating.formatted(.number.precision(.fractionLength(1))), systemImage: "star.fill")
-                    .labelStyle(.titleAndIcon)
-            }
-        }
-        .font(Theme.metadataFont)
-        .foregroundStyle(.white.opacity(0.8))
-    }
-
-    private func resumeProgress(_ progress: Double, _ remainingLabel: String) -> some View {
-        HStack(spacing: 12) {
-            ProgressView(value: progress)
-                .progressViewStyle(.linear)
-                .frame(width: Theme.progressWidth)
-
-            Text(remainingLabel)
-                .font(Theme.metadataFont)
-                .foregroundStyle(.white.opacity(0.8))
-        }
-        .accessibilityElement(children: .combine)
     }
 
     private func actions(_ current: CurrentMedia) -> some View {

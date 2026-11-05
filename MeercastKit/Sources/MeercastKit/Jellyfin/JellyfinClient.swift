@@ -87,6 +87,13 @@ public struct CurrentMedia: Hashable, Identifiable, Sendable {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
+    /// Widescreen artwork for a tile: an episode's own still, else the show
+    /// backdrop; other items prefer their backdrop, because their primary
+    /// image is usually a portrait poster.
+    public var landscapeArtworkURL: URL? {
+        seriesId == nil ? backdropURL ?? thumbnailURL : thumbnailURL ?? backdropURL
+    }
+
     /// Watched fraction for a resumable item with a known runtime.
     public var progress: Double? {
         guard resumePositionSeconds > 0, let runtimeSeconds, runtimeSeconds > 0 else {
@@ -174,8 +181,8 @@ private let taggedQueueSampleLimit = 100
 private let resumeItemsLookupLimit = 100
 private let seriesEpisodesLookupLimit = 1_000
 /// Server-side resize hints; without them Jellyfin serves original files.
-/// Thumbnails render at most ~220pt wide, so 640px stays sharp at 3x.
-private let thumbnailImageQuery = [URLQueryItem(name: "maxWidth", value: "640"), URLQueryItem(name: "quality", value: "80")]
+/// Thumbnails fill the Up Next tile, at most 640pt wide on a 2x TV.
+private let thumbnailImageQuery = [URLQueryItem(name: "maxWidth", value: "1280"), URLQueryItem(name: "quality", value: "80")]
 private let backdropImageQuery = [URLQueryItem(name: "maxWidth", value: "1920"), URLQueryItem(name: "quality", value: "80")]
 private let logoImageQuery = [URLQueryItem(name: "maxWidth", value: "1000"), URLQueryItem(name: "quality", value: "90")]
 

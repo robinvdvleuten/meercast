@@ -514,7 +514,7 @@ private func routeItems(
 
         let current = try await mock.client().startupMedia(lastActiveItemId: nil, recentItemIds: [], recentSeriesIds: [])
 
-        #expect(current.thumbnailURL?.absoluteString == "\(mock.serverUrl)/Items/episode/Images/Primary?maxWidth=640&quality=80&tag=primary-tag")
+        #expect(current.thumbnailURL?.absoluteString == "\(mock.serverUrl)/Items/episode/Images/Primary?maxWidth=1280&quality=80&tag=primary-tag")
         // Episodes never use their own still as the show backdrop.
         #expect(current.backdropURL?.absoluteString == "\(mock.serverUrl)/Items/show/Images/Backdrop?maxWidth=1920&quality=80&tag=show-backdrop")
     }
@@ -533,6 +533,17 @@ private func routeItems(
         // Without image tags there is nothing to fetch, so no URL is built.
         #expect(plain.backdropURL == nil)
         #expect(plain.thumbnailURL == nil)
+    }
+
+    @Test func picksWidescreenArtworkForTiles() throws {
+        let still = try #require(URL(string: "https://jellyfin.example.test/still"))
+        let backdrop = try #require(URL(string: "https://jellyfin.example.test/backdrop"))
+
+        // An episode's still shows the episode; a movie's primary image is a poster.
+        #expect(CurrentMedia(itemId: "e", backdropURL: backdrop, seriesId: "s", thumbnailURL: still, title: "E").landscapeArtworkURL == still)
+        #expect(CurrentMedia(itemId: "e", backdropURL: backdrop, seriesId: "s", title: "E").landscapeArtworkURL == backdrop)
+        #expect(CurrentMedia(itemId: "m", backdropURL: backdrop, thumbnailURL: still, title: "M").landscapeArtworkURL == backdrop)
+        #expect(CurrentMedia(itemId: "m", thumbnailURL: still, title: "M").landscapeArtworkURL == still)
     }
 }
 

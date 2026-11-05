@@ -138,9 +138,9 @@ final class PlaybackPresentation: NSObject, AVPlayerViewControllerDelegate {
     // MARK: Overlays
 
     private func addOverlays() {
-        // Loading and error states sit between the video and the controls,
-        // and never take touches or focus.
-        let status = UIHostingController(rootView: PlayerStatusView(playback: playback))
+        // Loading and error states, and the Up Next tile on tvOS, sit between
+        // the video and the controls, and never take touches or focus.
+        let status = UIHostingController(rootView: PlayerContentOverlay(playback: playback))
 
         status.view.backgroundColor = .clear
         status.view.isUserInteractionEnabled = false
@@ -170,7 +170,8 @@ final class PlaybackPresentation: NSObject, AVPlayerViewControllerDelegate {
     }
 
     #if os(tvOS)
-        /// Skip and Up Next use the transport bar's native contextual actions.
+        /// Skip and Up Next's actions use the transport bar's native contextual
+        /// actions; the tile above them only shows what is next.
         private func updateContextualActions() {
             var actions: [UIAction] = []
 
@@ -180,11 +181,11 @@ final class PlaybackPresentation: NSObject, AVPlayerViewControllerDelegate {
                         self?.driver.skip(to: skipPrompt.targetSeconds)
                     }
                 )
-            } else if let upNext = playback.upNext {
-                // Static titles: the buttons truncate long text, and
-                // rebuilding them every countdown second would move focus.
+            } else if playback.upNext != nil {
+                // Static titles: rebuilding the buttons every countdown second
+                // would move focus. The tile counts down instead.
                 actions.append(
-                    UIAction(title: "Up Next: \(upNext.headline)", image: UIImage(systemName: "play.fill")) { [weak self] _ in
+                    UIAction(title: "Play Now", image: UIImage(systemName: "play.fill")) { [weak self] _ in
                         self?.driver.playUpNext()
                     }
                 )
@@ -216,10 +217,34 @@ final class PlaybackPresentation: NSObject, AVPlayerViewControllerDelegate {
     }
 }
 
-private struct PlayerStatusView: View {
+private struct PlayerContentOverlay: View {
     let playback: PlaybackModel
 
     var body: some View {
+        status
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            #if os(tvOS)
+                .overlay(alignment: .bottomTrailing) {
+                    if let upNext = playback.upNext {
+                        UpNextTile(media: upNext, playback: playback) {
+                            if let overview = upNext.overview {
+                                Text(overview)
+                                .font(.footnote)
+                                .foregroundStyle(.white.opacity(0.75))
+                                .lineLimit(2)
+                            }
+                        }
+                        // Above the contextual actions.
+                        .padding(.bottom, 120)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                    }
+                }
+                .animation(.easeInOut(duration: 0.25), value: playback.upNext)
+            #endif
+    }
+
+    @ViewBuilder
+    private var status: some View {
         switch playback.state {
         case .loading:
             StatusRow(text: "Starting playback...")
@@ -231,8 +256,137 @@ private struct PlayerStatusView: View {
                 .padding(20)
                 .background(.ultraThinMaterial, in: .rect(cornerRadius: 16))
         case .ready:
-            EmptyView()
+            Color.clear
         }
+    }
+}
+
+/// What plays next, built from the item's own artwork and metadata: its still
+/// or backdrop, title art, episode line, ratings, resume progress, and the
+/// countdown. `footer` holds what differs per platform: the buttons on iOS,
+/// the overview on tvOS, where the buttons are contextual actions.
+private struct UpNextTile<Footer: View>: View {
+    let media: CurrentMedia
+    let playback: PlaybackModel
+    @ViewBuilder let footer: Footer
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.upNextSpacing) {
+            HStack(alignment: .top) {
+                Text("Up Next")
+                    .font(Theme.badgeFont)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(.black.opacity(0.55), in: .capsule)
+
+                Spacer(minLength: 0)
+
+                if let seconds = playback.upNextCountdown, let progress = playback.upNextCountdownProgress {
+                    CountdownRing(seconds: seconds, progress: progress)
+                }
+            }
+
+            Spacer(minLength: 0)
+            titleArt
+
+            if let episodeLine = media.episodeLine {
+                Text(episodeLine)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+            }
+
+            MediaMetadataLine(media: media)
+                .font(.footnote.weight(.medium))
+                .lineLimit(1)
+
+            if let progress = media.progress, let remainingLabel = media.remainingLabel {
+                ResumeProgressRow(progress: progress, remainingLabel: remainingLabel)
+                    .font(.footnote.weight(.medium))
+            }
+
+            footer
+        }
+        .foregroundStyle(.white)
+        .padding(Theme.upNextPadding)
+        .frame(width: Theme.upNextTileWidth, alignment: .leading)
+        // Its own height, not the screen's, and taller if the text needs it.
+        .frame(minHeight: Theme.upNextTileHeight, idealHeight: Theme.upNextTileHeight)
+        .fixedSize(horizontal: false, vertical: true)
+        .background { artwork }
+        .clipShape(.rect(cornerRadius: Theme.upNextCornerRadius))
+        .overlay {
+            RoundedRectangle(cornerRadius: Theme.upNextCornerRadius).stroke(.white.opacity(0.15))
+        }
+        .shadow(color: .black.opacity(0.4), radius: 16, y: 6)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Up Next: \(media.headline)")
+    }
+
+    private var artwork: some View {
+        ZStack {
+            Theme.surface
+
+            if let url = media.landscapeArtworkURL {
+                ArtworkImage(url: url, contentMode: .fill)
+            }
+
+            // Keeps the title and metadata readable over any artwork.
+            LinearGradient(
+                stops: [.init(color: .clear, location: 0.2), .init(color: .black.opacity(0.9), location: 0.8)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var titleArt: some View {
+        if let logoURL = media.logoURL {
+            ArtworkImage(url: logoURL, contentMode: .fit) {
+                headline
+            }
+            // A fixed-height box, so the tile does not shift when the logo
+            // finishes loading.
+            .frame(maxWidth: Theme.upNextTileWidth * 0.6, alignment: .bottomLeading)
+            .frame(height: Theme.upNextLogoHeight, alignment: .bottomLeading)
+            .accessibilityLabel(media.headline)
+        } else {
+            headline
+        }
+    }
+
+    private var headline: some View {
+        Text(media.headline)
+            .font(.title3.bold())
+            .lineLimit(2)
+    }
+}
+
+/// The seconds until the next item starts, with a coral ring that drains.
+private struct CountdownRing: View {
+    let seconds: Int
+    let progress: Double
+
+    var body: some View {
+        Text(seconds, format: .number)
+            .font(.system(size: Theme.upNextRingSize * 0.4, weight: .semibold))
+            .monospacedDigit()
+            .contentTransition(.numericText(countsDown: true))
+            .animation(.snappy, value: seconds)
+            .frame(width: Theme.upNextRingSize, height: Theme.upNextRingSize)
+            .background(.black.opacity(0.55), in: .circle)
+            .overlay {
+                Circle()
+                    .stroke(.white.opacity(0.25), lineWidth: Theme.upNextRingSize * 0.08)
+                Circle()
+                    .trim(from: 0, to: progress)
+                    .stroke(Color.accentColor, style: StrokeStyle(lineWidth: Theme.upNextRingSize * 0.08, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    // One tick per second, so the ring moves continuously.
+                    .animation(.linear(duration: 1), value: progress)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Starts in \(seconds) seconds")
     }
 }
 
@@ -258,10 +412,25 @@ private struct PlayerStatusView: View {
                 }
 
                 if let upNext = playback.upNext {
-                    UpNextCard(media: upNext, countdown: playback.upNextCountdown, isInCredits: playback.isInCredits) {
-                        driver.playUpNext()
-                    } watchCredits: {
-                        playback.watchCredits()
+                    UpNextTile(media: upNext, playback: playback) {
+                        HStack(spacing: 10) {
+                            Button {
+                                driver.playUpNext()
+                            } label: {
+                                Label("Play Now", systemImage: "play.fill")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+
+                            if playback.isInCredits {
+                                Button("Watch Credits") {
+                                    playback.watchCredits()
+                                }
+                                .buttonStyle(.bordered)
+                                .tint(.white)
+                            }
+                        }
+                        .padding(.top, 4)
                     }
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
@@ -269,64 +438,6 @@ private struct PlayerStatusView: View {
             .foregroundStyle(.white)
             .animation(.easeInOut(duration: 0.25), value: playback.skipPrompt)
             .animation(.easeInOut(duration: 0.25), value: playback.upNext)
-        }
-    }
-
-    private struct UpNextCard: View {
-        let media: CurrentMedia
-        let countdown: Int?
-        let isInCredits: Bool
-        let playNow: () -> Void
-        let watchCredits: () -> Void
-
-        var body: some View {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 12) {
-                    if let thumbnailURL = media.thumbnailURL {
-                        ArtworkImage(url: thumbnailURL, contentMode: .fill) { Theme.surface }
-                            .frame(width: 112, height: 63)
-                            .background(Theme.surface)
-                            .clipShape(.rect(cornerRadius: 8))
-                    }
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Up Next")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.7))
-                        Text(media.headline)
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1)
-
-                        if let episodeLine = media.episodeLine {
-                            Text(episodeLine)
-                                .font(.caption)
-                                .foregroundStyle(.white.opacity(0.7))
-                                .lineLimit(1)
-                        }
-                    }
-                }
-
-                HStack(spacing: 10) {
-                    Button(action: playNow) {
-                        Label(countdown.map { "Play in \($0)s" } ?? "Play Now", systemImage: "play.fill")
-                            .monospacedDigit()
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-
-                    if isInCredits {
-                        Button("Watch Credits", action: watchCredits)
-                            .buttonStyle(.bordered)
-                            .tint(.white)
-                    }
-                }
-                .controlSize(.regular)
-            }
-            .padding(14)
-            .frame(width: 340)
-            .background(.ultraThinMaterial, in: .rect(cornerRadius: 18))
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Up Next: \(media.headline)")
         }
     }
 #endif

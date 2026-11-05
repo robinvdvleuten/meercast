@@ -204,8 +204,11 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         model.playerTick(position: 60, duration: 100)
         #expect(model.upNext == nil)
 
+        #expect(model.upNextCountdownProgress == nil)
+
         model.playerTick(position: 75, duration: 100)
         #expect(model.upNext?.itemId == "next")
+        #expect(model.upNextCountdownProgress == 25.0 / 30)
     }
 
     @Test func prefetchesTheUpNextSourceAndAutoplaysOnNaturalEnd() async throws {
@@ -375,6 +378,7 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         #expect(model.isInCredits)
         #expect(model.upNext?.itemId == "next")
         #expect(model.upNextCountdown == 9)
+        #expect(model.upNextCountdownProgress == 0.9)
 
         model.playerTick(position: 100.5, duration: 101)
 
