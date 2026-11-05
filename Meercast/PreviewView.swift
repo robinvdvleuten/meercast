@@ -82,8 +82,14 @@ struct PreviewView: View {
                 details
                     .frame(maxWidth: Theme.heroColumnWidth, alignment: .leading)
                     .padding(.horizontal, Theme.heroInset)
-                    .padding(.top, Theme.headerHeight)
                     .padding(.bottom, Theme.heroInset)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    #if os(tvOS)
+                        // The buttons sit far left of the avatar; a full-width
+                        // focus section lets "down" from the avatar reach them.
+                        .focusSection()
+                    #endif
+                    .padding(.top, Theme.headerHeight)
                     .frame(maxWidth: .infinity, minHeight: geometry.size.height, alignment: .bottomLeading)
             }
             .scrollBounceBehavior(.basedOnSize)
