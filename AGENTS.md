@@ -210,7 +210,7 @@ Tests live in `MeercastKit/Tests/MeercastKitTests` and use Swift Testing (`@Suit
 - Format: `swift format -i -r Meercast MeercastKit`
 - Build: `xcodebuild build -project Meercast.xcodeproj -scheme Meercast -destination 'generic/platform=iOS Simulator'` (or `tvOS Simulator`)
 - Run: open `Meercast.xcodeproj` in Xcode and run the `Meercast` scheme on an iPhone, iPad, or Apple TV destination.
-- TestFlight: raise `CURRENT_PROJECT_VERSION` in `project.yml` (App Store Connect rejects a build number it has seen; `MARKETING_VERSION` matches the App Store Connect version), regenerate, then in Xcode choose "Any tvOS Device" (or "Any iOS Device"), Product › Archive, and Distribute App › TestFlight & App Store. Signing needs an Apple account for team `2QECHVMRS3` in Xcode › Settings › Accounts.
+- TestFlight: raise `CURRENT_PROJECT_VERSION` in `project.yml` (App Store Connect rejects a build number it has seen; `MARKETING_VERSION` matches the App Store Connect version), regenerate, then in Xcode choose "Any tvOS Device" (or "Any iOS Device"), Product › Archive, and Distribute App › TestFlight & App Store. Signing needs an Apple account for team `2QECHVMRS3` in Xcode › Settings › Accounts. Archiving signs with a development profile first, which fails for tvOS while the team has no registered Apple TV ("Your team has no devices"). Then archive with `CODE_SIGNING_ALLOWED=NO` and let `xcodebuild -exportArchive -allowProvisioningUpdates` sign it for distribution and upload it.
 
 ## Editing Guidance
 
