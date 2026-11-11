@@ -144,7 +144,12 @@ struct SetupView: View {
 
             if setup.canEditServer {
                 recentServers
-                discoveredServers
+
+                // Without the multicast entitlement the search cannot even be
+                // sent; offering it would only ever say "nothing found".
+                if setup.isDiscoveryAvailable {
+                    discoveredServers
+                }
             }
         }
     }

@@ -32,6 +32,9 @@ public final class ServerSetupModel {
     public private(set) var quickConnectExpiresAt: Date?
     public private(set) var discoveredServers: [DiscoveredServer] = []
     public private(set) var isDiscovering = false
+    /// `false` once a search could not even be sent (typically a missing
+    /// multicast entitlement); setup then leaves the network section out.
+    public private(set) var isDiscoveryAvailable = true
     public private(set) var message: String?
 
     public var canEditServer: Bool {
@@ -41,7 +44,7 @@ public final class ServerSetupModel {
     @ObservationIgnored private let sessions: SessionModel
     @ObservationIgnored private let pollInterval: Duration
     @ObservationIgnored private let pollTimeout: Duration
-    @ObservationIgnored private let discover: @Sendable () async -> [DiscoveredServer]
+    @ObservationIgnored private let discover: @Sendable () async -> DiscoveryResult
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var hasReconnectedSavedServer = false
 
@@ -49,7 +52,7 @@ public final class ServerSetupModel {
         sessions: SessionModel,
         pollInterval: Duration = .seconds(2),
         pollTimeout: Duration = .seconds(5 * 60),
-        discover: @escaping @Sendable () async -> [DiscoveredServer] = { await ServerDiscovery.discover() }
+        discover: @escaping @Sendable () async -> DiscoveryResult = { await ServerDiscovery.discover() }
     ) {
         self.sessions = sessions
         self.pollInterval = pollInterval
@@ -65,7 +68,11 @@ public final class ServerSetupModel {
         }
 
         isDiscovering = true
-        discoveredServers = await discover()
+
+        let result = await discover()
+
+        discoveredServers = result.servers
+        isDiscoveryAvailable = result.isAvailable
         isDiscovering = false
     }
 

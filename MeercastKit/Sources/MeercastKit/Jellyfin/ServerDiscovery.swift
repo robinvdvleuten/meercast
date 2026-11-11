@@ -13,27 +13,43 @@ public struct DiscoveredServer: Hashable, Identifiable, Sendable {
     }
 }
 
+/// What a discovery run found, told apart from not being able to look.
+public struct DiscoveryResult: Equatable, Sendable {
+    public var servers: [DiscoveredServer]
+    /// `false` when the broadcast could not be sent at all (no multicast
+    /// entitlement, no network), so there is nothing to search for; `true`
+    /// with no servers means the network was asked and nobody answered.
+    public var isAvailable: Bool
+
+    public init(servers: [DiscoveredServer] = [], isAvailable: Bool = true) {
+        self.servers = servers
+        self.isAvailable = isAvailable
+    }
+
+    static let unavailable = DiscoveryResult(isAvailable: false)
+}
+
 /// Jellyfin's local server discovery: a UDP broadcast of
 /// "who is JellyfinServer?" to port 7359, answered by each server with a
 /// JSON `ServerDiscoveryInfo`.
 ///
 /// On iOS and tvOS devices, sending broadcasts requires the
 /// `com.apple.developer.networking.multicast` entitlement. Without it (or
-/// without a usable network) the send fails and discovery returns no
-/// servers; manual entry still works.
+/// without a usable network) every send fails and discovery reports itself
+/// unavailable (`DiscoveryResult.isAvailable`); manual entry still works.
 public enum ServerDiscovery {
     static let message = "who is JellyfinServer?"
     static let port: UInt16 = 7359
 
     /// Broadcasts once and collects answers for `duration`, de-duplicated by
     /// server id, in the order they arrive.
-    public static func discover(duration: Duration = .seconds(2), maxServers: Int = 15) async -> [DiscoveredServer] {
+    public static func discover(duration: Duration = .seconds(2), maxServers: Int = 15) async -> DiscoveryResult {
         await discover(hosts: broadcastAddresses(), port: port, duration: duration, maxServers: maxServers)
     }
 
     /// `hosts` are in network byte order; tests point them at a loopback
     /// responder.
-    static func discover(hosts: [in_addr_t], port: UInt16, duration: Duration, maxServers: Int) async -> [DiscoveredServer] {
+    static func discover(hosts: [in_addr_t], port: UInt16, duration: Duration, maxServers: Int) async -> DiscoveryResult {
         await Task.detached(priority: .userInitiated) {
             broadcast(hosts: hosts, port: port, duration: duration, maxServers: maxServers)
         }.value
@@ -100,12 +116,12 @@ public enum ServerDiscovery {
         return DiscoveredServer(id: id, name: info.name.flatMap { $0.isEmpty ? nil : $0 } ?? address, address: address)
     }
 
-    private static func broadcast(hosts: [in_addr_t], port: UInt16, duration: Duration, maxServers: Int) -> [DiscoveredServer] {
+    private static func broadcast(hosts: [in_addr_t], port: UInt16, duration: Duration, maxServers: Int) -> DiscoveryResult {
         let socketHandle = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
 
         guard socketHandle >= 0 else {
             Log.warn("discovery.socket_failed", ["errno": errno])
-            return []
+            return .unavailable
         }
 
         defer { close(socketHandle) }
@@ -135,7 +151,7 @@ public enum ServerDiscovery {
         guard sentCount > 0 else {
             // Typically a missing multicast entitlement or no network.
             Log.warn("discovery.broadcast_failed", ["errno": errno])
-            return []
+            return .unavailable
         }
 
         let deadline = ContinuousClock.now + duration
@@ -156,6 +172,6 @@ public enum ServerDiscovery {
 
         Log.info("discovery.finished", ["addressCount": hosts.count, "sentCount": sentCount, "serverCount": servers.count])
 
-        return servers
+        return DiscoveryResult(servers: servers)
     }
 }

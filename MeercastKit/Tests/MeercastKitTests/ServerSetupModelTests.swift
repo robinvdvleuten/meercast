@@ -271,12 +271,33 @@ import Testing
 
     @Test func publishesDiscoveredServers() async {
         let server = DiscoveredServer(id: "server-1", name: "Living room", address: "http://192.0.2.10:8096")
-        let model = ServerSetupModel(sessions: fixture.sessions()) { [server] }
+        let model = ServerSetupModel(sessions: fixture.sessions()) { DiscoveryResult(servers: [server]) }
 
         await model.discoverServers()
 
         #expect(model.discoveredServers == [server])
+        #expect(model.isDiscoveryAvailable)
         #expect(!model.isDiscovering)
+    }
+
+    @Test func hidesNetworkDiscoveryWhenSearchingIsUnavailable() async {
+        let model = ServerSetupModel(sessions: fixture.sessions()) { .unavailable }
+
+        #expect(model.isDiscoveryAvailable)
+
+        await model.discoverServers()
+
+        #expect(!model.isDiscoveryAvailable)
+        #expect(model.discoveredServers.isEmpty)
+    }
+
+    @Test func findingNothingKeepsDiscoveryAvailable() async {
+        let model = ServerSetupModel(sessions: fixture.sessions()) { DiscoveryResult() }
+
+        await model.discoverServers()
+
+        #expect(model.isDiscoveryAvailable)
+        #expect(model.discoveredServers.isEmpty)
     }
 
     @Test func reconnectingToTheSavedServerKeepsSavedUsers() async {
