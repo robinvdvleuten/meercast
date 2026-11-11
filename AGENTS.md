@@ -49,4 +49,4 @@ Lint, format and test commands are under Enforced by tooling.
 - Put logic in `MeercastKit` and keep the app target to views and AVFoundation glue.
 - Use platform conditionals (`#if os(tvOS)` / `#if os(iOS)`) only where the platforms genuinely differ (input, player chrome, keyboard), not for layout tweaks the system already adapts.
 - If you add a source file to `MeercastKit`, add its tests in `MeercastKitTests`.
-- Commit messages follow Conventional Commits (e.g. `feat:`, `fix:`, `chore:`, `test:`, `docs:`, `refactor:`), but must not include a scope: use `type: description`, never `type(scope): description`.
+- Commit messages are `type: description` (Conventional Commits, never a scope); `scripts/check-commit-message.sh` enforces it.

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Rejects commit messages whose subject is not 'type: description'.
+subject=$(head -n 1 "$1")
+exec "$(dirname "$0")/../scripts/check-commit-message.sh" "$subject"
