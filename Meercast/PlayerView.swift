@@ -413,7 +413,13 @@ private struct UpNextTile<Footer: View>: View {
                 Spacer(minLength: 0)
 
                 if let seconds = playback.upNextCountdown, let progress = playback.upNextCountdownProgress {
-                    CountdownRing(seconds: seconds, progress: progress)
+                    CountdownRing(seconds: seconds, progress: progress, size: Theme.upNextRingSize, style: .scrim) {
+                        Text(seconds, format: .number)
+                            .font(.system(size: Theme.upNextRingSize * 0.4, weight: .semibold))
+                            .monospacedDigit()
+                            .numericTextTransition(countsDown: true)
+                            .animation(.motionQuick, value: seconds)
+                    }
                 }
             }
 
@@ -493,31 +499,132 @@ private struct UpNextTile<Footer: View>: View {
     }
 }
 
-/// The seconds until the next item starts, with a coral ring that drains.
-private struct CountdownRing: View {
-    let seconds: Int
-    let progress: Double
+/// What plays next as one row: a thumbnail, the title, and the countdown
+/// with a play glyph. It covers little of the picture, for the final seconds
+/// of an item without credits, when what is on screen is still the item.
+struct UpNextCompactCard: View {
+    let media: CurrentMedia
+    let playback: PlaybackModel
 
     var body: some View {
-        Text(seconds, format: .number)
-            .font(.system(size: Theme.upNextRingSize * 0.4, weight: .semibold))
-            .monospacedDigit()
-            .numericTextTransition(countsDown: true)
-            .animation(.motionQuick, value: seconds)
-            .frame(width: Theme.upNextRingSize, height: Theme.upNextRingSize)
-            .background(.black.opacity(0.55), in: .circle)
+        MaxWidthLayout(maxWidth: Theme.upNextCompactMaxWidth) {
+            HStack(spacing: Theme.upNextCompactSpacing) {
+                thumbnail
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Up Next")
+                        .font(Theme.badgeFont)
+                        .foregroundStyle(.white.opacity(0.7))
+
+                    Text(media.headline)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                }
+
+                // The play glyph is the card's call to action, so it shows
+                // even when the time left, and so the countdown, is unknown.
+                CountdownRing(
+                    seconds: playback.upNextCountdown,
+                    progress: playback.upNextCountdownProgress,
+                    size: Theme.upNextCompactRingSize,
+                    style: .accent
+                ) {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: Theme.upNextCompactRingSize * 0.36, weight: .semibold))
+                }
+                // As tall as the thumbnail, so the ring sits as far from
+                // the capsule's end as the thumbnail does from its start.
+                .frame(width: Theme.upNextCompactThumbnailHeight, height: Theme.upNextCompactThumbnailHeight)
+            }
+            .padding(Theme.upNextCompactPadding)
+        }
+        .foregroundStyle(.white)
+        .background(.ultraThinMaterial, in: .capsule)
+        .overlay {
+            Capsule().stroke(.white.opacity(0.15))
+        }
+        .shadow(color: .black.opacity(0.4), radius: 12, y: 4)
+    }
+
+    private var thumbnail: some View {
+        ZStack {
+            Theme.surface
+
+            if let url = media.landscapeArtworkURL {
+                ArtworkImage(url: url, contentMode: .fill)
+            }
+        }
+        .frame(width: Theme.upNextCompactThumbnailHeight * 16 / 9, height: Theme.upNextCompactThumbnailHeight)
+        .clipShape(.capsule)
+    }
+}
+
+/// Sizes its content to fit, up to `maxWidth`. The iOS actions are measured
+/// at their ideal size, where `frame(maxWidth:)` would not stop a long title.
+private struct MaxWidthLayout: Layout {
+    let maxWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = min(proposal.width ?? .infinity, maxWidth)
+
+        return subviews.first?.sizeThatFits(ProposedViewSize(width: width, height: proposal.height)) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
+/// `content` in a circle, ringed by an arc that drains as the next item
+/// nears, when the time left is known: the number on the tile, a play glyph
+/// on the compact card.
+private struct CountdownRing<Content: View>: View {
+    enum Style {
+        /// A dark circle with a coral arc, over artwork.
+        case scrim
+        /// A coral circle with a white arc, as a call to action.
+        case accent
+    }
+
+    let seconds: Int?
+    let progress: Double?
+    let size: CGFloat
+    let style: Style
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        content
+            .frame(width: size, height: size)
+            .background(fill, in: .circle)
             .overlay {
-                Circle()
-                    .stroke(.white.opacity(0.25), lineWidth: Theme.upNextRingSize * 0.08)
-                Circle()
-                    .trim(from: 0, to: progress)
-                    .stroke(Color.accentColor, style: StrokeStyle(lineWidth: Theme.upNextRingSize * 0.08, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                    // One tick per second, so the ring moves continuously.
-                    .animation(.linear(duration: 1), value: progress)
+                if let progress {
+                    Circle()
+                        .stroke(.white.opacity(0.25), lineWidth: size * 0.08)
+                    Circle()
+                        .trim(from: 0, to: progress)
+                        .stroke(arc, style: StrokeStyle(lineWidth: size * 0.08, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        // One tick per second, so the ring moves continuously.
+                        .animation(.linear(duration: 1), value: progress)
+                }
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Starts in \(seconds) seconds")
+            .accessibilityLabel(seconds.map { Text("Starts in \($0) seconds") } ?? Text(verbatim: ""))
+            .accessibilityHidden(seconds == nil)
+    }
+
+    private var fill: Color {
+        switch style {
+        case .scrim: .black.opacity(0.55)
+        case .accent: .accentColor
+        }
+    }
+
+    private var arc: Color {
+        switch style {
+        case .scrim: .accentColor
+        case .accent: .white
+        }
     }
 }
 
@@ -558,7 +665,9 @@ private struct CountdownRing: View {
                     .transition(.opacity)
                 }
 
-                if let upNext = playback.upNext {
+                // The large tile only over the credits: before them, the
+                // picture is still the item, so Up Next stays one compact row.
+                if let upNext = playback.upNext, playback.isInCredits {
                     UpNextTile(media: upNext, playback: playback) {
                         HStack(spacing: 10) {
                             Button {
@@ -569,16 +678,25 @@ private struct CountdownRing: View {
                             }
                             .buttonStyle(.borderedProminent)
 
-                            if playback.isInCredits {
-                                Button("Watch Credits") {
-                                    playback.watchCredits()
-                                }
-                                .buttonStyle(.bordered)
-                                .tint(.white)
+                            Button("Watch Credits") {
+                                playback.watchCredits()
                             }
+                            .buttonStyle(.bordered)
+                            .tint(.white)
                         }
                         .padding(.top, 4)
                     }
+                    .transition(.motionMove(edge: .trailing, motion))
+                } else if let upNext = playback.upNext {
+                    Button {
+                        driver.playUpNext()
+                    } label: {
+                        UpNextCompactCard(media: upNext, playback: playback)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Up Next: \(upNext.headline)")
+                    .accessibilityValue(playback.upNextCountdown.map { Text("Starts in \($0) seconds") } ?? Text(verbatim: ""))
+                    .accessibilityHint("Play Now")
                     .transition(.motionMove(edge: .trailing, motion))
                 }
 
@@ -591,6 +709,7 @@ private struct CountdownRing: View {
             .foregroundStyle(.white)
             .animation(.motionQuick, value: playback.skipPrompt)
             .animation(.motionQuick, value: playback.upNext)
+            .animation(.motionQuick, value: playback.isInCredits)
             .animation(.motionQuick, value: trackButton.isVisible)
         }
     }

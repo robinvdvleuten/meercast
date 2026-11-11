@@ -41,6 +41,11 @@ enum Theme {
         static let upNextSpacing: CGFloat = 12
         static let upNextCornerRadius: CGFloat = 24
         static let upNextRingSize: CGFloat = 72
+        static let upNextCompactThumbnailHeight: CGFloat = 72
+        static let upNextCompactPadding: CGFloat = 12
+        static let upNextCompactSpacing: CGFloat = 20
+        static let upNextCompactRingSize: CGFloat = 56
+        static let upNextCompactMaxWidth: CGFloat = 620
     #else
         static let contentMaxWidth: CGFloat = 560
         static let heroColumnWidth: CGFloat = 520
@@ -69,6 +74,12 @@ enum Theme {
         static let upNextSpacing: CGFloat = 6
         static let upNextCornerRadius: CGFloat = 18
         static let upNextRingSize: CGFloat = 34
+        // 56 pt high, and narrow enough for an iPhone in portrait.
+        static let upNextCompactThumbnailHeight: CGFloat = 44
+        static let upNextCompactPadding: CGFloat = 6
+        static let upNextCompactSpacing: CGFloat = 12
+        static let upNextCompactRingSize: CGFloat = 34
+        static let upNextCompactMaxWidth: CGFloat = 320
     #endif
 }
 
