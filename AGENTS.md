@@ -32,6 +32,7 @@ The contracts live in `docs/`. Read the doc that owns the area before changing i
 - [docs/logging.md](docs/logging.md): event names, redaction, English-only logs. Read before adding a log line or an error type.
 - [docs/testing.md](docs/testing.md): `MockJellyfin`, fixtures, timing. Read before writing tests.
 - [docs/release.md](docs/release.md): the TestFlight workflow, build numbers, signing. Read before releasing or changing `.github/workflows/testflight.yml`.
+- [CODING_STANDARDS.md](CODING_STANDARDS.md): the judgement rules applied to a diff. Read when reviewing a diff.
 
 ## Commands
 
