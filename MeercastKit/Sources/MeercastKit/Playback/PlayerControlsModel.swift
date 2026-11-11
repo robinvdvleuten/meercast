@@ -21,8 +21,8 @@ public final class PlayerControlsModel {
     /// playback shows the controls regardless (`isVisible`).
     public private(set) var isShown = true
     /// When the controls hide on their own. Only set while they can hide:
-    /// shown, playing and not scrubbing. Resuming playback or ending a scrub
-    /// starts a full `autoHideDelay`.
+    /// shown, playing, not scrubbing and not held. Resuming playback, ending a
+    /// scrub or releasing a hold starts a full `autoHideDelay`.
     public private(set) var hideDeadline: ContinuousClock.Instant?
     /// Where a scrub would seek to; `nil` when not scrubbing.
     public private(set) var scrubPosition: Double?
@@ -32,6 +32,8 @@ public final class PlayerControlsModel {
     private let autoHideDelay: Duration
     /// As last told by `playingChanged`.
     @ObservationIgnored private var isPlaying = false
+    /// As last told by `heldChanged`.
+    @ObservationIgnored private var isHeld = false
     /// The item's duration while scrubbing.
     @ObservationIgnored private var scrubDuration = 0.0
     @ObservationIgnored private var lastStep: (forward: Bool, at: ContinuousClock.Instant, count: Int)?
@@ -60,6 +62,20 @@ public final class PlayerControlsModel {
         }
 
         self.isPlaying = isPlaying
+
+        if isShown {
+            armHide(at: now)
+        }
+    }
+
+    /// Something on the controls must not vanish under the user, such as an
+    /// open menu: no countdown while held, a full one once released.
+    public func heldChanged(_ isHeld: Bool, at now: ContinuousClock.Instant) {
+        guard isHeld != self.isHeld else {
+            return
+        }
+
+        self.isHeld = isHeld
 
         if isShown {
             armHide(at: now)
@@ -98,7 +114,7 @@ public final class PlayerControlsModel {
 
     /// A full delay while the controls can hide, none while they cannot.
     private func armHide(at now: ContinuousClock.Instant) {
-        hideDeadline = isPlaying && !isScrubbing ? now + autoHideDelay : nil
+        hideDeadline = isPlaying && !isScrubbing && !isHeld ? now + autoHideDelay : nil
     }
 
     // MARK: Scrubbing

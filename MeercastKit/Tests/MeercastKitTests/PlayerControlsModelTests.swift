@@ -142,6 +142,32 @@ struct PlayerControlsModelTests {
         #expect(controls.hideDeadline == at(14_000))
     }
 
+    @Test func holdingStopsTheCountdownAndReleasingStartsAFullOne() {
+        let controls = playing()
+
+        controls.heldChanged(true, at: at(1_000))
+        #expect(controls.hideDeadline == nil)
+
+        controls.reveal(at: at(2_000))
+        #expect(controls.hideDeadline == nil)
+
+        controls.heldChanged(false, at: at(30_000))
+        #expect(controls.hideDeadline == at(35_000))
+    }
+
+    @Test func menuStillHidesHeldControls() {
+        let controls = playing()
+
+        controls.heldChanged(true, at: at(0))
+
+        let closes = controls.menuPressed(isFailed: false, at: at(0))
+        #expect(!closes)
+        #expect(!controls.isShown)
+
+        controls.heldChanged(false, at: at(1_000))
+        #expect(controls.hideDeadline == nil)
+    }
+
     // MARK: Scrubbing
 
     @Test func stepsMoveThePendingPositionWithoutCommitting() {

@@ -632,6 +632,8 @@ enum PlayerFocus: Hashable {
     case upNext
     case playNow
     case watchCredits
+    /// The Audio and Subtitles menu under the transport bar.
+    case tracks
 }
 
 extension View {
@@ -653,29 +655,7 @@ extension View {
 
         var body: some View {
             Menu {
-                if source.audioTracks.count > 1 {
-                    Section("Audio") {
-                        ForEach(source.audioTracks, id: \.index) { track in
-                            choice(track.title, isSelected: track.index == source.selectedAudioIndex) {
-                                driver.selectAudioTrack(track.index)
-                            }
-                        }
-                    }
-                }
-
-                if !source.subtitleTracks.isEmpty {
-                    Section("Subtitles") {
-                        choice(String(localized: "Off"), isSelected: source.selectedSubtitleIndex == nil) {
-                            driver.selectSubtitleTrack(nil)
-                        }
-
-                        ForEach(source.subtitleTracks, id: \.index) { track in
-                            choice(track.title, isSelected: track.index == source.selectedSubtitleIndex) {
-                                driver.selectSubtitleTrack(track.index)
-                            }
-                        }
-                    }
-                }
+                TrackMenuSections(source: source, driver: driver)
             } label: {
                 Image(systemName: "text.bubble")
                     .font(.headline)
@@ -684,12 +664,46 @@ extension View {
                     .accessibilityLabel("Audio and Subtitles")
             }
         }
-
-        /// A toggle gets the menu's native checkmark and, unlike an inline
-        /// picker, keeps its section's header. Choosing the current track
-        /// again does nothing in the model.
-        private func choice(_ title: String, isSelected: Bool, select: @escaping () -> Void) -> some View {
-            Toggle(title, isOn: Binding(get: { isSelected }, set: { _ in select() }))
-        }
     }
 #endif
+
+/// The Audio and Subtitles menu's content, shared by the iOS track button and
+/// the tvOS transport row: an Audio section when there is a choice, and
+/// Subtitles with Off, each with the current track checked.
+struct TrackMenuSections: View {
+    let source: PlaybackSource
+    let driver: PlayerDriver
+
+    var body: some View {
+        if source.audioTracks.count > 1 {
+            Section("Audio") {
+                ForEach(source.audioTracks, id: \.index) { track in
+                    choice(track.title, isSelected: track.index == source.selectedAudioIndex) {
+                        driver.selectAudioTrack(track.index)
+                    }
+                }
+            }
+        }
+
+        if !source.subtitleTracks.isEmpty {
+            Section("Subtitles") {
+                choice(String(localized: "Off"), isSelected: source.selectedSubtitleIndex == nil) {
+                    driver.selectSubtitleTrack(nil)
+                }
+
+                ForEach(source.subtitleTracks, id: \.index) { track in
+                    choice(track.title, isSelected: track.index == source.selectedSubtitleIndex) {
+                        driver.selectSubtitleTrack(track.index)
+                    }
+                }
+            }
+        }
+    }
+
+    /// A toggle gets the menu's native checkmark and, unlike an inline
+    /// picker, keeps its section's header. Choosing the current track
+    /// again does nothing in the model.
+    private func choice(_ title: String, isSelected: Bool, select: @escaping () -> Void) -> some View {
+        Toggle(title, isOn: Binding(get: { isSelected }, set: { _ in select() }))
+    }
+}

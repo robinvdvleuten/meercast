@@ -320,6 +320,9 @@
         let transportFocusChanged: (Bool) -> Void
 
         @FocusState private var focus: PlayerFocus?
+        /// Focus left the Audio and Subtitles control for its menu, which is
+        /// outside these views. Only for focus and the remote, never the model.
+        @State private var isTrackMenuOpen = false
 
         private var isFailed: Bool {
             if case .failed = playback.state { true } else { false }
@@ -333,6 +336,10 @@
         /// not under "Starting playback..." or between items.
         private var barVisible: Bool {
             controlsVisible && playback.source != nil
+        }
+
+        private var showsTrackMenu: Bool {
+            barVisible && playback.source?.offersTrackChoice == true
         }
 
         /// The next logical action: Try Again, then Skip, then Up Next, else
@@ -370,6 +377,22 @@
                     @unknown default: break
                     }
                 }
+
+                if showsTrackMenu, let source = playback.source {
+                    HStack {
+                        Menu {
+                            TrackMenuSections(source: source, driver: driver)
+                        } label: {
+                            ActionLabel(title: "Audio and Subtitles", systemImage: "text.bubble")
+                        }
+                        .menuStyle(.button)
+                        .secondaryActionStyle()
+                        .focused($focus, equals: .tracks)
+
+                        Spacer(minLength: 0)
+                    }
+                    .transition(.opacity)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay {
@@ -388,16 +411,33 @@
                     focus = preferred
                 }
             }
-            .onChange(of: focus, initial: true) { _, focus in
-                transportFocusChanged(focus == .transport)
+            .onChange(of: focus, initial: true) { old, new in
+                transportFocusChanged(new == .transport)
+
+                if new == nil, old == .tracks {
+                    isTrackMenuOpen = true
+                } else if new != nil {
+                    isTrackMenuOpen = false
+                }
+
+                // The controls must not hide under the control or its menu.
+                controls.heldChanged(new == .tracks || isTrackMenuOpen, at: .now)
             }
             // A pending position belongs to the item it was picked in.
             .onChange(of: playback.media.itemId) {
                 controls.cancelScrub(at: .now)
             }
             .onChange(of: playback.source == nil) { _, isLoading in
-                if isLoading {
-                    controls.cancelScrub(at: .now)
+                guard isLoading else {
+                    return
+                }
+
+                controls.cancelScrub(at: .now)
+
+                // A track switch reloads the source, which removes the
+                // Audio and Subtitles row; the bar keeps focus meanwhile.
+                if focus == .tracks || isTrackMenuOpen {
+                    focus = .transport
                 }
             }
             .onChange(of: driver.isPlaying, initial: true) { _, isPlaying in
@@ -409,6 +449,12 @@
             .onPlayPauseCommand(perform: selectPressed)
             .onMoveCommand(perform: movePressed)
             .onExitCommand {
+                // The open menu closes itself first; never close the player
+                // from under it.
+                guard !isTrackMenuOpen else {
+                    return
+                }
+
                 if controls.menuPressed(isFailed: isFailed, at: .now) {
                     dismiss()
                 }
