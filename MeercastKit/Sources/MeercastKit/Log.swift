@@ -4,9 +4,20 @@ import os
 /// A user-facing failure whose message is safe to show as-is.
 public struct MeercastError: LocalizedError, Equatable, Sendable {
     public let message: String
+    /// The same message in English, which is what logs carry.
+    let logMessage: String
 
+    /// A message that is already resolved; it is logged as it is shown.
     public init(_ message: String) {
         self.message = message
+        logMessage = message
+    }
+
+    /// A message from the Kit's catalog, shown in the device's language and
+    /// logged in English: catalog keys are the English text.
+    init(localized resource: LocalizedStringResource) {
+        message = String(localized: String.LocalizationValue(resource.key), bundle: .module)
+        logMessage = resource.key
     }
 
     public var errorDescription: String? { message }
@@ -21,7 +32,8 @@ public struct JellyfinHTTPError: Error, Equatable, Sendable {
     public let status: Int
 }
 
-/// Turns any error into a message that is safe to show and log.
+/// Turns any error into a message that is safe to show. Logs describe errors
+/// with `Log.describe`, which stays in English.
 public func errorMessage(_ error: any Error, fallback: String? = nil) -> String {
     switch error {
     case let error as JellyfinHTTPError:
@@ -106,13 +118,19 @@ public enum Log {
         }
     }
 
-    /// What a log line says about an error: the user-facing message where
-    /// there is one, otherwise the failure's kind and code (a Keychain
-    /// status, a decoding path), never its payload.
+    /// What a log line says about an error, always in English whatever the
+    /// device's language: the failure's kind and code (an HTTP status, a
+    /// Keychain status, a decoding path, an `NSError` domain and code such as
+    /// a `URLError`'s), never its payload or the localized text shown to the
+    /// user.
     static func describe(_ error: any Error) -> String {
         switch error {
-        case is JellyfinHTTPError, is MeercastError, is NoTaggedMediaError, is URLError:
-            return errorMessage(error)
+        case let error as JellyfinHTTPError:
+            return "HTTP \(error.status)"
+        case let error as MeercastError:
+            return error.logMessage
+        case is NoTaggedMediaError:
+            return "No tagged media"
         case let error as KeychainError:
             return error.description
         case let error as DecodingError:

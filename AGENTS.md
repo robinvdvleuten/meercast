@@ -195,7 +195,7 @@ English is the only language shipped; the catalogs are groundwork, with no trans
 - User-facing text produced in `MeercastKit` (error and status messages, `SkipPrompt` titles, `CurrentMedia` labels, the `errorMessage` texts) goes through `String(localized: "…", bundle: .module)` and is listed in `MeercastKit/Sources/MeercastKit/Resources/Localizable.xcstrings` (a SwiftPM resource, `defaultLocalization: "en"`). Interpolations become `%lld` / `%@` keys. A default argument cannot reference `.module`, so resolve such fallbacks in the body.
 - App target text lives in `Meercast/Localizable.xcstrings`. SwiftUI literals (`Text`, `Button`, `Label`) are `LocalizedStringKey` already; any fixed text passed as a plain `String` must be `String(localized:)` or a `LocalizedStringKey` parameter (`ActionLabel.title`, `StatusRow.text`), and UIKit titles (`UIAction`, `UIMenu`) use `String(localized:)`. Text that is data (item titles, track names, server names) or a redacted placeholder stays verbatim.
 - `project.yml` sets `SWIFT_EMIT_LOC_STRINGS` so Xcode can extract new keys into the app catalog; hand-add keys to both catalogs in the same change otherwise.
-- Log event names and anything only logged stay English and unlocalized. `Log.describe` reuses `errorMessage`, so user-facing messages appear in logs as the device language renders them.
+- Logs are never localized: event names and details stay English whatever the device's language. Do not pass a user-facing message (`errorMessage`, a model's `message`) as a log detail; pass the error, which `Log.describe` renders in English. Throw catalog messages as `MeercastError(localized: "…")`, which shows the translation and logs the English key.
 - Tests assert English messages and run on an English host.
 
 ### Logging
@@ -204,7 +204,7 @@ Logging is console-only through `Log` (`os.Logger`, subsystem `com.meercast`).
 
 - Log structured flow events from models, async handlers, and Jellyfin/session boundaries. Do not log from SwiftUI `body`.
 - Use stable event names such as `quick_connect.started` or `play.next_media_ready`, with details as key-value pairs.
-- Errors in details are described by `Log.describe`: the user-facing message where `errorMessage` has one, otherwise the failure's kind and code (`KeychainError` status with Security's message, a `DecodingError` coding path, the `NSError` domain and code), never a payload.
+- Errors in details are described by `Log.describe`, in English: the failure's kind and code (`HTTP 401`, `KeychainError` status with Security's message, a `DecodingError` coding path, the `NSError` domain and code, which covers `URLError`), a `MeercastError`'s English text, never a payload or the localized message shown to the user.
 - `Log.format` redacts values whose keys contain token/secret/payload/uri/url and shortens id-like keys (`…Id`, `…Ids`). Never log access tokens, Quick Connect secrets, stored payloads, playback URLs, full server URLs, or full Jellyfin ids.
 - Logs are diagnostic only and must not affect behavior.
 - `Log.info` is compiled out of release builds (it fires on per-tick playback paths); `warn`/`error` always emit.

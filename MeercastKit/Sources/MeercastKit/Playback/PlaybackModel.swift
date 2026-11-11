@@ -275,7 +275,7 @@ public final class PlaybackModel {
         let hadBeenPlaying = abs(resume - source.media.resumePositionSeconds) >= Self.provenPlaybackSeconds
         let hasFallback = hadBeenPlaying || applyNextFallback(after: source)
 
-        Log.error("play.player_failed", ["hasFallback": hasFallback, "itemId": media.itemId, "message": message, "playMethod": source.playMethod.rawValue])
+        Log.error("play.player_failed", ["hasFallback": hasFallback, "itemId": media.itemId, "playMethod": source.playMethod.rawValue])
         endReport(endedNaturally: false, failed: true)
         carryPosition(resume)
 

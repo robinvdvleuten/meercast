@@ -222,7 +222,7 @@ public actor JellyfinClient {
         )
 
         guard let source = selectPlaybackSource(media, info.mediaSources ?? [], options, playSessionId: info.playSessionId) else {
-            throw MeercastError(String(localized: "Unable to start playback.", bundle: .module))
+            throw MeercastError(localized: "Unable to start playback.")
         }
 
         return source
@@ -485,7 +485,7 @@ public actor JellyfinClient {
 
     private nonisolated func currentMedia(_ item: JellyfinItem) throws -> CurrentMedia {
         guard let itemId = item.id else {
-            throw MeercastError(String(localized: "The meercast video is missing an item id.", bundle: .module))
+            throw MeercastError(localized: "The meercast video is missing an item id.")
         }
 
         let positionTicks = item.userData?.playbackPositionTicks ?? 0

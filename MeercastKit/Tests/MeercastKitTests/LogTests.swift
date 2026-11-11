@@ -20,7 +20,7 @@ import Testing
 
         #expect(
             line
-                == "event accessToken=[redacted] serverUrl=[redacted] itemId=1234...90 recentSeriesIds=[abcd...gh,[redacted]] count=3 missing=null error=The Jellyfin session is no longer valid. Sign in again."
+                == "event accessToken=[redacted] serverUrl=[redacted] itemId=1234...90 recentSeriesIds=[abcd...gh,[redacted]] count=3 missing=null error=HTTP 401"
         )
     }
 
@@ -52,6 +52,9 @@ import Testing
                 == "event error=Keychain error -25300: The specified item could not be found in the keychain.")
         #expect(Log.format("event", ["error": decodingError]) == "event error=Unexpected type at items.Index 1")
         #expect(Log.format("event", ["error": CancellationError()]) == "event error=Cancelled")
+        #expect(Log.format("event", ["error": URLError(.timedOut)]) == "event error=NSURLErrorDomain error -1001")
+        #expect(Log.format("event", ["error": NoTaggedMediaError()]) == "event error=No tagged media")
+        #expect(Log.format("event", ["error": MeercastError(localized: "Unable to start playback.")]) == "event error=Unable to start playback.")
         #expect(Log.format("event", ["error": CocoaError(.fileNoSuchFile)]) == "event error=NSCocoaErrorDomain error 4")
     }
 }

@@ -212,7 +212,6 @@ public final class ServerSetupModel {
         sessions.clearActiveSession()
         status = .failed
         self.message = message
-        Log.error("setup.failed", ["message": message])
     }
 
     /// One cancellable loop: cancellation (cancel, unmount, failure) ends it
