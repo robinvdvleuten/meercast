@@ -49,11 +49,21 @@ struct RootView: View {
                     .transition(.opacity)
             }
         }
-        // Signing in, switching user and changing server cross-fade between
-        // the screens instead of cutting.
-        .animation(.motionStandard, value: sessions.session.map(ObjectIdentifier.init))
+        .animation(screenChange, value: sessions.session.map(ObjectIdentifier.init))
         // SF Symbol effects bounce and wiggle; Reduce Motion turns them off
         // for every screen at once.
         .symbolEffectsRemoved(motion.reduceMotion)
+    }
+
+    /// Signing in, switching user and changing server cross-fade between the
+    /// screens on iPhone and iPad. tvOS cuts: during a cross-fade the
+    /// outgoing screen's buttons are still on screen and could keep or take
+    /// focus from the screen replacing it.
+    private var screenChange: Animation? {
+        #if os(tvOS)
+            nil
+        #else
+            .motionStandard
+        #endif
     }
 }

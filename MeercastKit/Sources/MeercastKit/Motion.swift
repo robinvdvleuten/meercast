@@ -24,8 +24,11 @@ public enum Motion {
     /// which the delay stops growing, so a long list never waits.
     public static let staggerStep: Double = 0.05
     public static let staggerLimit = 6
-    /// How far an entering item rises into place.
+    /// How far an entering item rises into place, and the opacity it starts
+    /// from: never 0, so the tvOS focus engine treats an entering button as
+    /// visible and can focus it in the same update that shows it.
     public static let entranceOffset: Double = 12
+    public static let entranceStartOpacity: Double = 0.05
 
     /// A pressed card on iOS: slightly smaller and dimmer.
     public static let pressScale: Double = 0.97

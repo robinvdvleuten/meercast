@@ -222,7 +222,9 @@ struct SetupView: View {
                 .entrance(index: index)
             }
         }
-        .entranceGroup()
+        // Discovery fills the list in later; stagger the servers when the
+        // first ones arrive, not when the empty list appears.
+        .entranceGroup(isReady: !servers.isEmpty)
     }
 
     /// The chosen server, collapsed once it is connected.
@@ -283,7 +285,7 @@ struct SetupView: View {
                         .entrance(index: index)
                 }
             }
-            .entranceGroup()
+            .entranceGroup(isReady: !server.users.isEmpty)
         }
     }
 

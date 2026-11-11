@@ -161,11 +161,13 @@ extension EnvironmentValues {
 
 extension View {
     /// Marks the container whose `entrance(index:)` children enter together,
-    /// staggered, the first time it appears. A child created later (a lazy
-    /// grid cell scrolled back into view) finds the group entered and shows
-    /// in place, so nothing replays on scroll.
-    func entranceGroup() -> some View {
-        modifier(EntranceGroup())
+    /// staggered, the first time it appears with `isReady` true (pass whether
+    /// the list has items, so a list that fills in later still staggers). A
+    /// child created later (a lazy grid cell scrolled back into view, an item
+    /// added afterwards) finds the group entered and shows in place, so
+    /// nothing replays on scroll.
+    func entranceGroup(isReady: Bool = true) -> some View {
+        modifier(EntranceGroup(isReady: isReady))
     }
 
     /// Fades this view in and lets it rise `Motion.entranceOffset` into
@@ -183,13 +185,22 @@ extension View {
 }
 
 private struct EntranceGroup: ViewModifier {
+    let isReady: Bool
+
     @State private var hasEntered = false
 
     func body(content: Content) -> some View {
         content
             .environment(\.hasEntered, hasEntered)
             .onAppear {
-                hasEntered = true
+                if isReady {
+                    hasEntered = true
+                }
+            }
+            .onChange(of: isReady) { _, isReady in
+                if isReady {
+                    hasEntered = true
+                }
             }
     }
 }
@@ -201,10 +212,11 @@ private struct Entrance: ViewModifier {
     @Environment(\.motion) private var motion
 
     func body(content: Content) -> some View {
-        // Opacity and offset only: the layout is final from the first frame,
-        // so focus and hit testing never wait for the animation.
+        // Opacity and offset only, so the layout is final from the first
+        // frame; the opacity never reaches 0, so a button can take focus in
+        // the update that shows it.
         content
-            .opacity(hasEntered ? 1 : 0)
+            .opacity(hasEntered ? 1 : Motion.entranceStartOpacity)
             .offset(y: hasEntered ? 0 : motion.entranceOffset)
             .animation(.motionStandard.delay(motion.entranceDelay(index: index)), value: hasEntered)
     }
