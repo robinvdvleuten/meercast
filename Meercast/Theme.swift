@@ -261,16 +261,30 @@ struct MediaMetadataLine: View {
     }
 }
 
-/// A resumable item's progress bar and "12 min left".
+/// A resumable item's progress bar and "12 min left". The bar fills to its
+/// value when it appears and when the value changes; with Reduce Motion it
+/// shows the value at once.
 struct ResumeProgressRow: View {
     let progress: Double
     let remainingLabel: String
 
+    @State private var shownProgress = 0.0
+    @Environment(\.motion) private var motion
+
     var body: some View {
         HStack(spacing: 12) {
-            ProgressView(value: progress)
+            ProgressView(value: shownProgress)
                 .progressViewStyle(.linear)
                 .frame(width: Theme.progressWidth)
+                .onChange(of: progress, initial: true) { _, progress in
+                    if motion.reduceMotion {
+                        shownProgress = progress
+                    } else {
+                        withAnimation(.easeOut(duration: Motion.progressFill)) {
+                            shownProgress = progress
+                        }
+                    }
+                }
 
             Text(remainingLabel)
                 .foregroundStyle(.white.opacity(0.8))

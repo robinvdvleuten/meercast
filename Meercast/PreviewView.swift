@@ -341,6 +341,7 @@ struct PreviewView: View {
             } icon: {
                 Image(systemName: errorSymbol)
                     .foregroundStyle(Color.accentColor)
+                    .contentTransition(.symbolEffect(.replace))
             }
             .font(.title2.bold())
             .foregroundStyle(.white)
@@ -433,7 +434,11 @@ struct PreviewView: View {
                 Log.info("preview.play_pressed", ["itemId": current.itemId])
                 playingMedia = current
             } label: {
+                // A new suggestion gives the play symbol a small bounce, and
+                // "Play" and "Resume" morph into each other.
                 ActionLabel(title: current.resumePositionSeconds > 0 ? "Resume" : "Play", systemImage: "play.fill")
+                    .contentTransition(.interpolate)
+                    .symbolEffect(.bounce, value: current.itemId)
                     .frame(maxWidth: isWide ? nil : .infinity)
                     .padding(.horizontal, 12)
             }
@@ -445,7 +450,9 @@ struct PreviewView: View {
             Button {
                 Task { await preview.shuffle() }
             } label: {
+                // The symbol bounces as it returns with the new pick.
                 ActionLabel(title: "Shuffle", systemImage: "shuffle")
+                    .symbolEffect(.bounce, value: preview.isShuffling)
                     .opacity(preview.isShuffling ? 0 : 1)
                     .overlay {
                         if preview.isShuffling {

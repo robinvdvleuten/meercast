@@ -578,6 +578,8 @@ private struct QuickConnectCountdown: View {
                 .font(.subheadline)
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
+                .numericTextTransition(countsDown: true)
+                .animation(.motionQuick, value: remaining)
         }
     }
 }
