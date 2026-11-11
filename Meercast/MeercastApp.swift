@@ -39,14 +39,19 @@ struct RootView: View {
     @Environment(\.motion) private var motion
 
     var body: some View {
-        Group {
+        ZStack {
             if let session = sessions.session {
                 PreviewView(sessions: sessions, session: session)
                     .id(ObjectIdentifier(session))
+                    .transition(.opacity)
             } else {
                 SetupView(sessions: sessions)
+                    .transition(.opacity)
             }
         }
+        // Signing in, switching user and changing server cross-fade between
+        // the screens instead of cutting.
+        .animation(.motionStandard, value: sessions.session.map(ObjectIdentifier.init))
         // SF Symbol effects bounce and wiggle; Reduce Motion turns them off
         // for every screen at once.
         .symbolEffectsRemoved(motion.reduceMotion)

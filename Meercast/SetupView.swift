@@ -16,6 +16,7 @@ struct SetupView: View {
     @State private var setup: ServerSetupModel
     @State private var draftServerUrl = ""
     @FocusState private var focus: Focus?
+    @Namespace private var artwork
 
     init(sessions: SessionModel) {
         self.sessions = sessions
@@ -57,6 +58,10 @@ struct SetupView: View {
             .padding(.horizontal, 24)
             .padding(.vertical, 40)
             .frame(maxWidth: .infinity)
+            // Each step settles into the next: the server collapses into its
+            // summary, the profiles give way to Quick Connect, and the chosen
+            // profile's photo moves into the panel.
+            .animation(.motionStandard, value: setup.status)
         }
         .scrollDismissesKeyboard(.interactively)
         .background(Theme.background)
@@ -289,7 +294,7 @@ struct SetupView: View {
         return Button {
             Task { await setup.select(user) }
         } label: {
-            ProfileTile(name: user.name, imageURL: imageURL, isSaved: isSaved, isSelected: isSelected)
+            ProfileTile(name: user.name, imageURL: imageURL, isSaved: isSaved, isSelected: isSelected, userId: user.id, namespace: artwork)
         }
         .profileButtonStyle()
         .disabled(setup.status != .serverReady)
@@ -306,12 +311,15 @@ struct SetupView: View {
         let imageURL: URL?
         let isSaved: Bool
         let isSelected: Bool
+        let userId: String?
+        let namespace: Namespace.ID
 
         @Environment(\.isFocused) private var isFocused
 
         var body: some View {
             VStack(spacing: 10) {
                 UserAvatar(name: name, imageURL: imageURL, size: Theme.profileAvatarSize)
+                    .matchedArtwork(id: userId, in: namespace)
                     .overlay {
                         Circle().strokeBorder(ringColor, lineWidth: isFocused || isSelected ? 5 : 0)
                     }
@@ -352,6 +360,7 @@ struct SetupView: View {
                         imageURL: setup.connectedServer?.api.userImageURL(userId: user.id, tag: user.primaryImageTag),
                         size: Theme.quickConnectAvatarSize
                     )
+                    .matchedArtwork(id: user.id, in: artwork)
                 }
 
                 Text("Sign in as \(name)")

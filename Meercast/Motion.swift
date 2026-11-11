@@ -246,3 +246,30 @@ private struct PressableLabel: View {
             .animation(.motionQuick, value: isPressed)
     }
 }
+
+// MARK: Screen transitions
+
+extension View {
+    /// Moves this artwork from where it was to where it is when a state
+    /// change replaces one view showing `id` with another, as SwiftUI's
+    /// `matchedGeometryEffect` does. A nil `id`, or Reduce Motion, leaves the
+    /// views to their own transitions.
+    func matchedArtwork(id: AnyHashable?, in namespace: Namespace.ID) -> some View {
+        modifier(MatchedArtwork(id: id, namespace: namespace))
+    }
+}
+
+private struct MatchedArtwork: ViewModifier {
+    let id: AnyHashable?
+    let namespace: Namespace.ID
+
+    @Environment(\.motion) private var motion
+
+    func body(content: Content) -> some View {
+        if let id, motion.matchesGeometry {
+            content.matchedGeometryEffect(id: id, in: namespace)
+        } else {
+            content
+        }
+    }
+}
