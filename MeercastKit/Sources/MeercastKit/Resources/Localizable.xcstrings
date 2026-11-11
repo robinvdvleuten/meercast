@@ -25,6 +25,7 @@
     "The Jellyfin session is no longer valid. Sign in again." : {},
     "The meercast video is missing an item id." : {},
     "The server did not return a Quick Connect code." : {},
+    "This server address needs https. Plain http only works for IP addresses, .local names and single-word hostnames." : {},
     "Track %lld" : {},
     "Unable to activate the saved Jellyfin session." : {},
     "Unable to load the Jellyfin device identity." : {},

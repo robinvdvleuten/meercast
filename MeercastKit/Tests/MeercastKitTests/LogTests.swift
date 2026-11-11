@@ -31,6 +31,13 @@ import Testing
         #expect(errorMessage(CancellationError(), fallback: "Fallback") == "Fallback")
     }
 
+    @Test func explainsWhyPlainHttpWasBlocked() {
+        #expect(
+            errorMessage(URLError(.appTransportSecurityRequiresSecureConnection))
+                == "This server address needs https. Plain http only works for IP addresses, .local names and single-word hostnames.")
+        #expect(errorMessage(URLError(.timedOut)) == URLError(.timedOut).localizedDescription)
+    }
+
     @Test func logsKeychainStatusesAndDecodingPathsInsteadOfUnknownErrors() throws {
         struct Payload: Decodable {
             var items: [Int]

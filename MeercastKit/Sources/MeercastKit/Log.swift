@@ -36,6 +36,13 @@ public func errorMessage(_ error: any Error, fallback: String? = nil) -> String 
         String(localized: "No meercast video found.", bundle: .module)
     case let error as MeercastError:
         error.message
+    case let error as URLError where error.code == .appTransportSecurityRequiresSecureConnection:
+        // `NSAllowsLocalNetworking` lets plain http through only for IP
+        // addresses, `.local` names and single-word hostnames; the system's
+        // own text for the rest does not say that.
+        String(
+            localized: "This server address needs https. Plain http only works for IP addresses, .local names and single-word hostnames.",
+            bundle: .module)
     case let error as URLError:
         error.localizedDescription
     default:
