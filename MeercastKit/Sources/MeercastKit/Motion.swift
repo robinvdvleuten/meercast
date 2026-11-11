@@ -87,3 +87,44 @@ public struct MotionPolicy: Equatable, Sendable {
         reduceMotion ? 0 : max(distance, 0) * Motion.parallaxFactor
     }
 }
+
+/// Which backdrops a dissolving backdrop keeps on screen: the last one that
+/// finished loading and fading in, and the newest one asked for, drawn in
+/// that order. A request made before the previous one loaded replaces it,
+/// so the loaded backdrop stays visible until a newer one covers it.
+public struct BackdropLayers<ID: Hashable & Sendable>: Equatable, Sendable {
+    /// The backdrop that has loaded and finished fading in.
+    public private(set) var settled: ID?
+    /// The newest backdrop asked for, still loading or fading in.
+    public private(set) var pending: ID?
+
+    public init() {}
+
+    /// Bottom to top.
+    public var layers: [ID] {
+        [settled, pending].compactMap(\.self)
+    }
+
+    /// The backdrop to show changed. Asking for the settled one again drops
+    /// the pending one, which has not covered anything yet; nil clears both.
+    public mutating func request(_ id: ID?) {
+        guard let id else {
+            settled = nil
+            pending = nil
+            return
+        }
+
+        pending = id == settled ? nil : id
+    }
+
+    /// `id` finished loading and fading in. It covers the settled one, which
+    /// can go; a backdrop that is no longer pending is ignored.
+    public mutating func didSettle(_ id: ID) {
+        guard id == pending else {
+            return
+        }
+
+        settled = id
+        pending = nil
+    }
+}

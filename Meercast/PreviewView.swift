@@ -46,67 +46,102 @@ struct PreviewView: View {
     }
 
     var body: some View {
-        Group {
-            if isWide {
-                wideLayout
-            } else {
-                stackedLayout
+        hero
+            .background { backdrop }
+            .background(Theme.background)
+            .overlay(alignment: .top) { header }
+            .defaultFocus($focus, .play)
+            // While the suggestion loads, the avatar is the only focusable view
+            // and takes focus; hand it to Play once there is something to play.
+            .onChange(of: current != nil || preview.loadError != nil) { _, hasAction in
+                if hasAction {
+                    focus = .play
+                }
             }
-        }
-        .background(Theme.background)
-        .overlay(alignment: .top) { header }
-        .defaultFocus($focus, .play)
-        // While the suggestion loads, the avatar is the only focusable view
-        // and takes focus; hand it to Play once there is something to play.
-        .onChange(of: current != nil || preview.loadError != nil) { _, hasAction in
-            if hasAction {
-                focus = .play
+            .task {
+                await preview.loadIfNeeded()
             }
-        }
-        .task {
-            await preview.loadIfNeeded()
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active, playingMedia == nil {
-                refreshTask = Task { await preview.refreshIfStale() }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active, playingMedia == nil {
+                    refreshTask = Task { await preview.refreshIfStale() }
+                }
             }
-        }
-        // Playback owns the suggestion from here; a late refresh must not
-        // swap it underneath the player.
-        .onChange(of: playingMedia) { _, media in
-            if media != nil {
-                refreshTask?.cancel()
+            // Playback owns the suggestion from here; a late refresh must not
+            // swap it underneath the player.
+            .onChange(of: playingMedia) { _, media in
+                if media != nil {
+                    refreshTask?.cancel()
+                }
             }
-        }
-        .playerPresentation(media: $playingMedia, session: preview.session) {
-            preview.playbackRequiresSignIn()
-        }
+            // The wide layout does not trail its scroll; start the phone
+            // layout from rest after a rotation.
+            .onChange(of: isWide) {
+                heroScroll.reset()
+            }
+            .playerPresentation(media: $playingMedia, session: preview.session) {
+                preview.playbackRequiresSignIn()
+            }
     }
 
     // MARK: Layouts
 
-    private var wideLayout: some View {
+    /// The artwork's height below the status bar in the phone portrait
+    /// layout, where it sits above the details.
+    private func stackedArtworkHeight(in size: CGSize) -> CGFloat {
+        min(size.width * 1.15, size.height * 0.6)
+    }
+
+    /// The details over the artwork. Both layouts share one scroll view and
+    /// one `details`, so a rotation or a multitasking resize lays them out
+    /// again instead of recreating them (which would replay their entrance).
+    /// Wide (TV, iPad, phone landscape): a leading column at the bottom of
+    /// the screen. Phone portrait: below the artwork, overlapping its faded
+    /// bottom.
+    private var hero: some View {
         GeometryReader { geometry in
             ScrollView {
-                details
-                    .frame(maxWidth: Theme.heroColumnWidth, alignment: .leading)
-                    .padding(.horizontal, Theme.heroInset)
-                    .padding(.bottom, Theme.heroInset)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    #if os(tvOS)
-                        // The buttons sit far left of the avatar; a full-width
-                        // focus section lets "down" from the avatar reach them.
-                        .focusSection()
-                    #endif
-                    .padding(.top, Theme.headerHeight)
-                    .frame(maxWidth: .infinity, minHeight: geometry.size.height, alignment: .bottomLeading)
+                VStack(alignment: .leading, spacing: 0) {
+                    Color.clear
+                        .frame(height: isWide ? 0 : stackedArtworkHeight(in: geometry.size))
+
+                    details
+                        .frame(maxWidth: isWide ? Theme.heroColumnWidth : nil, alignment: .leading)
+                        .padding(.horizontal, isWide ? Theme.heroInset : 20)
+                        .padding(.bottom, isWide ? Theme.heroInset : 32)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        #if os(tvOS)
+                            // The buttons sit far left of the avatar; a full-width
+                            // focus section lets "down" from the avatar reach them.
+                            .focusSection()
+                        #endif
+                        .padding(.top, isWide ? Theme.headerHeight : -120)
+                }
+                .frame(maxWidth: .infinity, minHeight: isWide ? geometry.size.height : 0, alignment: .bottomLeading)
             }
             .scrollBounceBehavior(.basedOnSize)
+            .tracksParallax(heroScroll)
         }
-        .background {
-            ZStack {
-                artwork
+    }
 
+    /// The backdrop behind the hero, one view for both layouts so a rotation
+    /// keeps its image and drift: full screen behind the wide layout, the top
+    /// of the screen on phone portrait, where it scrolls up with the details
+    /// a little slower than them (parallax).
+    private var backdrop: some View {
+        GeometryReader { geometry in
+            artwork
+                .frame(height: isWide ? nil : stackedArtworkHeight(in: geometry.size) + geometry.safeAreaInsets.top)
+                .overlay { scrim }
+                .parallax(heroScroll, isActive: !isWide)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .ignoresSafeArea()
+        }
+    }
+
+    @ViewBuilder
+    private var scrim: some View {
+        if isWide {
+            ZStack {
                 LinearGradient(
                     stops: [
                         .init(color: Theme.background.opacity(0.95), location: 0),
@@ -128,49 +163,24 @@ struct PreviewView: View {
                     endPoint: .bottom
                 )
             }
-            .ignoresSafeArea()
-        }
-    }
-
-    private var stackedLayout: some View {
-        GeometryReader { geometry in
-            let heroHeight = min(geometry.size.width * 1.15, geometry.size.height * 0.6)
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    artwork
-                        .frame(width: geometry.size.width, height: heroHeight + geometry.safeAreaInsets.top)
-                        .clipped()
-                        .overlay {
-                            LinearGradient(
-                                stops: [
-                                    .init(color: Theme.background.opacity(0.55), location: 0),
-                                    .init(color: .clear, location: 0.25),
-                                    .init(color: .clear, location: 0.45),
-                                    .init(color: Theme.background, location: 1),
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        }
-                        .padding(.top, -geometry.safeAreaInsets.top)
-
-                    details
-                        .padding(.horizontal, 20)
-                        .padding(.top, -120)
-                        .padding(.bottom, 32)
-                }
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .tracksParallax(heroScroll)
+        } else {
+            LinearGradient(
+                stops: [
+                    .init(color: Theme.background.opacity(0.55), location: 0),
+                    .init(color: .clear, location: 0.25),
+                    .init(color: .clear, location: 0.45),
+                    .init(color: Theme.background, location: 1),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
         }
     }
 
     @ViewBuilder
     private var artwork: some View {
         // Sized by its container and clipped, so the filled image never
-        // widens the layout. The phone layout scrolls it with the content,
-        // trailing slightly; the wide layout pins it behind the content.
+        // widens the layout.
         Color.clear
             .overlay {
                 if current == nil, preview.loadError == nil {
@@ -179,7 +189,6 @@ struct PreviewView: View {
                 } else {
                     BackdropImage(url: current?.backdropURL)
                         .kenBurns(isActive: isHeroVisible)
-                        .parallax(heroScroll)
                 }
             }
             .clipped()

@@ -81,6 +81,8 @@ struct ArtworkImage<Fallback: View>: View {
     var fadeIn: Animation = .motionFade
     /// Shows a shimmering surface while loading instead of nothing.
     var shimmers = false
+    /// Runs when the image has loaded and starts fading in.
+    var onLoad: (() -> Void)?
     @ViewBuilder let fallback: Fallback
 
     var body: some View {
@@ -88,6 +90,7 @@ struct ArtworkImage<Fallback: View>: View {
             switch phase {
             case .success(let image):
                 image.resizable().aspectRatio(contentMode: contentMode).transition(.opacity)
+                    .onAppear { onLoad?() }
             case .failure:
                 fallback
             default:

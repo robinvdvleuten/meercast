@@ -68,10 +68,12 @@ extension View {
         }
     }
 
-    /// Moves this artwork down by a fraction of what `tracker` scrolled, so it
-    /// trails the content. Apply it inside the artwork's clip.
-    func parallax(_ tracker: ParallaxTracker) -> some View {
-        modifier(Parallax(tracker: tracker))
+    /// Moves artwork pinned behind a scroll view up with what `tracker`
+    /// scrolled, a little slower than the content (`Motion.parallaxFactor`),
+    /// so it trails it. With Reduce Motion it moves with the content. While
+    /// not `isActive` it stays where it is.
+    func parallax(_ tracker: ParallaxTracker, isActive: Bool) -> some View {
+        modifier(Parallax(tracker: tracker, isActive: isActive))
     }
 }
 
@@ -82,6 +84,11 @@ extension View {
 @Observable
 final class ParallaxTracker {
     fileprivate var scrolled: Double = 0
+
+    /// Back to rest, for a scroll view that was replaced or no longer tracks.
+    func reset() {
+        scrolled = 0
+    }
 }
 
 private struct KenBurns: ViewModifier {
@@ -100,38 +107,42 @@ private struct KenBurns: ViewModifier {
 
 private struct Parallax: ViewModifier {
     let tracker: ParallaxTracker
+    let isActive: Bool
 
     @Environment(\.motion) private var motion
 
     func body(content: Content) -> some View {
-        content.offset(y: motion.parallaxOffset(scrolled: tracker.scrolled))
+        content.offset(y: isActive ? motion.parallaxOffset(scrolled: tracker.scrolled) - tracker.scrolled : 0)
     }
 }
 
-/// A full-bleed backdrop that dissolves into the next one: the previous image
-/// stays underneath until the new one has loaded and faded in over it, so a
-/// change never dips to black. At most two images are kept.
+/// A full-bleed backdrop that dissolves into the next one. The last backdrop
+/// that finished fading in stays underneath until a newer one has loaded and
+/// faded in over it; which ones are kept is `BackdropLayers`.
 struct BackdropImage: View {
     let url: URL?
 
-    @State private var layers: [URL] = []
+    @State private var backdrops = BackdropLayers<URL>()
 
     var body: some View {
         ZStack {
-            ForEach(layers, id: \.self) { url in
-                ArtworkImage(url: url, contentMode: .fill, fadeIn: .motionCrossFade) {
+            ForEach(backdrops.layers, id: \.self) { url in
+                ArtworkImage(url: url, contentMode: .fill, fadeIn: .motionCrossFade, onLoad: { settle(url) }) {
                     Theme.background
                 }
             }
         }
         .onChange(of: url, initial: true) { _, url in
-            guard let url else {
-                layers = []
-                return
-            }
+            backdrops.request(url)
+        }
+    }
 
-            layers.removeAll { $0 == url }
-            layers = Array((layers + [url]).suffix(2))
+    /// Settles `url` once its dissolve is over, so the backdrop underneath is
+    /// not removed while it still shows through.
+    private func settle(_ url: URL) {
+        Task {
+            try? await Task.sleep(for: .seconds(Motion.crossFade))
+            backdrops.didSettle(url)
         }
     }
 }
