@@ -46,6 +46,12 @@ enum Theme {
         static let upNextCompactSpacing: CGFloat = 20
         static let upNextCompactRingSize: CGFloat = 56
         static let upNextCompactMaxWidth: CGFloat = 620
+        static let transportLogoHeight: CGFloat = 80
+        static let transportLogoMaxWidth: CGFloat = 480
+        static let transportSpacing: CGFloat = 16
+        static let transportTrackHeight: CGFloat = 10
+        static let transportFocusedTrackHeight: CGFloat = 16
+        static let transportScrimHeight: CGFloat = 420
     #else
         static let contentMaxWidth: CGFloat = 560
         static let heroColumnWidth: CGFloat = 520

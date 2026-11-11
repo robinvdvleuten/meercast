@@ -1,7 +1,13 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "%@ of %@" : {
+      "comment" : "Accessibility value of the playback position: elapsed time of total time."
+    },
     "%lld" : {},
+    "-%@" : {
+      "comment" : "Time left in the item, shown after the progress bar."
+    },
     "Account, %@" : {},
     "Approve this device to finish signing in." : {},
     "Audio" : {},
@@ -33,9 +39,9 @@
     "Off" : {},
     "On your network" : {},
     "Open Jellyfin on a phone, computer, or TV signed in as %@." : {},
-    "Pause" : {},
     "Play" : {},
     "Play Now" : {},
+    "Playback position" : {},
     "Quick Connect" : {},
     "Recent" : {},
     "Requires Quick Connect once" : {},

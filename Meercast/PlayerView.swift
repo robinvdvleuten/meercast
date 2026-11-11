@@ -624,8 +624,9 @@ extension PlayerActionsView where Accessory == EmptyView {
 
 /// The player's focusable buttons, for `@FocusState` on tvOS.
 enum PlayerFocus: Hashable {
-    /// The video itself, while no button is shown: Select plays or pauses.
-    case surface
+    /// The transport bar, which stays focusable while hidden: Select plays,
+    /// pauses or ends a scrub, left and right skip or scrub.
+    case transport
     case retry
     case skip
     case upNext

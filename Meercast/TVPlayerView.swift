@@ -12,11 +12,24 @@
     /// the app leaves the foreground, and asking the TV to match the video's
     /// frame rate and dynamic range. `onDismissed` runs once it is gone,
     /// whatever dismissed it.
-    final class TVPlayerViewController: UIViewController {
+    ///
+    /// Scrub input SwiftUI has no hook for is recognized here: a swipe on the
+    /// touch surface, and holding left or right on the clickpad. Both only
+    /// while the transport bar is focused, so they never take a swipe or
+    /// press the focus engine needs to move between buttons.
+    final class TVPlayerViewController: UIViewController, UIGestureRecognizerDelegate {
+        /// How often a held direction steps the scrub.
+        private static let holdStepInterval: Duration = .milliseconds(200)
+
         private let playback: PlaybackModel
         private let driver: PlayerDriver
+        private let controlsModel = PlayerControlsModel()
         private let onDismissed: () -> Void
         private var controls: UIHostingController<TVPlayerControls>?
+        private var isTransportFocused = false
+        private var holdLeft: UILongPressGestureRecognizer?
+        private var holdRight: UILongPressGestureRecognizer?
+        private var holdTask: Task<Void, Never>?
         private var displayManager: AVDisplayManager?
         private var currentItemObservation: NSKeyValueObservation?
         private var displayCriteriaTask: Task<Void, Never>?
@@ -49,9 +62,17 @@
             super.viewDidLoad()
 
             let controls = UIHostingController(
-                rootView: TVPlayerControls(playback: playback, driver: driver) { [weak self] in
-                    self?.dismiss(animated: true)
-                }
+                rootView: TVPlayerControls(
+                    playback: playback,
+                    driver: driver,
+                    controls: controlsModel,
+                    dismiss: { [weak self] in
+                        self?.dismiss(animated: true)
+                    },
+                    transportFocusChanged: { [weak self] isFocused in
+                        self?.isTransportFocused = isFocused
+                    }
+                )
             )
 
             controls.view.backgroundColor = .clear
@@ -61,6 +82,7 @@
             view.addSubview(controls.view)
             controls.didMove(toParent: self)
             self.controls = controls
+            addScrubGestures()
 
             // With a bare player layer, the `.playback` audio session and the
             // `audio` background mode would keep the sound going after Home.
@@ -102,6 +124,7 @@
 
             currentItemObservation = nil
             displayCriteriaTask?.cancel()
+            holdTask?.cancel()
             displayManager?.preferredDisplayCriteria = nil
 
             if let backgroundObserver {
@@ -110,6 +133,121 @@
 
             backgroundObserver = nil
             onDismissed()
+        }
+
+        // MARK: Scrubbing
+
+        private func addScrubGestures() {
+            let pan = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
+
+            pan.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirect.rawValue)]
+            pan.delegate = self
+            view.addGestureRecognizer(pan)
+
+            for press in [UIPress.PressType.leftArrow, .rightArrow] {
+                let hold = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
+
+                hold.allowedPressTypes = [NSNumber(value: press.rawValue)]
+                // Presses only: a thumb resting on the touch surface is not a hold.
+                hold.allowedTouchTypes = []
+                // Clicks are not delayed, so a click skips 10 s at once; a
+                // press that turns into a hold scrubs from where that skip
+                // landed, because `seek(to:)` already moved `currentTime`.
+                hold.delegate = self
+                view.addGestureRecognizer(hold)
+
+                if press == .leftArrow {
+                    holdLeft = hold
+                } else {
+                    holdRight = hold
+                }
+            }
+        }
+
+        private var controlsVisible: Bool {
+            let isFailed = if case .failed = playback.state { true } else { false }
+
+            return controlsModel.isVisible(isFailed: isFailed)
+        }
+
+        /// Scrub input needs the bar focused and a ready item to move through.
+        private var acceptsScrubInput: Bool {
+            isTransportFocused && playback.source != nil
+        }
+
+        private func beginScrub() {
+            controlsModel.beginScrub(at: driver.currentTime, duration: driver.duration)
+            controlsModel.reveal(at: .now)
+        }
+
+        /// A swipe moves the pending position by its share of the screen's
+        /// width, which stands for the whole touch surface.
+        @objc private func panned(_ pan: UIPanGestureRecognizer) {
+            switch pan.state {
+            case .began:
+                beginScrub()
+            case .changed:
+                let dx = pan.translation(in: view).x
+
+                pan.setTranslation(.zero, in: view)
+                controlsModel.moveScrub(byFraction: dx / max(view.bounds.width, 1))
+                controlsModel.reveal(at: .now)
+            default:
+                break
+            }
+        }
+
+        @objc private func held(_ hold: UILongPressGestureRecognizer) {
+            switch hold.state {
+            case .began:
+                let forward = hold === holdRight
+
+                beginScrub()
+                controlsModel.stepScrub(forward: forward, at: .now)
+                holdTask?.cancel()
+                holdTask = Task { [weak self] in
+                    while !Task.isCancelled {
+                        do {
+                            try await Task.sleep(for: Self.holdStepInterval)
+                        } catch {
+                            return
+                        }
+
+                        guard let self else {
+                            return
+                        }
+
+                        self.controlsModel.stepScrub(forward: forward, at: .now)
+                        self.controlsModel.reveal(at: .now)
+                    }
+                }
+            case .ended, .cancelled, .failed:
+                holdTask?.cancel()
+                holdTask = nil
+            default:
+                break
+            }
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive press: UIPress) -> Bool {
+            acceptsScrubInput
+        }
+
+        /// Holds need the bar focused and a ready item; swipes also need it on screen (a
+        /// thumb brushing the remote while watching is not a scrub) and must
+        /// be mostly horizontal, leaving up and down to the focus engine.
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard acceptsScrubInput else {
+                return false
+            }
+
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else {
+                return true
+            }
+
+            let velocity = pan.velocity(in: view)
+
+            return controlsVisible && abs(velocity.x) > abs(velocity.y)
         }
 
         // MARK: Display mode matching
@@ -168,39 +306,37 @@
         }
     }
 
-    /// Everything over the video: loading and failure, the play state, and
-    /// Meercast's buttons. Skip and Up Next show whether or not the controls
-    /// do, and take focus when they appear while the controls are hidden, so
-    /// one Select runs them. With no button on screen the video itself is
-    /// focused, and Select plays or pauses.
+    /// Everything over the video: loading and failure, Meercast's buttons,
+    /// and the transport bar. Skip and Up Next show whether or not the bar
+    /// does, and take focus when they appear while it is hidden, so one
+    /// Select runs them. The bar stays focusable while hidden, so the remote
+    /// always has a target: Select plays or pauses, left and right skip.
     struct TVPlayerControls: View {
-        static let autoHideDelay: Duration = .seconds(5)
-
         let playback: PlaybackModel
         let driver: PlayerDriver
+        let controls: PlayerControlsModel
         let dismiss: () -> Void
+        /// Tells the controller when its scrub gestures may act.
+        let transportFocusChanged: (Bool) -> Void
 
         @FocusState private var focus: PlayerFocus?
-        /// The controls were shown by input and have not timed out. Paused
-        /// or failed playback shows them regardless.
-        @State private var isShown = true
-        /// Bumped by every press, restarting the auto-hide countdown.
-        @State private var inputCount = 0
 
         private var isFailed: Bool {
             if case .failed = playback.state { true } else { false }
         }
 
         private var controlsVisible: Bool {
-            isShown || !driver.isPlaying || isFailed
+            controls.isVisible(isFailed: isFailed)
         }
 
-        private var hasActions: Bool {
-            isFailed || playback.skipPrompt != nil || playback.upNext != nil
+        /// The bar and its scrim only show once there is an item to show:
+        /// not under "Starting playback..." or between items.
+        private var barVisible: Bool {
+            controlsVisible && playback.source != nil
         }
 
         /// The next logical action: Try Again, then Skip, then Up Next, else
-        /// the video.
+        /// the bar.
         private var preferredFocus: PlayerFocus {
             if isFailed {
                 .retry
@@ -209,33 +345,42 @@
             } else if playback.upNext != nil {
                 playback.isInCredits ? .playNow : .upNext
             } else {
-                .surface
+                .transport
             }
         }
 
         var body: some View {
-            ZStack {
-                // Only focusable while no button is shown, so it never
-                // competes with them in the focus engine.
-                if !hasActions {
-                    Button(action: selectPressed) {
-                        Color.clear
-                    }
-                    .buttonStyle(SurfaceButtonStyle())
-                    .focused($focus, equals: .surface)
-                    .accessibilityLabel(driver.isPlaying ? Text("Pause") : Text("Play"))
-                }
-
-                PlayerStatusView(playback: playback)
-
-                if controlsVisible, playback.source != nil {
-                    playState
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                        .transition(.opacity)
-                }
+            VStack(alignment: .trailing, spacing: Theme.transportSpacing * 2) {
+                Spacer(minLength: 0)
 
                 PlayerActionsView(playback: playback, driver: driver, focus: $focus)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+
+                Button(action: selectPressed) {
+                    TransportBar(media: playback.media, driver: driver, controls: controls)
+                }
+                .buttonStyle(TransportButtonStyle())
+                .focused($focus, equals: .transport)
+                .opacity(barVisible ? 1 : 0)
+                .accessibilityLabel("Playback position")
+                .accessibilityValue(accessibilityPosition)
+                .accessibilityAdjustableAction { direction in
+                    switch direction {
+                    case .increment: skip(forward: true)
+                    case .decrement: skip(forward: false)
+                    @unknown default: break
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay {
+                PlayerStatusView(playback: playback)
+            }
+            .background(alignment: .bottom) {
+                // Keeps the title and times readable over any picture.
+                LinearGradient(colors: [.clear, .black.opacity(0.8)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: Theme.transportScrimHeight)
+                    .opacity(barVisible ? 1 : 0)
+                    .ignoresSafeArea()
             }
             .defaultFocus($focus, preferredFocus)
             .onChange(of: preferredFocus) { _, preferred in
@@ -243,70 +388,209 @@
                     focus = preferred
                 }
             }
-            .onPlayPauseCommand {
-                reveal()
-                driver.togglePlayPause()
+            .onChange(of: focus, initial: true) { _, focus in
+                transportFocusChanged(focus == .transport)
             }
-            .onMoveCommand { _ in
-                reveal()
+            // A pending position belongs to the item it was picked in.
+            .onChange(of: playback.media.itemId) {
+                controls.cancelScrub(at: .now)
             }
-            .onExitCommand(perform: exitPressed)
-            .task(id: AutoHide(isShown: isShown, isPlaying: driver.isPlaying, inputCount: inputCount)) {
-                guard isShown, driver.isPlaying else {
+            .onChange(of: playback.source == nil) { _, isLoading in
+                if isLoading {
+                    controls.cancelScrub(at: .now)
+                }
+            }
+            .onChange(of: driver.isPlaying, initial: true) { _, isPlaying in
+                controls.playingChanged(isPlaying, at: .now)
+            }
+            .onAppear {
+                controls.reveal(at: .now)
+            }
+            .onPlayPauseCommand(perform: selectPressed)
+            .onMoveCommand(perform: movePressed)
+            .onExitCommand {
+                if controls.menuPressed(isFailed: isFailed, at: .now) {
+                    dismiss()
+                }
+            }
+            .task(id: controls.hideDeadline) {
+                guard let deadline = controls.hideDeadline else {
                     return
                 }
 
-                try? await Task.sleep(for: Self.autoHideDelay)
+                try? await Task.sleep(until: deadline, clock: .continuous)
 
                 if !Task.isCancelled {
-                    isShown = false
+                    controls.hideIfDue(at: .now)
                 }
             }
             .animation(.easeInOut(duration: 0.25), value: controlsVisible)
         }
 
-        /// Where the transport bar will go; for now, whether it plays.
-        private var playState: some View {
-            Image(systemName: driver.isPlaying ? "play.fill" : "pause.fill")
-                .font(.title2)
-                .foregroundStyle(.white)
-                .frame(width: 80, height: 80)
-                .background(.ultraThinMaterial, in: .circle)
-                .accessibilityHidden(true)
+        private var accessibilityPosition: Text {
+            let format = TimeFormat(duration: driver.duration)
+
+            return Text("\(format.string(driver.currentTime)) of \(format.string(driver.duration ?? 0))")
         }
 
-        private func reveal() {
-            isShown = true
-            inputCount += 1
-        }
-
+        /// Select and Play/Pause: end a scrub at its position, else play or pause.
         private func selectPressed() {
-            reveal()
-            driver.togglePlayPause()
-        }
-
-        /// Menu hides controls that can hide, and otherwise closes the player.
-        private func exitPressed() {
-            if isShown, driver.isPlaying, !isFailed {
-                isShown = false
+            if let target = controls.commitScrub(at: .now) {
+                driver.seek(to: target)
             } else {
-                dismiss()
+                driver.togglePlayPause()
             }
+
+            controls.reveal(at: .now)
         }
 
-        private struct AutoHide: Hashable {
-            var isShown: Bool
-            var isPlaying: Bool
-            var inputCount: Int
+        /// Left and right step a scrub, or skip 10 s with the bar focused or
+        /// hidden. Any direction shows the controls.
+        private func movePressed(_ direction: MoveCommandDirection) {
+            let forward: Bool
+
+            switch direction {
+            case .left: forward = false
+            case .right: forward = true
+            default:
+                controls.reveal(at: .now)
+                return
+            }
+
+            if controls.isScrubbing {
+                controls.stepScrub(forward: forward, at: .now)
+            } else if focus == .transport || !controlsVisible {
+                skip(forward: forward)
+            }
+
+            controls.reveal(at: .now)
+        }
+
+        /// 10 s either way, only once an item is ready to move through.
+        private func skip(forward: Bool) {
+            guard playback.source != nil else {
+                return
+            }
+
+            driver.skip(by: forward ? PlayerControlsModel.skipSeconds : -PlayerControlsModel.skipSeconds)
         }
     }
 
-    /// The video as a button: no platter and no focus effect, because it is
-    /// the whole screen.
-    private struct SurfaceButtonStyle: ButtonStyle {
+    /// The item's title art or name, its episode line, and a progress bar
+    /// between the elapsed and remaining time, at the pending position while
+    /// scrubbing. The glyph is what Select does: pause while playing, play
+    /// while paused.
+    private struct TransportBar: View {
+        let media: CurrentMedia
+        let driver: PlayerDriver
+        let controls: PlayerControlsModel
+
+        @Environment(\.isFocused) private var isFocused
+
+        var body: some View {
+            let position = controls.scrubPosition ?? driver.currentTime
+            let format = TimeFormat(duration: driver.duration)
+
+            VStack(alignment: .leading, spacing: Theme.transportSpacing) {
+                title
+
+                if let episodeLine = media.episodeLine {
+                    Text(episodeLine)
+                        .font(Theme.episodeFont)
+                        .lineLimit(1)
+                }
+
+                HStack(spacing: Theme.transportSpacing) {
+                    Image(systemName: glyph)
+                        .font(.title3)
+                        .frame(width: 44)
+
+                    Text(format.string(position))
+
+                    track(position: position)
+
+                    if let duration = driver.duration {
+                        Text("-\(format.string(max(0, duration - position)))")
+                    }
+                }
+                .font(.callout.monospacedDigit())
+            }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .animation(.easeOut(duration: 0.15), value: isFocused)
+        }
+
+        private var glyph: String {
+            if controls.isScrubbing {
+                "arrow.left.and.right"
+            } else {
+                driver.isPlaying ? "pause.fill" : "play.fill"
+            }
+        }
+
+        @ViewBuilder
+        private var title: some View {
+            if let logoURL = media.logoURL {
+                ArtworkImage(url: logoURL, contentMode: .fit) {
+                    headline
+                }
+                .frame(maxWidth: Theme.transportLogoMaxWidth, alignment: .bottomLeading)
+                .frame(height: Theme.transportLogoHeight, alignment: .bottomLeading)
+                .accessibilityLabel(media.headline)
+            } else {
+                headline
+            }
+        }
+
+        private var headline: some View {
+            Text(media.headline)
+                .font(.title2.bold())
+                .lineLimit(1)
+        }
+
+        /// White while focused, so the bar reads as the remote's target; the
+        /// played part in the accent, and the pending part while scrubbing.
+        private func track(position: Double) -> some View {
+            let height = isFocused ? Theme.transportFocusedTrackHeight : Theme.transportTrackHeight
+
+            return GeometryReader { geometry in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(.white.opacity(isFocused ? 0.45 : 0.3))
+
+                    Capsule()
+                        .fill(controls.isScrubbing ? Color.white : Color.accentColor)
+                        .frame(width: geometry.size.width * fraction(position))
+                }
+            }
+            .frame(height: height)
+        }
+
+        private func fraction(_ position: Double) -> Double {
+            guard let duration = driver.duration, duration > 0 else {
+                return 0
+            }
+
+            return min(1, max(0, position / duration))
+        }
+    }
+
+    /// Times as the system formats durations: minutes and seconds, with
+    /// hours once the item is an hour or longer.
+    private struct TimeFormat {
+        let duration: Double?
+
+        func string(_ seconds: Double) -> String {
+            let pattern: Duration.TimeFormatStyle.Pattern = (duration ?? 0) >= 3600 ? .hourMinuteSecond : .minuteSecond
+
+            return Duration.seconds(max(0, seconds.isFinite ? seconds : 0)).formatted(.time(pattern: pattern))
+        }
+    }
+
+    /// The bar as a button with no platter: `TransportBar` shows focus.
+    private struct TransportButtonStyle: ButtonStyle {
         func makeBody(configuration: Configuration) -> some View {
             configuration.label
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(.rect)
         }
     }

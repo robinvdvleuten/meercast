@@ -175,7 +175,10 @@ final class PlayerDriver {
         player.pause()
     }
 
+    /// Moves `currentTime` straight away, so a bar drawn from it does not
+    /// jump back until the next tick.
     func seek(to seconds: Double) {
+        currentTime = seconds
         player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
