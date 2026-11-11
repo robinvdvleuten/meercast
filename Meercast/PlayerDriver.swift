@@ -8,23 +8,32 @@ import UIKit
 /// (never recreating the player, so HLS transcodes do not overlap), seeks to
 /// the resume position before playing, applies the source's subtitle choice,
 /// and feeds player events back with the player's position, including failures
-/// at any point in an item's life.
+/// at any point in an item's life. Its position, duration and play state
+/// are observable for player screens that draw their own controls.
 @MainActor
+@Observable
 final class PlayerDriver {
-    let player = AVPlayer()
+    @ObservationIgnored let player = AVPlayer()
 
-    private weak var model: PlaybackModel?
-    private var timeObservers: [Any] = []
-    private var observations: [NSKeyValueObservation] = []
-    private var itemObservation: NSKeyValueObservation?
-    private var endObserver: (any NSObjectProtocol)?
-    private var failureObserver: (any NSObjectProtocol)?
-    private var artworkTask: Task<Void, Never>?
-    private var subtitleTask: Task<Void, Never>?
-    private var loadedSource: PlaybackSource?
+    /// The position at the last UI tick (`PlaybackModel.tickInterval`).
+    private(set) var currentTime: Double = 0
+    /// The current item's duration at the last UI tick, once known.
+    private(set) var duration: Double?
+    /// The player is playing or waiting to play, rather than paused.
+    private(set) var isPlaying = false
+
+    @ObservationIgnored private weak var model: PlaybackModel?
+    @ObservationIgnored private var timeObservers: [Any] = []
+    @ObservationIgnored private var observations: [NSKeyValueObservation] = []
+    @ObservationIgnored private var itemObservation: NSKeyValueObservation?
+    @ObservationIgnored private var endObserver: (any NSObjectProtocol)?
+    @ObservationIgnored private var failureObserver: (any NSObjectProtocol)?
+    @ObservationIgnored private var artworkTask: Task<Void, Never>?
+    @ObservationIgnored private var subtitleTask: Task<Void, Never>?
+    @ObservationIgnored private var loadedSource: PlaybackSource?
     /// Quiet until `loadedSource`'s item is told to play, so buffering flips
     /// and the previous item's end-of-play pause are not reported against it.
-    private var playStateForwarding = PlayStateForwarding()
+    @ObservationIgnored private var playStateForwarding = PlayStateForwarding()
 
     private var position: Double? {
         let seconds = player.currentTime().seconds
@@ -32,7 +41,7 @@ final class PlayerDriver {
         return seconds.isFinite ? seconds : nil
     }
 
-    private var duration: Double? {
+    private var itemDuration: Double? {
         let seconds = player.currentItem?.duration.seconds
 
         return seconds?.isFinite == true ? seconds : nil
@@ -46,7 +55,11 @@ final class PlayerDriver {
                 driver.model?.playerTimeUpdated(position: position)
             },
             addTimeObserver(every: PlaybackModel.tickInterval) { driver, position in
-                driver.model?.playerTick(position: position, duration: driver.duration)
+                let duration = driver.itemDuration
+
+                driver.currentTime = position
+                driver.duration = duration
+                driver.model?.playerTick(position: position, duration: duration)
             },
         ]
         observations.append(
@@ -141,7 +154,40 @@ final class PlayerDriver {
 
     func skip(to seconds: Double) {
         Log.info("video.skip_segment", ["targetSeconds": seconds])
+        seek(to: seconds)
+    }
+
+    /// Does nothing until the current item is ready, so a press while it
+    /// loads cannot start it before its resume seek.
+    func togglePlayPause() {
+        guard player.currentItem?.status == .readyToPlay else {
+            return
+        }
+
+        if player.timeControlStatus == .paused {
+            player.play()
+        } else {
+            player.pause()
+        }
+    }
+
+    func pause() {
+        player.pause()
+    }
+
+    func seek(to seconds: Double) {
         player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
+    /// Moves `seconds` forward (or back, when negative), within the item.
+    func skip(by seconds: Double) {
+        guard let position else {
+            return
+        }
+
+        let target = max(0, position + seconds)
+
+        seek(to: itemDuration.map { min(target, $0) } ?? target)
     }
 
     /// Replaces the player's item with `source`. A `nil` source (the next
@@ -153,6 +199,8 @@ final class PlayerDriver {
 
         loadedSource = source
         playStateForwarding.reset()
+        currentTime = source.media.resumePositionSeconds
+        duration = nil
 
         // Direct sources authenticate through request headers; tokens never
         // go into the URL.
@@ -177,8 +225,8 @@ final class PlayerDriver {
 
     // MARK: Metadata
 
-    /// Shown by the player UI (title, subtitle, description) and, on tvOS,
-    /// in the swipe-down info panel.
+    /// Shown by the system player on iPhone and iPad (title, subtitle,
+    /// description). The tvOS player draws its own controls and ignores it.
     private static func metadata(for media: CurrentMedia) -> [AVMetadataItem] {
         var items: [AVMetadataItem] = [metadataItem(.commonIdentifierTitle, media.headline as NSString)]
 
@@ -208,7 +256,7 @@ final class PlayerDriver {
     }
 
     /// Artwork arrives after the item starts; Jellyfin may serve WebP, so it
-    /// is re-encoded as JPEG for the info panel.
+    /// is re-encoded as JPEG for the system player.
     private func loadArtwork(for media: CurrentMedia, into item: AVPlayerItem) {
         artworkTask?.cancel()
 
@@ -361,6 +409,10 @@ final class PlayerDriver {
     }
 
     private func timeControlStatusChanged(_ status: AVPlayer.TimeControlStatus) {
+        if self.isPlaying != (status != .paused) {
+            self.isPlaying = status != .paused
+        }
+
         let isPlaying: Bool
 
         switch status {

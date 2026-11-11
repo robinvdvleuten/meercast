@@ -215,8 +215,9 @@ extension View {
         #endif
     }
 
-    /// Profile tiles draw their own focus effect (see `ProfileTile`), so the
-    /// system adds no platter; on iOS they give press feedback.
+    /// For labels that draw their own focus effect (`ProfileTile`,
+    /// `UpNextCompactCard`), so the system adds no platter; on iOS they give
+    /// press feedback.
     @ViewBuilder
     func profileButtonStyle() -> some View {
         #if os(tvOS)
@@ -227,22 +228,43 @@ extension View {
     }
 }
 
-/// A hero action label. tvOS colours unfocused bordered labels with the
-/// accent, which is hard to read over artwork; keep them white and switch to
-/// dark once the focused platter turns white.
+/// An action label over artwork or video. tvOS colours unfocused bordered
+/// labels with the accent, which is hard to read over artwork; keep them
+/// white and switch to dark once the focused platter turns white.
 struct ActionLabel: View {
-    let title: LocalizedStringKey
-    let systemImage: String
+    private let title: Text
+    private let systemImage: String?
 
     #if os(tvOS)
         @Environment(\.isFocused) private var isFocused
     #endif
 
+    init(title: LocalizedStringKey, systemImage: String? = nil) {
+        self.title = Text(title)
+        self.systemImage = systemImage
+    }
+
+    /// For a title that is already localized, such as a skip prompt's.
+    init(verbatim title: String, systemImage: String? = nil) {
+        self.title = Text(verbatim: title)
+        self.systemImage = systemImage
+    }
+
     var body: some View {
-        Label(title, systemImage: systemImage)
-            #if os(tvOS)
-                .foregroundStyle(isFocused ? Color.black : Color.white)
-            #endif
+        Group {
+            if let systemImage {
+                Label {
+                    title
+                } icon: {
+                    Image(systemName: systemImage)
+                }
+            } else {
+                title
+            }
+        }
+        #if os(tvOS)
+            .foregroundStyle(isFocused ? Color.black : Color.white)
+        #endif
     }
 }
 
