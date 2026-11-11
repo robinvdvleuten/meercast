@@ -19,10 +19,15 @@ final class PlayerDriver {
     private(set) var currentTime: Double = 0
     /// The current item's duration at the last UI tick, once known.
     private(set) var duration: Double?
-    /// The player is playing or waiting to play, rather than paused.
+    /// The driver has started the loaded item (after its resume seek) and
+    /// the player is playing or waiting to play it, rather than paused.
+    /// False while an item loads, even though the player keeps its rate
+    /// across `replaceCurrentItem`.
     private(set) var isPlaying = false
 
     @ObservationIgnored private weak var model: PlaybackModel?
+    /// `loadedSource`'s item was told to play, after its resume seek.
+    @ObservationIgnored private var hasStartedItem = false
     @ObservationIgnored private var timeObservers: [Any] = []
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     @ObservationIgnored private var itemObservation: NSKeyValueObservation?
@@ -157,10 +162,11 @@ final class PlayerDriver {
         seek(to: seconds)
     }
 
-    /// Does nothing until the current item is ready, so a press while it
-    /// loads cannot start it before its resume seek.
+    /// Does nothing until the driver has started the loaded item, so a press
+    /// while it loads or seeks to its resume position cannot start it early
+    /// or play it without its play state being reported.
     func togglePlayPause() {
-        guard player.currentItem?.status == .readyToPlay else {
+        guard hasStartedItem else {
             return
         }
 
@@ -202,6 +208,8 @@ final class PlayerDriver {
 
         loadedSource = source
         playStateForwarding.reset()
+        hasStartedItem = false
+        updateIsPlaying()
         currentTime = source.media.resumePositionSeconds
         duration = nil
 
@@ -346,6 +354,8 @@ final class PlayerDriver {
 
         loadedSource = nil
         playStateForwarding.reset()
+        hasStartedItem = false
+        updateIsPlaying()
         itemObservation = nil
         Log.error("video.item_failed", ["error": error, "errorDomain": lastEvent?.errorDomain, "errorStatusCode": lastEvent?.errorStatusCode])
         model?.playerFailed(error.map { errorMessage($0, fallback: fallback) } ?? fallback, position: position)
@@ -408,13 +418,21 @@ final class PlayerDriver {
 
     private func startPlaying() {
         playStateForwarding.itemStartedPlaying()
+        hasStartedItem = true
         player.play()
+        updateIsPlaying()
+    }
+
+    private func updateIsPlaying() {
+        let isPlaying = hasStartedItem && player.timeControlStatus != .paused
+
+        if self.isPlaying != isPlaying {
+            self.isPlaying = isPlaying
+        }
     }
 
     private func timeControlStatusChanged(_ status: AVPlayer.TimeControlStatus) {
-        if self.isPlaying != (status != .paused) {
-            self.isPlaying = status != .paused
-        }
+        updateIsPlaying()
 
         let isPlaying: Bool
 

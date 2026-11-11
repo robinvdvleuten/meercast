@@ -60,6 +60,10 @@ public final class PlaybackModel {
     /// The player screen draws scrub previews, so the manifest is worth a
     /// request per source; screens that do not send none.
     private let loadsTrickplay: Bool
+    /// The user is picking a position the player has not seeked to yet
+    /// (`scrubbingChanged`). The real position says nothing about what they
+    /// want, so Up Next stops counting down and the credits do not advance.
+    @ObservationIgnored private var isScrubbing = false
 
     public var source: PlaybackSource? {
         if case .ready(let source) = state { source } else { nil }
@@ -163,6 +167,18 @@ public final class PlaybackModel {
         upNextCountdown = nil
     }
 
+    /// The player screen started or ended a scrub that has not seeked yet.
+    /// While it lasts, the Up Next countdown is hidden and the credits do not
+    /// advance; once it ends, the next tick counts from the real position
+    /// again. The natural end still advances: nothing is left to play.
+    public func scrubbingChanged(_ isScrubbing: Bool) {
+        self.isScrubbing = isScrubbing
+
+        if isScrubbing {
+            setIfChanged(\.upNextCountdown, nil)
+        }
+    }
+
     // MARK: Player events
 
     /// Progress reporting, at `reportingInterval`.
@@ -200,7 +216,7 @@ public final class PlaybackModel {
         setIfChanged(\.skipPrompt, skipPrompt)
         prefetchNextSourceIfNeeded()
 
-        guard upNext != nil else {
+        guard upNext != nil, !isScrubbing else {
             setIfChanged(\.upNextCountdown, nil)
             return
         }
@@ -518,6 +534,12 @@ public final class PlaybackModel {
                     ["itemId": itemId, "mediaSourceId": mediaSourceId, "thumbnailCount": manifest?.thumbnailCount, "width": manifest?.width]
                 )
             } catch {
+                // A newer source or the end of playback cancelled it; that is
+                // not a failure.
+                guard !Task.isCancelled else {
+                    return
+                }
+
                 Log.info("play.trickplay_unavailable", ["error": error, "itemId": itemId, "mediaSourceId": mediaSourceId])
             }
         }

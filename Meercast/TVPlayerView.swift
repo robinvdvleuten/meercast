@@ -135,6 +135,8 @@
             currentItemObservation = nil
             displayCriteriaTask?.cancel()
             holdTask?.cancel()
+            // A dismissal mid-scrub must not keep a sheet downloading and decoding.
+            trickplaySheets.request(nil)
             displayManager?.preferredDisplayCriteria = nil
 
             if let backgroundObserver {
@@ -348,7 +350,9 @@
 
         @FocusState private var focus: PlayerFocus?
         /// Focus left the Audio and Subtitles control for its menu, which is
-        /// outside these views. Only for focus and the remote, never the model.
+        /// outside these views, while the control was still on screen. Only
+        /// for focus and the remote, never the model, and it swallows at most
+        /// one Menu press, so Menu can always hide the controls or close.
         @State private var isTrackMenuOpen = false
 
         private var isFailed: Bool {
@@ -367,6 +371,13 @@
 
         private var showsTrackMenu: Bool {
             barVisible && playback.source?.offersTrackChoice == true
+        }
+
+        /// Playing as far as the controls care: an item is ready and the
+        /// driver has started it. Not while the next one loads, when the
+        /// player may still report a rate.
+        private var isPlayingForControls: Bool {
+            driver.isPlaying && playback.source != nil
         }
 
         /// The sheet the scrub preview shows from; `nil` when not scrubbing or
@@ -449,22 +460,37 @@
                     .ignoresSafeArea()
             }
             .defaultFocus($focus, preferredFocus)
+            // Try Again takes focus whenever playback fails, because the
+            // failure keeps the controls up; Skip and Up Next only while the
+            // controls are hidden, so they never pull focus off the bar or
+            // the track control the user is on.
             .onChange(of: preferredFocus) { _, preferred in
-                if !controlsVisible {
+                if preferred == .retry || !controlsVisible {
                     focus = preferred
                 }
             }
             .onChange(of: focus, initial: true) { old, new in
                 transportFocusChanged(new == .transport)
 
-                if new == nil, old == .tracks {
+                // Only an open menu takes focus away from a control that is
+                // still on screen; a row that just went away (hidden
+                // controls, a reload) is not a menu.
+                if new == nil, old == .tracks, showsTrackMenu {
                     isTrackMenuOpen = true
                 } else if new != nil {
                     isTrackMenuOpen = false
                 }
 
-                // The controls must not hide under the control or its menu.
-                controls.heldChanged(new == .tracks || isTrackMenuOpen, at: .now)
+                updateHeld()
+            }
+            .onChange(of: showsTrackMenu) { _, shows in
+                if !shows {
+                    isTrackMenuOpen = false
+                    updateHeld()
+                }
+            }
+            .onChange(of: controls.isScrubbing, initial: true) { _, isScrubbing in
+                playback.scrubbingChanged(isScrubbing)
             }
             // A pending position belongs to the item it was picked in.
             .onChange(of: playback.media.itemId) {
@@ -488,7 +514,7 @@
             .onChange(of: previewSheet, initial: true) { _, sheet in
                 trickplaySheets.request(sheet)
             }
-            .onChange(of: driver.isPlaying, initial: true) { _, isPlaying in
+            .onChange(of: isPlayingForControls, initial: true) { _, isPlaying in
                 controls.playingChanged(isPlaying, at: .now)
             }
             .onAppear {
@@ -496,17 +522,7 @@
             }
             .onPlayPauseCommand(perform: selectPressed)
             .onMoveCommand(perform: movePressed)
-            .onExitCommand {
-                // The open menu closes itself first; never close the player
-                // from under it.
-                guard !isTrackMenuOpen else {
-                    return
-                }
-
-                if controls.menuPressed(isFailed: isFailed, at: .now) {
-                    dismiss()
-                }
-            }
+            .onExitCommand(perform: exitPressed)
             .task(id: controls.hideDeadline) {
                 guard let deadline = controls.hideDeadline else {
                     return
@@ -525,6 +541,32 @@
             let format = TimeFormat(duration: driver.duration)
 
             return Text("\(format.string(driver.currentTime)) of \(format.string(driver.duration ?? 0))")
+        }
+
+        /// The controls must not hide under the track control or its menu.
+        private func updateHeld() {
+            controls.heldChanged(focus == .tracks || isTrackMenuOpen, at: .now)
+        }
+
+        /// Menu. A press that reaches us while the track menu seems open is
+        /// swallowed once (the menu closes itself), never more, so the next
+        /// press always hides the controls or closes the player. Before our
+        /// own hide removes the track row, focus moves to the bar, so the
+        /// row's disappearance is never taken for an open menu.
+        private func exitPressed() {
+            if isTrackMenuOpen {
+                isTrackMenuOpen = false
+                updateHeld()
+                return
+            }
+
+            let wasShown = controls.isShown
+
+            if controls.menuPressed(isFailed: isFailed, at: .now) {
+                dismiss()
+            } else if wasShown, !controls.isShown, focus == .tracks {
+                focus = .transport
+            }
         }
 
         /// Select and Play/Pause: end a scrub at its position, else play or pause.

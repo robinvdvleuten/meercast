@@ -981,6 +981,66 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         #expect(model.session.queue.lastActiveItemId == nil)
     }
 
+    @Test func aPendingScrubStopsTheCreditsCountdown() async throws {
+        routeSegments()
+
+        let model = try start()
+
+        await eventually { model.source != nil && model.nextMedia != nil }
+        try await Task.sleep(for: .milliseconds(30))
+
+        model.playerTick(position: 91, duration: 100)
+        #expect(model.upNextCountdown == 9)
+
+        model.scrubbingChanged(true)
+        #expect(model.upNextCountdown == nil)
+
+        model.playerTick(position: 100.5, duration: 101)
+
+        #expect(model.media.itemId == "current")
+        #expect(model.upNext?.itemId == "next")
+        #expect(model.upNextCountdown == nil)
+        #expect(model.session.queue.recentCompletedItemIds.isEmpty)
+
+        // Committed back before the credits: nothing to count down.
+        model.scrubbingChanged(false)
+        model.playerTick(position: 50, duration: 101)
+
+        #expect(model.media.itemId == "current")
+        #expect(model.upNext == nil)
+    }
+
+    @Test func endingAScrubInTheCreditsCountsFromTheRealPosition() async throws {
+        routeSegments()
+
+        let model = try start()
+
+        await eventually { model.source != nil && model.nextMedia != nil }
+        try await Task.sleep(for: .milliseconds(30))
+
+        model.scrubbingChanged(true)
+        model.playerTick(position: 92, duration: 100)
+        #expect(model.upNextCountdown == nil)
+
+        model.scrubbingChanged(false)
+        model.playerTick(position: 93, duration: 100)
+        #expect(model.upNextCountdown == 7)
+    }
+
+    @Test func theNaturalEndAdvancesDuringAScrub() async throws {
+        routeSegments()
+
+        let model = try start()
+
+        await eventually { model.source != nil && model.nextMedia != nil }
+        try await Task.sleep(for: .milliseconds(30))
+
+        model.scrubbingChanged(true)
+        model.playerDidPlayToEnd(position: 100)
+
+        #expect(model.media.itemId == "next")
+    }
+
     @Test func watchCreditsHidesUpNextUntilTheNaturalEnd() async throws {
         routeSegments()
 
