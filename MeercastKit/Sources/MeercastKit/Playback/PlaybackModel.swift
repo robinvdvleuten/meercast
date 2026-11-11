@@ -87,6 +87,12 @@ public final class PlaybackModel {
     /// What the current item's source is negotiated with: fallbacks and the
     /// user's track choices. Reset for every item.
     @ObservationIgnored private var options = PlaybackOptions()
+    /// The player is sending video to an AirPlay receiver. The receiver
+    /// fetches the stream itself, without the request headers direct sources
+    /// authenticate with, so only HLS (whose URL carries its own api key) can
+    /// play there. Outlives items: it applies to every source negotiated while
+    /// it is set.
+    @ObservationIgnored private var isExternalPlaybackActive = false
     @ObservationIgnored private var segmentsTask: Task<Void, Never>?
     @ObservationIgnored private var sourceTask: Task<Void, Never>?
     @ObservationIgnored private var nextTask: Task<Void, Never>?
@@ -295,6 +301,43 @@ public final class PlaybackModel {
         }
     }
 
+    /// The player started or stopped sending video to an external receiver
+    /// (AirPlay). Starting moves a direct source to HLS at the current
+    /// position, and keeps later items off direct play too. Stopping leaves
+    /// the current item alone; the next one negotiates normally again.
+    public func externalPlaybackChanged(isActive: Bool, position: Double?) {
+        guard isActive != isExternalPlaybackActive else {
+            return
+        }
+
+        isExternalPlaybackActive = isActive
+        Log.info("play.external_playback_changed", ["isActive": isActive, "itemId": media.itemId])
+
+        guard isActive else {
+            return
+        }
+
+        options.allowsDirect = false
+
+        // A prefetched direct source, or one still being fetched, would not
+        // play on the receiver either; the next tick fetches it again.
+        if prefetchedSource?.playMethod != .transcode {
+            prefetchTask?.cancel()
+            prefetchedSource = nil
+            prefetchItemId = nil
+        }
+
+        switch state {
+        case .ready(let source) where source.playMethod != .transcode:
+            restreamThroughHls(from: source, at: position, audio: source.selectedAudioIndex, subtitle: source.selectedSubtitleIndex)
+        case .loading:
+            // The lookup in flight may come back with a direct source.
+            reloadSource()
+        default:
+            break
+        }
+    }
+
     public func selectAudioTrack(_ index: Int, at position: Double?) {
         guard let source, source.selectedAudioIndex != index else {
             return
@@ -317,6 +360,13 @@ public final class PlaybackModel {
     /// `AVPlayer` cannot pick from a direct source.
     private func switchTracks(from source: PlaybackSource, at position: Double?, audio: Int?, subtitle: Int?) {
         Log.info("play.tracks_selected", ["audioIndex": audio, "itemId": media.itemId, "subtitleIndex": subtitle])
+        restreamThroughHls(from: source, at: position, audio: audio, subtitle: subtitle)
+    }
+
+    /// Replaces the current source with an HLS one at the current position,
+    /// with the given tracks. Not a failure: the old source reports a normal
+    /// stop and the new one a fresh start.
+    private func restreamThroughHls(from source: PlaybackSource, at position: Double?, audio: Int?, subtitle: Int?) {
         updatePosition(position)
 
         let resume = report?.position ?? source.media.resumePositionSeconds
@@ -359,6 +409,20 @@ public final class PlaybackModel {
         }
     }
 
+    /// What a new item negotiates with: the defaults, minus direct play while
+    /// an AirPlay receiver is the destination.
+    private func negotiationDefaults() -> PlaybackOptions {
+        var options = PlaybackOptions()
+
+        options.allowsDirect = !isExternalPlaybackActive
+
+        return options
+    }
+
+    private func isUsableWhereItPlays(_ source: PlaybackSource) -> Bool {
+        !isExternalPlaybackActive || source.playMethod == .transcode
+    }
+
     private func reloadSource() {
         sourceTask?.cancel()
         state = .loading
@@ -382,9 +446,9 @@ public final class PlaybackModel {
         skipPrompt = nil
         segments = []
         prefetchItemId = nil
-        options = PlaybackOptions()
+        options = negotiationDefaults()
 
-        if let prefetchedSource, prefetchedSource.media.itemId == media.itemId {
+        if let prefetchedSource, prefetchedSource.media.itemId == media.itemId, isUsableWhereItPlays(prefetchedSource) {
             self.prefetchedSource = nil
             Log.info("play.playback_source_prefetch_used", ["itemId": media.itemId, "playSessionId": prefetchedSource.playSessionId])
             sourceReady(prefetchedSource)
@@ -488,9 +552,9 @@ public final class PlaybackModel {
         prefetchItemId = nextMedia.itemId
         prefetchTask = Task {
             do {
-                let source = try await client.playbackSource(for: nextMedia)
+                let source = try await client.playbackSource(for: nextMedia, options: negotiationDefaults())
 
-                guard !Task.isCancelled else {
+                guard !Task.isCancelled, isUsableWhereItPlays(source) else {
                     return
                 }
 

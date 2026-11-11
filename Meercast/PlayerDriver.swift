@@ -58,6 +58,21 @@ final class PlayerDriver {
                 }
             }
         )
+        // AirPlay receivers fetch the stream themselves, without the request
+        // headers direct sources need; the model moves to HLS.
+        observations.append(
+            player.observe(\.isExternalPlaybackActive, options: [.new]) { [weak self] player, _ in
+                let isActive = player.isExternalPlaybackActive
+
+                Task { @MainActor in
+                    guard let self else {
+                        return
+                    }
+
+                    self.model?.externalPlaybackChanged(isActive: isActive, position: self.position)
+                }
+            }
+        )
         endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: nil, queue: .main) {
             [weak self] notification in
             let endedItem = (notification.object as AnyObject?).map(ObjectIdentifier.init)
