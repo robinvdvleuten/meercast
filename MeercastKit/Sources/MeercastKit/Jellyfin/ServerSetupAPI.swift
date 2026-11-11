@@ -46,13 +46,13 @@ extension JellyfinAPI {
         let isEnabled: Bool = try await get("/QuickConnect/Enabled")
 
         guard isEnabled else {
-            throw MeercastError("Quick Connect is not enabled on this server.")
+            throw MeercastError(String(localized: "Quick Connect is not enabled on this server.", bundle: .module))
         }
 
         let result: QuickConnectResult = try await post("/QuickConnect/Initiate")
 
         guard let code = result.code, !code.isEmpty, let secret = result.secret, !secret.isEmpty else {
-            throw MeercastError("The server did not return a Quick Connect code.")
+            throw MeercastError(String(localized: "The server did not return a Quick Connect code.", bundle: .module))
         }
 
         return QuickConnectSession(code: code, secret: secret)

@@ -219,14 +219,14 @@ final class PlaybackPresentation: NSObject, AVPlayerViewControllerDelegate {
                 // Static titles: rebuilding the buttons every countdown second
                 // would move focus. The tile counts down instead.
                 actions.append(
-                    UIAction(title: "Play Now", image: UIImage(systemName: "play.fill")) { [weak self] _ in
+                    UIAction(title: String(localized: "Play Now"), image: UIImage(systemName: "play.fill")) { [weak self] _ in
                         self?.driver.playUpNext()
                     }
                 )
 
                 if playback.isInCredits {
                     actions.append(
-                        UIAction(title: "Watch Credits", image: UIImage(systemName: "text.alignleft")) { [weak self] _ in
+                        UIAction(title: String(localized: "Watch Credits"), image: UIImage(systemName: "text.alignleft")) { [weak self] _ in
                             self?.playback.watchCredits()
                         }
                     )
@@ -243,7 +243,7 @@ final class PlaybackPresentation: NSObject, AVPlayerViewControllerDelegate {
         private func updateTransportBarItems() {
             if case .failed = playback.state {
                 playerViewController.transportBarCustomMenuItems = [
-                    UIAction(title: "Try Again", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
+                    UIAction(title: String(localized: "Try Again"), image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
                         self?.driver.retry()
                     }
                 ]
@@ -264,7 +264,7 @@ final class PlaybackPresentation: NSObject, AVPlayerViewControllerDelegate {
             if source.audioTracks.count > 1 {
                 sections.append(
                     UIMenu(
-                        title: "Audio", options: .displayInline,
+                        title: String(localized: "Audio"), options: .displayInline,
                         children: source.audioTracks.map { track in
                             UIAction(title: track.title, state: track.index == source.selectedAudioIndex ? .on : .off) { [weak self] _ in
                                 self?.driver.selectAudioTrack(track.index)
@@ -275,13 +275,13 @@ final class PlaybackPresentation: NSObject, AVPlayerViewControllerDelegate {
             }
 
             if !source.subtitleTracks.isEmpty {
-                let off = UIAction(title: "Off", state: source.selectedSubtitleIndex == nil ? .on : .off) { [weak self] _ in
+                let off = UIAction(title: String(localized: "Off"), state: source.selectedSubtitleIndex == nil ? .on : .off) { [weak self] _ in
                     self?.driver.selectSubtitleTrack(nil)
                 }
 
                 sections.append(
                     UIMenu(
-                        title: "Subtitles", options: .displayInline,
+                        title: String(localized: "Subtitles"), options: .displayInline,
                         children: [off]
                             + source.subtitleTracks.map { track in
                                 UIAction(title: track.title, state: track.index == source.selectedSubtitleIndex ? .on : .off) { [weak self] _ in
@@ -293,7 +293,7 @@ final class PlaybackPresentation: NSObject, AVPlayerViewControllerDelegate {
             }
 
             playerViewController.transportBarCustomMenuItems = [
-                UIMenu(title: "Audio and Subtitles", image: UIImage(systemName: "text.bubble"), children: sections)
+                UIMenu(title: String(localized: "Audio and Subtitles"), image: UIImage(systemName: "text.bubble"), children: sections)
             ]
         }
     #endif
@@ -609,7 +609,7 @@ private struct CountdownRing: View {
 
                 if !source.subtitleTracks.isEmpty {
                     Section("Subtitles") {
-                        choice("Off", isSelected: source.selectedSubtitleIndex == nil) {
+                        choice(String(localized: "Off"), isSelected: source.selectedSubtitleIndex == nil) {
                             driver.selectSubtitleTrack(nil)
                         }
 

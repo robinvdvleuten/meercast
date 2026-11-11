@@ -18,22 +18,22 @@ public struct JellyfinHTTPError: Error, Equatable, Sendable {
 }
 
 /// Turns any error into a message that is safe to show and log.
-public func errorMessage(_ error: any Error, fallback: String = "Unknown error") -> String {
+public func errorMessage(_ error: any Error, fallback: String? = nil) -> String {
     switch error {
     case let error as JellyfinHTTPError:
         switch error.status {
-        case 401: "The Jellyfin session is no longer valid. Sign in again."
-        case 403: "The Jellyfin server refused this request."
-        case 404: "The Jellyfin server could not find the requested item."
-        case 500...: "The Jellyfin server returned an error (\(error.status))."
-        default: "The Jellyfin server rejected the request (\(error.status))."
+        case 401: String(localized: "The Jellyfin session is no longer valid. Sign in again.", bundle: .module)
+        case 403: String(localized: "The Jellyfin server refused this request.", bundle: .module)
+        case 404: String(localized: "The Jellyfin server could not find the requested item.", bundle: .module)
+        case 500...: String(localized: "The Jellyfin server returned an error (\(error.status)).", bundle: .module)
+        default: String(localized: "The Jellyfin server rejected the request (\(error.status)).", bundle: .module)
         }
     case let error as MeercastError:
         error.message
     case let error as URLError:
         error.localizedDescription
     default:
-        fallback
+        fallback ?? String(localized: "Unknown error", bundle: .module)
     }
 }
 

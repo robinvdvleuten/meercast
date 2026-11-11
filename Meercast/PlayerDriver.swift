@@ -276,7 +276,7 @@ final class PlayerDriver {
         }
 
         let lastEvent = player.currentItem?.errorLog()?.events.last
-        let fallback = "Unable to play this video."
+        let fallback = String(localized: "Unable to play this video.")
 
         loadedSource = nil
         playStateForwarding.reset()

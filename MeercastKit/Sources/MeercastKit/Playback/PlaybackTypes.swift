@@ -65,7 +65,7 @@ public struct CurrentMedia: Hashable, Identifiable, Sendable {
 
         let minutes = Int((runtimeSeconds / 60).rounded())
 
-        return minutes > 0 ? "\(minutes) min" : nil
+        return minutes > 0 ? String(localized: "\(minutes) min", bundle: .module) : nil
     }
 
     /// The series name for episodes, else the item title.
@@ -111,7 +111,7 @@ public struct CurrentMedia: Hashable, Identifiable, Sendable {
 
         let minutes = Int((max(0, runtimeSeconds - resumePositionSeconds) / 60).rounded(.up))
 
-        return minutes > 0 ? "\(minutes) min left" : "Almost done"
+        return minutes > 0 ? String(localized: "\(minutes) min left", bundle: .module) : String(localized: "Almost done", bundle: .module)
     }
 }
 
@@ -137,7 +137,7 @@ public struct PlaybackTrack: Equatable, Sendable {
 
     /// What the track menus show.
     public var title: String {
-        displayTitle ?? language ?? "Track \(index)"
+        displayTitle ?? language ?? String(localized: "Track \(index)", bundle: .module)
     }
 }
 

@@ -171,7 +171,11 @@ public final class PlaybackModel {
         let skipPrompt =
             segments
             .first { $0.kind != .outro && position >= $0.startSeconds && position < $0.endSeconds - 1 }
-            .map { SkipPrompt(title: $0.kind == .intro ? "Skip Intro" : "Skip Recap", targetSeconds: $0.endSeconds) }
+            .map {
+                SkipPrompt(
+                    title: $0.kind == .intro ? String(localized: "Skip Intro", bundle: .module) : String(localized: "Skip Recap", bundle: .module),
+                    targetSeconds: $0.endSeconds)
+            }
 
         setIfChanged(\.isNearEnd, isNearEnd)
         setIfChanged(\.isInCredits, isInCredits)
@@ -429,7 +433,7 @@ public final class PlaybackModel {
 
             Log.error("play.playback_source_lookup_failed", ["error": error, "itemId": media.itemId])
             requiresSignIn = (error as? JellyfinHTTPError)?.status == 401
-            state = .failed(errorMessage(error, fallback: "Unable to start playback."))
+            state = .failed(errorMessage(error, fallback: String(localized: "Unable to start playback.", bundle: .module)))
         }
     }
 

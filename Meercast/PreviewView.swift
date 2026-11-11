@@ -203,7 +203,7 @@ struct PreviewView: View {
         let user = preview.session.user
 
         return Menu {
-            Section(user.name ?? "Signed in") {
+            Section(user.name ?? String(localized: "Signed in")) {
                 Button("Switch user", systemImage: "person.2") {
                     Log.info("preview.switch_user")
                     sessions.clearActiveSession()
@@ -218,7 +218,7 @@ struct PreviewView: View {
             // An icon-only Label keeps its title as the spoken name, which
             // tvOS applies to the focusable menu element.
             Label {
-                Text("Account, \(user.name ?? "signed in")")
+                Text("Account, \(user.name ?? String(localized: "signed in"))")
             } icon: {
                 UserAvatar(name: user.name, imageURL: preview.session.userImageURL, size: Theme.avatarSize)
             }
@@ -419,7 +419,7 @@ private struct PreviewSkeleton: View {
         VStack(alignment: .leading, spacing: Theme.detailSpacing) {
             Text("Something to watch")
                 .font(Theme.titleFont)
-            Text("2024 · 45 min · TV-14")
+            Text(verbatim: "2024 · 45 min · TV-14")
                 .font(Theme.metadataFont)
 
             HStack(spacing: 14) {
@@ -428,7 +428,7 @@ private struct PreviewSkeleton: View {
             }
             .padding(.top, 4)
 
-            Text("A placeholder overview long enough to wrap onto a second and third line, roughly the size of a real one.")
+            Text(verbatim: "A placeholder overview long enough to wrap onto a second and third line, roughly the size of a real one.")
                 .font(Theme.bodyFont)
                 .lineLimit(3)
                 .frame(maxWidth: Theme.overviewWidth, alignment: .leading)
@@ -444,7 +444,7 @@ private struct PreviewSkeleton: View {
         .accessibilityLabel("Finding something to watch")
     }
 
-    private func placeholderButton(_ title: String) -> some View {
+    private func placeholderButton(_ title: LocalizedStringKey) -> some View {
         Label(title, systemImage: "play.fill")
             .font(.headline)
             .hidden()

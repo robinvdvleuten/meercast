@@ -106,6 +106,6 @@ func loadOrCreateDeviceId(_ storage: any SecureStorage) throws -> String {
 
         return deviceId
     } catch {
-        throw MeercastError("Unable to load the Jellyfin device identity.")
+        throw MeercastError(String(localized: "Unable to load the Jellyfin device identity.", bundle: .module))
     }
 }

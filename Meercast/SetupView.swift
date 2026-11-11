@@ -111,7 +111,7 @@ struct SetupView: View {
         }
     }
 
-    private var subtitle: String {
+    private var subtitle: LocalizedStringKey {
         switch setup.status {
         case .quickConnectPending: "Approve this device to finish signing in."
         case .serverReady, .authenticated: "Choose your profile to start watching."
@@ -220,7 +220,7 @@ struct SetupView: View {
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(server.details.serverName ?? "Jellyfin server")
+                Text(server.details.serverName ?? String(localized: "Jellyfin server"))
                     .font(.headline)
                 Text(
                     [server.api.baseURL.host() ?? server.serverUrl, server.details.version.map { "Jellyfin \($0)" }].compactMap(\.self).joined(separator: " · ")
@@ -283,7 +283,7 @@ struct SetupView: View {
         .profileButtonStyle()
         .disabled(setup.status != .serverReady)
         .focused($focus, equals: .user(user.id))
-        .accessibilityLabel("Select \(user.name ?? "Jellyfin user")")
+        .accessibilityLabel("Select \(user.name ?? String(localized: "Jellyfin user"))")
         .accessibilityHint(isSaved ? "Saved session" : "Requires Quick Connect once")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
@@ -308,7 +308,7 @@ struct SetupView: View {
                     .shadow(color: .black.opacity(isFocused ? 0.5 : 0), radius: 18, y: 10)
 
                 VStack(spacing: 2) {
-                    Text(name ?? "Unnamed user")
+                    Text(name ?? String(localized: "Unnamed user"))
                         .font(.headline)
                         .lineLimit(2)
                         .multilineTextAlignment(.center)
@@ -471,7 +471,7 @@ private struct ServerAddressField: View {
                 Text(addedScheme ? "Connects to \(url). Type http:// first if your server doesn't use HTTPS." : "Connects to \(url).")
                     .foregroundStyle(.secondary)
             case .failure(let error):
-                Text(errorMessage(error, fallback: "Enter a valid Jellyfin server URL."))
+                Text(errorMessage(error, fallback: String(localized: "Enter a valid Jellyfin server URL.")))
                     .foregroundStyle(Theme.danger)
             }
         }
@@ -532,7 +532,7 @@ private struct ServerChoice: View {
 
 private struct QuickConnectStep: View {
     let number: Int
-    let text: String
+    let text: LocalizedStringKey
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {

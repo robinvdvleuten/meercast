@@ -77,7 +77,7 @@ public final class PreviewModel {
             }
 
             Log.error("preview.media_lookup_failed", ["error": error, "userId": session.user.id])
-            fail(error, fallback: "Unable to load the meercast video.")
+            fail(error, fallback: String(localized: "Unable to load the meercast video.", bundle: .module))
         }
     }
 
@@ -128,7 +128,7 @@ public final class PreviewModel {
 
             if (error as? JellyfinHTTPError)?.status == 401 {
                 session.currentMedia = nil
-                fail(error, fallback: "Unable to load the meercast video.")
+                fail(error, fallback: String(localized: "Unable to load the meercast video.", bundle: .module))
             }
         }
     }
@@ -146,7 +146,7 @@ public final class PreviewModel {
     public func playbackRequiresSignIn() {
         Log.info("preview.playback_requires_sign_in", ["userId": session.user.id])
         session.currentMedia = nil
-        fail(JellyfinHTTPError(status: 401), fallback: "Unable to load the meercast video.")
+        fail(JellyfinHTTPError(status: 401), fallback: String(localized: "Unable to load the meercast video.", bundle: .module))
     }
 
     private func startupMedia() async throws -> CurrentMedia {
@@ -208,7 +208,7 @@ public final class PreviewModel {
 
             guard let next else {
                 Log.info("preview.shuffle_empty", ["itemId": current.itemId, "seriesId": current.seriesId])
-                loadError = "No other meercast video found."
+                loadError = String(localized: "No other meercast video found.", bundle: .module)
                 return
             }
 
@@ -218,7 +218,7 @@ public final class PreviewModel {
             Log.info("preview.shuffle_succeeded", ["itemId": next.itemId, "seriesId": next.seriesId])
         } catch {
             Log.error("preview.shuffle_failed", ["error": error, "itemId": current.itemId])
-            fail(error, fallback: "Unable to shuffle meercast video.")
+            fail(error, fallback: String(localized: "Unable to shuffle meercast video.", bundle: .module))
         }
     }
 

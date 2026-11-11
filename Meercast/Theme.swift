@@ -210,7 +210,7 @@ extension View {
 /// accent, which is hard to read over artwork; keep them white and switch to
 /// dark once the focused platter turns white.
 struct ActionLabel: View {
-    let title: String
+    let title: LocalizedStringKey
     let systemImage: String
 
     #if os(tvOS)
@@ -273,7 +273,7 @@ struct ResumeProgressRow: View {
 }
 
 struct StatusRow: View {
-    let text: String
+    let text: LocalizedStringKey
 
     var body: some View {
         HStack(spacing: 12) {

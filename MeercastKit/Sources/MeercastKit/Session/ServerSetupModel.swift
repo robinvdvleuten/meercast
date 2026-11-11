@@ -118,7 +118,7 @@ public final class ServerSetupModel {
             Log.info("setup.connect_succeeded", ["publicUserCount": connectedServer?.users.count])
         } catch {
             Log.error("setup.connect_failed", ["error": error])
-            fail(errorMessage(error, fallback: "Unable to reach the Jellyfin server."))
+            fail(errorMessage(error, fallback: String(localized: "Unable to reach the Jellyfin server.", bundle: .module)))
         }
     }
 
@@ -139,7 +139,7 @@ public final class ServerSetupModel {
                 status = .authenticated
             } catch {
                 Log.error("setup.saved_user_activation_failed", ["error": error, "userId": userId])
-                fail(errorMessage(error, fallback: "Unable to activate the saved Jellyfin session."))
+                fail(errorMessage(error, fallback: String(localized: "Unable to activate the saved Jellyfin session.", bundle: .module)))
             }
 
             return
@@ -161,7 +161,7 @@ public final class ServerSetupModel {
             }
         } catch {
             Log.error("quick_connect.start_failed", ["error": error, "userId": user.id])
-            fail(errorMessage(error, fallback: "Unable to start Quick Connect."))
+            fail(errorMessage(error, fallback: String(localized: "Unable to start Quick Connect.", bundle: .module)))
         }
     }
 
@@ -222,7 +222,7 @@ public final class ServerSetupModel {
 
             if ContinuousClock.now >= deadline {
                 Log.warn("quick_connect.timeout", ["userId": expectedUser.id])
-                fail("Quick Connect timed out. Start a new code and try again.")
+                fail(String(localized: "Quick Connect timed out. Start a new code and try again.", bundle: .module))
                 return
             }
 
@@ -256,7 +256,7 @@ public final class ServerSetupModel {
                 }
 
                 Log.error("quick_connect.failed", ["error": error, "userId": expectedUser.id])
-                fail(errorMessage(error, fallback: "Quick Connect failed."))
+                fail(errorMessage(error, fallback: String(localized: "Quick Connect failed.", bundle: .module)))
                 return
             }
         }
@@ -268,15 +268,16 @@ public final class ServerSetupModel {
         guard let user = result.user, let userId = user.id, userId == expectedUser.id else {
             await server.api.revokeAccessToken(result.accessToken)
             Log.warn("quick_connect.user_mismatch", ["authenticatedUserId": result.user?.id, "expectedUserId": expectedUser.id])
-            fail(
-                "Quick Connect was authorized as \(result.user?.name ?? "another user"), not \(expectedUser.name ?? "the selected user")."
-            )
+            let authorized = result.user?.name ?? String(localized: "another user", bundle: .module)
+            let expected = expectedUser.name ?? String(localized: "the selected user", bundle: .module)
+
+            fail(String(localized: "Quick Connect was authorized as \(authorized), not \(expected).", bundle: .module))
             return
         }
 
         guard let accessToken = result.accessToken, !accessToken.isEmpty else {
             Log.error("quick_connect.missing_access_token", ["userId": userId])
-            fail("Jellyfin did not return an access token.")
+            fail(String(localized: "Jellyfin did not return an access token.", bundle: .module))
             return
         }
 

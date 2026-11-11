@@ -15,7 +15,7 @@ public func normalizeServerUrl(_ serverUrl: String) throws -> String {
     }
 
     guard !trimmedUrl.isEmpty else {
-        throw MeercastError("Enter a Jellyfin server URL.")
+        throw MeercastError(String(localized: "Enter a Jellyfin server URL.", bundle: .module))
     }
 
     let hasScheme = trimmedUrl.range(of: "^[a-z][a-z0-9+.-]*://", options: [.regularExpression, .caseInsensitive]) != nil
@@ -25,11 +25,11 @@ public func normalizeServerUrl(_ serverUrl: String) throws -> String {
         let url = URL(string: normalizedUrl, encodingInvalidCharacters: false),
         let host = url.host(), !host.isEmpty
     else {
-        throw MeercastError("Enter a valid Jellyfin server URL.")
+        throw MeercastError(String(localized: "Enter a valid Jellyfin server URL.", bundle: .module))
     }
 
     guard ["http", "https"].contains(url.scheme?.lowercased()) else {
-        throw MeercastError("The Jellyfin server URL must start with http:// or https://.")
+        throw MeercastError(String(localized: "The Jellyfin server URL must start with http:// or https://.", bundle: .module))
     }
 
     return normalizedUrl
@@ -62,7 +62,7 @@ public struct JellyfinAPI: Sendable {
         urlSession: URLSession = .shared
     ) throws {
         guard let baseURL = URL(string: try normalizeServerUrl(serverUrl)) else {
-            throw MeercastError("Enter a valid Jellyfin server URL.")
+            throw MeercastError(String(localized: "Enter a valid Jellyfin server URL.", bundle: .module))
         }
 
         self.baseURL = baseURL

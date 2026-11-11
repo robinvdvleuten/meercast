@@ -49,8 +49,8 @@ public final class ActiveSession {
 @MainActor
 @Observable
 public final class SessionModel {
-    static let restoreErrorMessage = "Unable to restore the saved Jellyfin session."
-    static let saveErrorMessage = "Unable to securely store the Jellyfin session."
+    static var restoreErrorMessage: String { String(localized: "Unable to restore the saved Jellyfin session.", bundle: .module) }
+    static var saveErrorMessage: String { String(localized: "Unable to securely store the Jellyfin session.", bundle: .module) }
     static let recentServerLimit = 5
 
     public private(set) var session: ActiveSession?
@@ -121,7 +121,7 @@ public final class SessionModel {
         let deviceId = try deviceId()
 
         guard var store = persistedStore, var userSession = store.users[userId] else {
-            throw MeercastError("No saved Jellyfin session exists for this user.")
+            throw MeercastError(String(localized: "No saved Jellyfin session exists for this user.", bundle: .module))
         }
 
         if let profile, profile.id == userId {

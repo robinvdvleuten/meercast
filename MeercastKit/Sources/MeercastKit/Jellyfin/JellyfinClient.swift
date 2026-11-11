@@ -110,7 +110,7 @@ public actor JellyfinClient {
         guard
             let ranked = rank(queueItems, context: PlaybackQueueContext(recentItemIds: recentItemIds, recentSeriesIds: recentSeriesIds)).first
         else {
-            throw MeercastError("No meercast video found.")
+            throw MeercastError(String(localized: "No meercast video found.", bundle: .module))
         }
 
         return try currentMedia(await resolveSeriesPlayableItem(ranked) ?? ranked)
@@ -222,7 +222,7 @@ public actor JellyfinClient {
         )
 
         guard let source = selectPlaybackSource(media, info.mediaSources ?? [], options, playSessionId: info.playSessionId) else {
-            throw MeercastError("Unable to start playback.")
+            throw MeercastError(String(localized: "Unable to start playback.", bundle: .module))
         }
 
         return source
@@ -485,7 +485,7 @@ public actor JellyfinClient {
 
     private nonisolated func currentMedia(_ item: JellyfinItem) throws -> CurrentMedia {
         guard let itemId = item.id else {
-            throw MeercastError("The meercast video is missing an item id.")
+            throw MeercastError(String(localized: "The meercast video is missing an item id.", bundle: .module))
         }
 
         let positionTicks = item.userData?.playbackPositionTicks ?? 0
@@ -506,7 +506,7 @@ public actor JellyfinClient {
             seriesId: item.seriesId,
             seriesName: item.seriesName,
             thumbnailURL: item.imageTags?[ImageType.primary.rawValue].map { imageURL(itemId: itemId, type: .primary, tag: $0, query: thumbnailImageQuery) },
-            title: item.name ?? "Meercast video"
+            title: item.name ?? String(localized: "Meercast video", bundle: .module)
         )
     }
 

@@ -12,6 +12,8 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "6.0"
+    # Lets Xcode extract UI strings into Meercast/Localizable.xcstrings.
+    SWIFT_EMIT_LOC_STRINGS: YES
     # The marketing version matches the version in App Store Connect. The
     # build number is the local default; the TestFlight workflow sets its own
     # for every upload.
