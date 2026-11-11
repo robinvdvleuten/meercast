@@ -17,7 +17,7 @@ CI (`.github/workflows/ci.yml`) runs these; do not restate them as prose elsewhe
 
 - Lint: `swift format lint --strict --recursive Meercast MeercastKit` (config in `.swift-format`). Fix with `swift format -i -r Meercast MeercastKit`.
 - Tests: `swift test --package-path MeercastKit` (Swift Testing, runs on macOS without a simulator).
-- Build: XcodeGen project, then `xcodebuild build` for the iOS and tvOS simulators. Swift 6 language mode makes data races compile errors.
+- Build: XcodeGen project (installed through `jdx/mise-action`, so CI uses the version pinned in `mise.toml`), then `xcodebuild build` for the iOS and tvOS simulators. Swift 6 language mode makes data races compile errors.
 
 TestFlight uploads are a separate, manually triggered workflow (`.github/workflows/testflight.yml`, see Commands).
 
