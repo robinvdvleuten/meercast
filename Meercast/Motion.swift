@@ -51,11 +51,17 @@ extension AnyTransition {
 
 extension View {
     /// A slow Ken Burns drift: zooms in towards the upper right over
-    /// `Motion.driftDuration` and back, for as long as `isActive`. Pass false
-    /// when the view is covered or the app is not active, so nothing animates
-    /// out of sight. Nothing moves with Reduce Motion.
-    func kenBurns(isActive: Bool) -> some View {
-        modifier(KenBurns(isActive: isActive))
+    /// `Motion.driftDuration` and back, for as long as the view is in the
+    /// hierarchy. Nothing moves with Reduce Motion.
+    ///
+    /// The drift is never stopped and restarted, because changing the phases
+    /// mid-drift can snap the zoom where the user sees it (Control Center,
+    /// the app switcher, an alert, the player's presentation sliding over).
+    /// It costs nothing while hidden: a backgrounded app does not render, and
+    /// a full-screen presentation such as the player removes the presenting
+    /// screen's views from the window until it is dismissed.
+    func kenBurns() -> some View {
+        modifier(KenBurns())
     }
 
     /// Reports how far this scroll view has scrolled from its resting
@@ -92,12 +98,10 @@ final class ParallaxTracker {
 }
 
 private struct KenBurns: ViewModifier {
-    let isActive: Bool
-
     @Environment(\.motion) private var motion
 
     func body(content: Content) -> some View {
-        content.phaseAnimator(isActive && motion.drifts ? [false, true] : [false]) { content, drifted in
+        content.phaseAnimator(motion.drifts ? [false, true] : [false]) { content, drifted in
             content.scaleEffect(drifted ? Motion.driftScale : 1, anchor: UnitPoint(x: Motion.driftAnchorX, y: Motion.driftAnchorY))
         } animation: { _ in
             .easeInOut(duration: Motion.driftDuration)

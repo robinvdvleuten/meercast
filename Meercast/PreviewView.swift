@@ -29,12 +29,6 @@ struct PreviewView: View {
         preview.session.currentMedia
     }
 
-    /// The hero is on screen: the app is active and no player covers it.
-    /// The backdrop only drifts while it is.
-    private var isHeroVisible: Bool {
-        scenePhase == .active && playingMedia == nil
-    }
-
     /// Full-bleed artwork with a leading column (TV, iPad, phone landscape)
     /// versus artwork on top with the details below (phone portrait).
     private var isWide: Bool {
@@ -185,10 +179,10 @@ struct PreviewView: View {
             .overlay {
                 if current == nil, preview.loadError == nil {
                     Theme.surface
-                        .shimmer(isActive: isHeroVisible)
+                        .shimmer(isActive: true)
                 } else {
                     BackdropImage(url: current?.backdropURL)
-                        .kenBurns(isActive: isHeroVisible)
+                        .kenBurns()
                 }
             }
             .clipped()
