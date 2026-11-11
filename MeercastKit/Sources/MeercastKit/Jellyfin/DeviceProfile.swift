@@ -35,8 +35,8 @@ func avPlayerDeviceProfile(decodesHEVC: Bool, maxBitrate: Int, requiresTSSegment
         maxStreamingBitrate: maxBitrate,
         name: "Meercast AVPlayer",
         subtitleProfiles: [
-            .init(format: "vtt", method: "Hls"),
-            .init(format: "vtt", method: "External"),
+            .init(format: "vtt", method: SubtitleDeliveryMethod.hls.rawValue),
+            .init(format: "vtt", method: SubtitleDeliveryMethod.external.rawValue),
         ],
         transcodingProfiles: requiresTSSegments ? [ts] : [fmp4, ts]
     )

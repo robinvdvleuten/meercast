@@ -293,7 +293,8 @@ final class PlayerDriver {
     private func applySubtitleSelection(_ source: PlaybackSource) {
         subtitleTask?.cancel()
 
-        guard source.playMethod == .transcode, source.selectedSubtitle?.deliveryMethod != "Encode", let item = player.currentItem else {
+        guard source.playMethod == .transcode, source.selectedSubtitle?.deliveryMethod != SubtitleDeliveryMethod.encode.rawValue, let item = player.currentItem
+        else {
             return
         }
 

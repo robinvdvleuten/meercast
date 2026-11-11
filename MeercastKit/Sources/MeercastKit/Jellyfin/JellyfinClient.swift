@@ -1,8 +1,8 @@
 import Foundation
 
 let meercastTag = "meercast"
-private let videoItemTypes = ["Movie", "Episode", "Video", "MusicVideo", "Trailer"]
-private let previewImageTypes = ["Primary", "Backdrop", "Logo"]
+private let videoItemTypes = [BaseItemKind.movie, .episode, .video, .musicVideo, .trailer].map(\.rawValue)
+private let previewImageTypes = [ImageType.primary, .backdrop, .logo].map(\.rawValue)
 let progressiveDirectPlayContainers = ["mp4", "m4v", "mov"]
 private let ticksPerSecond = 10_000_000.0
 /// Random sample size for the tagged queue page: a representative slice of
@@ -376,7 +376,7 @@ public actor JellyfinClient {
 
             query.add("fields", ["Tags"])
             query.add("ids", seriesIds)
-            query.add("includeItemTypes", ["Series"])
+            query.add("includeItemTypes", [BaseItemKind.series.rawValue])
             query.add("limit", seriesIds.count)
             query.add("tags", [meercastTag])
             query.add("userId", userId)
@@ -482,7 +482,7 @@ public actor JellyfinClient {
         }
 
         let positionTicks = item.userData?.playbackPositionTicks ?? 0
-        let isEpisode = item.type == "Episode"
+        let isEpisode = item.type == BaseItemKind.episode.rawValue
 
         return CurrentMedia(
             itemId: itemId,
@@ -498,19 +498,19 @@ public actor JellyfinClient {
             seasonNumber: isEpisode ? item.parentIndexNumber : nil,
             seriesId: item.seriesId,
             seriesName: item.seriesName,
-            thumbnailURL: item.imageTags?["Primary"].map { imageURL(itemId: itemId, type: "Primary", tag: $0, query: thumbnailImageQuery) },
+            thumbnailURL: item.imageTags?[ImageType.primary.rawValue].map { imageURL(itemId: itemId, type: .primary, tag: $0, query: thumbnailImageQuery) },
             title: item.name ?? "Meercast video"
         )
     }
 
     /// The item's own logo, else the logo it inherits from its series.
     private nonisolated func logoURL(_ item: JellyfinItem) -> URL? {
-        if let id = item.id, let tag = item.imageTags?["Logo"] {
-            return imageURL(itemId: id, type: "Logo", tag: tag, query: logoImageQuery)
+        if let id = item.id, let tag = item.imageTags?[ImageType.logo.rawValue] {
+            return imageURL(itemId: id, type: .logo, tag: tag, query: logoImageQuery)
         }
 
         if let parentId = item.parentLogoItemId, let tag = item.parentLogoImageTag {
-            return imageURL(itemId: parentId, type: "Logo", tag: tag, query: logoImageQuery)
+            return imageURL(itemId: parentId, type: .logo, tag: tag, query: logoImageQuery)
         }
 
         return nil
@@ -519,23 +519,23 @@ public actor JellyfinClient {
     /// The show backdrop. Episodes use only their parent's backdrop, never
     /// their own still.
     private nonisolated func backdropURL(_ item: JellyfinItem) -> URL? {
-        if item.type != "Episode", let id = item.id, let tag = item.backdropImageTags?.first {
-            return imageURL(itemId: id, type: "Backdrop", tag: tag, query: backdropImageQuery)
+        if item.type != BaseItemKind.episode.rawValue, let id = item.id, let tag = item.backdropImageTags?.first {
+            return imageURL(itemId: id, type: .backdrop, tag: tag, query: backdropImageQuery)
         }
 
         if let parentId = item.parentBackdropItemId, let tag = item.parentBackdropImageTags?.first {
-            return imageURL(itemId: parentId, type: "Backdrop", tag: tag, query: backdropImageQuery)
+            return imageURL(itemId: parentId, type: .backdrop, tag: tag, query: backdropImageQuery)
         }
 
         return nil
     }
 
-    private nonisolated func imageURL(itemId: String, type: String, tag: String, query: [URLQueryItem]) -> URL {
+    private nonisolated func imageURL(itemId: String, type: ImageType, tag: String, query: [URLQueryItem]) -> URL {
         var query = Query(items: query)
 
         query.add("tag", tag)
 
-        return api.url("/Items/\(itemId)/Images/\(type)", query: query.items)
+        return api.url("/Items/\(itemId)/Images/\(type.rawValue)", query: query.items)
     }
 
     private nonisolated func selectPlaybackSource(
@@ -632,8 +632,8 @@ public actor JellyfinClient {
 
         return PlaybackSource(
             media: media,
-            audioTracks: streams.filter { $0.type == "Audio" }.map { playbackTrack($0) },
-            subtitleTracks: streams.filter { $0.type == "Subtitle" }.map { stream in
+            audioTracks: streams.filter { $0.type == MediaStreamType.audio.rawValue }.map { playbackTrack($0) },
+            subtitleTracks: streams.filter { $0.type == MediaStreamType.subtitle.rawValue }.map { stream in
                 var track = playbackTrack(stream)
 
                 track.deliveryMethod = stream.deliveryMethod

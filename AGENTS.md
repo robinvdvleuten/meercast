@@ -8,7 +8,7 @@ Before changing Jellyfin integration behavior, verify the contract against the J
 
 1. Check the endpoint's query parameters and request body for the call being made.
 2. Check the response schema for every field being read, and add it to the wire model in `Models.swift` with its exact PascalCase key.
-3. Check enum values (`ItemFields`, `BaseItemKind`, `ImageType`, `PlayMethod`) in the schema instead of copying option lists from descriptions.
+3. Check enum values (`ItemFields`, `BaseItemKind`, `ImageType`, `PlayMethod`) in the schema instead of copying option lists from descriptions. The values the app uses are typed in `Models.swift` (`BaseItemKind`, `ImageType`, `MediaStreamType`, `SubtitleDeliveryMethod`); wire fields stay `String?` and compare through `rawValue`, so a value a newer server adds never fails decoding.
 4. Assert the serialized request shape in a `MockJellyfin` test when field or query behavior is unclear.
 
 ## Enforced by tooling

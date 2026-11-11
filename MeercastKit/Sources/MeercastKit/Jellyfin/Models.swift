@@ -5,6 +5,37 @@ import Foundation
 // item metadata is only present when the request asks for it; see the
 // `ItemRequest` fields in `JellyfinClient.swift`.
 
+// Jellyfin enum values this app reads or sends, from the stable OpenAPI schema
+// (`BaseItemKind`, `ImageType`, `MediaStreamType`, `SubtitleDeliveryMethod`).
+// Wire models keep these fields as `String?` so a value a newer server adds
+// never fails decoding; code compares through `rawValue`.
+
+enum BaseItemKind: String {
+    case episode = "Episode"
+    case movie = "Movie"
+    case musicVideo = "MusicVideo"
+    case series = "Series"
+    case trailer = "Trailer"
+    case video = "Video"
+}
+
+enum ImageType: String {
+    case backdrop = "Backdrop"
+    case logo = "Logo"
+    case primary = "Primary"
+}
+
+enum MediaStreamType: String {
+    case audio = "Audio"
+    case subtitle = "Subtitle"
+}
+
+public enum SubtitleDeliveryMethod: String, Sendable {
+    case encode = "Encode"
+    case external = "External"
+    case hls = "Hls"
+}
+
 struct ServerInfo: Decodable, Equatable, Sendable {
     var serverName: String?
     var version: String?
