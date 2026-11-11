@@ -27,7 +27,21 @@ targets:
     platform: auto
     supportedDestinations: [iOS, tvOS]
     sources:
-      - Meercast
+      - path: Meercast
+        excludes:
+          - Ident
+      # The launch ident. Apple TV gets the 4K landscape video; iPhone and
+      # iPad get the 1080p landscape one, which is a fraction of the size,
+      # and the portrait one.
+      - path: Meercast/Ident/ident-landscape.mp4
+        destinationFilters: [tvOS]
+        buildPhase: resources
+      - path: Meercast/Ident/ident-landscape-1080.mp4
+        destinationFilters: [iOS]
+        buildPhase: resources
+      - path: Meercast/Ident/ident-portrait.mp4
+        destinationFilters: [iOS]
+        buildPhase: resources
     dependencies:
       - package: MeercastKit
     info:

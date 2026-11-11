@@ -33,8 +33,8 @@ struct MotionTests {
     }
 
     @Test func dropsMovementWithReduceMotion() {
-        #expect(full.drifts && full.shimmers && full.matchesGeometry && full.animatesLayout)
-        #expect(!reduced.drifts && !reduced.shimmers && !reduced.matchesGeometry && !reduced.animatesLayout)
+        #expect(full.drifts && full.shimmers && full.matchesGeometry && full.animatesLayout && full.playsLaunchIdent)
+        #expect(!reduced.drifts && !reduced.shimmers && !reduced.matchesGeometry && !reduced.animatesLayout && !reduced.playsLaunchIdent)
         #expect(reduced.parallaxOffset(scrolled: 100) == 0)
         #expect(reduced.pressScale == 1 && full.pressScale < 1)
         #expect(reduced.focusScale == 1 && full.focusScale > 1)

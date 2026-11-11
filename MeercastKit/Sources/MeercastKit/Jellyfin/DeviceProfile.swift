@@ -43,7 +43,7 @@ func avPlayerDeviceProfile(decodesHEVC: Bool, maxBitrate: Int, requiresTSSegment
 }
 
 /// The simulator reports no hardware decoder, yet plays HEVC through its host.
-func deviceDecodesHEVC() -> Bool {
+public func deviceDecodesHEVC() -> Bool {
     #if targetEnvironment(simulator)
         true
     #else

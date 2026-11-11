@@ -52,6 +52,14 @@ public enum Motion {
     /// One sweep of the loading shimmer, and the opacity of its highlight.
     public static let shimmerDuration: Double = 1.4
     public static let shimmerHighlight: Double = 0.08
+
+    /// The launch ident's length; it must match the bundled videos. It gets
+    /// `identStartTimeout` to show its first frame and `identOverrun` past
+    /// its length to end before it is cut off, so a stalled player never
+    /// holds the app. It fades out over the app in `crossFade`.
+    public static let identLength: Double = 2.8
+    public static let identStartTimeout: Double = 1.0
+    public static let identOverrun: Double = 0.5
 }
 
 /// Which motion a screen may use. With Reduce Motion on, movement (drift,
@@ -69,6 +77,9 @@ public struct MotionPolicy: Equatable, Sendable {
 
     /// The loading highlight sweeping across placeholders.
     public var shimmers: Bool { !reduceMotion }
+
+    /// The logo ident at launch; with Reduce Motion the app opens directly.
+    public var playsLaunchIdent: Bool { !reduceMotion }
 
     /// Views that move from one place to another across a state change.
     public var matchesGeometry: Bool { !reduceMotion }

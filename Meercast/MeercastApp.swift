@@ -1,40 +1,89 @@
 import AVFoundation
 import MeercastKit
 import SwiftUI
+import UIKit
 
 @main
 struct MeercastApp: App {
     @State private var sessions: SessionModel
+    /// Once per process: a scene that is recreated, or the app returning
+    /// from the background, does not play it again.
+    @State private var ident: LaunchIdent
 
     init() {
         // AsyncImage and Jellyfin calls share `URLSession.shared`; install the
         // larger artwork cache before anything creates that session.
         URLCache.shared = URLCache(memoryCapacity: 64 * 1024 * 1024, diskCapacity: 512 * 1024 * 1024)
         _sessions = State(initialValue: SessionModel())
-
-        // `.playback` lets AirPlay continue while the app is backgrounded or
-        // the device is locked. Local video still pauses on background: AVKit
-        // pauses a player attached to a visible layer, and Picture in Picture
-        // is disabled.
-        do {
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
-        } catch {
-            Log.error("app.audio_session_failed", ["error": error])
-        }
+        _ident = State(
+            initialValue: LaunchIdent(
+                motion: MotionPolicy(reduceMotion: UIAccessibility.isReduceMotionEnabled),
+                decodesHEVC: deviceDecodesHEVC(),
+                assistiveTechnologyRunning: UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
+            ))
+        AppAudioSession.configureForPlayback()
     }
 
     var body: some Scene {
         WindowGroup {
-            RootView(sessions: sessions)
+            RootView(sessions: sessions, ident: $ident)
                 .preferredColorScheme(.dark)
         }
     }
 }
 
+/// The app's audio session: set up for playback, except while the launch
+/// ident plays.
+enum AppAudioSession {
+    /// `.playback` lets AirPlay continue while the app is backgrounded or
+    /// the device is locked. Local video still pauses on background: AVKit
+    /// pauses a player attached to a visible layer, and Picture in Picture
+    /// is disabled.
+    static func configureForPlayback() {
+        setCategory(.playback, mode: .moviePlayback)
+    }
+
+    /// `.ambient` follows the Ring/Silent switch and mixes with, never
+    /// interrupts or ducks, audio another app is playing.
+    static func configureForIdent() {
+        setCategory(.ambient, mode: .default)
+    }
+
+    /// Back to playback after the ident. The session is deactivated first,
+    /// so moving to a category that does not mix never interrupts audio
+    /// another app is playing. While a player still holds the session that
+    /// fails, and the ident's category stays unless `force`. Returns whether
+    /// the session is set up for playback again.
+    static func endIdent(force: Bool) -> Bool {
+        do {
+            try AVAudioSession.sharedInstance().setActive(false)
+        } catch {
+            Log.warn("app.audio_session_busy", ["error": error, "force": force])
+
+            guard force else {
+                return false
+            }
+        }
+
+        configureForPlayback()
+        return true
+    }
+
+    private static func setCategory(_ category: AVAudioSession.Category, mode: AVAudioSession.Mode) {
+        do {
+            try AVAudioSession.sharedInstance().setCategory(category, mode: mode)
+        } catch {
+            Log.error("app.audio_session_failed", ["error": error, "category": category.rawValue])
+        }
+    }
+}
+
 /// Routing is derived from session state: no active user means setup,
-/// otherwise preview (which presents playback).
+/// otherwise preview (which presents playback). The launch ident covers both
+/// while the session restores and the first screen loads.
 struct RootView: View {
     let sessions: SessionModel
+    @Binding var ident: LaunchIdent
 
     @Environment(\.motion) private var motion
 
@@ -50,6 +99,15 @@ struct RootView: View {
             }
         }
         .animation(screenChange, value: sessions.session.map(ObjectIdentifier.init))
+        // Under the ident the screen loads but takes no input or focus, so
+        // focus lands on its default focus once the ident ends.
+        .disabled(ident.coversApp)
+        .accessibilityHidden(ident.coversApp)
+        .overlay {
+            if ident.isVisible {
+                LaunchIdentOverlay(ident: $ident)
+            }
+        }
         // SF Symbol effects bounce and wiggle; Reduce Motion turns them off
         // for every screen at once.
         .symbolEffectsRemoved(motion.reduceMotion)
