@@ -22,10 +22,9 @@ final class PlayerDriver {
     private var artworkTask: Task<Void, Never>?
     private var subtitleTask: Task<Void, Never>?
     private var loadedSource: PlaybackSource?
-    /// Play state last forwarded for `loadedSource`; `nil` until its item is
-    /// told to play, so buffering flips and the previous item's end-of-play
-    /// pause are not reported against the new source.
-    private var forwardedIsPlaying: Bool?
+    /// Quiet until `loadedSource`'s item is told to play, so buffering flips
+    /// and the previous item's end-of-play pause are not reported against it.
+    private var playStateForwarding = PlayStateForwarding()
 
     private var position: Double? {
         let seconds = player.currentTime().seconds
@@ -138,7 +137,7 @@ final class PlayerDriver {
         }
 
         loadedSource = source
-        forwardedIsPlaying = nil
+        playStateForwarding.reset()
 
         // Direct sources authenticate through request headers; tokens never
         // go into the URL.
@@ -280,7 +279,7 @@ final class PlayerDriver {
         let fallback = "Unable to play this video."
 
         loadedSource = nil
-        forwardedIsPlaying = nil
+        playStateForwarding.reset()
         itemObservation = nil
         Log.error("video.item_failed", ["error": error, "errorDomain": lastEvent?.errorDomain, "errorStatusCode": lastEvent?.errorStatusCode])
         model?.playerFailed(error.map { errorMessage($0, fallback: fallback) } ?? fallback, position: position)
@@ -322,24 +321,27 @@ final class PlayerDriver {
         }
     }
 
-    /// Jellyfin puts `DisplayTitle` in the manifest's NAME, which AVFoundation
-    /// exposes as the option's title metadata; its `displayName` is reduced to
-    /// the language. The language alone cannot tell two English tracks apart,
-    /// so it is only the fallback.
+    /// The title metadata of each option is where Jellyfin's `DisplayTitle`
+    /// lands; the choice itself is `subtitleOptionIndex`.
     private static func option(for track: PlaybackTrack, in group: AVMediaSelectionGroup) async -> AVMediaSelectionOption? {
+        var candidates: [SubtitleOptionCandidate] = []
+
         for option in group.options {
             let titles = AVMetadataItem.metadataItems(from: option.commonMetadata, filteredByIdentifier: .commonIdentifierTitle)
+            var title: String?
 
-            if let item = titles.first, let title = try? await item.load(.stringValue), title == track.displayTitle {
-                return option
+            if let item = titles.first {
+                title = try? await item.load(.stringValue)
             }
+
+            candidates.append(SubtitleOptionCandidate(title: title, languageTag: option.extendedLanguageTag))
         }
 
-        return group.options.first { $0.extendedLanguageTag == track.language }
+        return subtitleOptionIndex(for: track, in: candidates).map { group.options[$0] }
     }
 
     private func startPlaying() {
-        forwardedIsPlaying = false
+        playStateForwarding.itemStartedPlaying()
         player.play()
     }
 
@@ -352,11 +354,10 @@ final class PlayerDriver {
         default: return
         }
 
-        guard let forwardedIsPlaying, forwardedIsPlaying != isPlaying, let position else {
+        guard let position, playStateForwarding.accept(isPlaying) else {
             return
         }
 
-        self.forwardedIsPlaying = isPlaying
         model?.playerPlayingChanged(isPlaying: isPlaying, position: position)
     }
 }
