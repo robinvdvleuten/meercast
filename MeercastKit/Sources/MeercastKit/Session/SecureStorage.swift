@@ -12,12 +12,9 @@ public protocol SecureStorage: Sendable {
 public struct KeychainError: Error, Equatable, Sendable, CustomStringConvertible {
     public let status: OSStatus
 
-    /// "Keychain error -34018: A required entitlement isn't present."
-    public var description: String {
-        let message = SecCopyErrorMessageString(status, nil) as String?
-
-        return ["Keychain error \(status)", message].compactMap(\.self).joined(separator: ": ")
-    }
+    /// "Keychain error -34018". Security's own message for the status follows
+    /// the device's language, so it stays out of logs.
+    public var description: String { "Keychain error \(status)" }
 }
 
 public struct KeychainStorage: SecureStorage {

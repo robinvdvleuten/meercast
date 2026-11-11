@@ -47,9 +47,7 @@ import Testing
             try JSONDecoder().decode(Payload.self, from: Data(#"{"items":[1,"secret-value"]}"#.utf8))
         }
 
-        #expect(
-            Log.format("event", ["error": KeychainError(status: -25300)])
-                == "event error=Keychain error -25300: The specified item could not be found in the keychain.")
+        #expect(Log.format("event", ["error": KeychainError(status: -25300)]) == "event error=Keychain error -25300")
         #expect(Log.format("event", ["error": decodingError]) == "event error=Unexpected type at items.Index 1")
         #expect(Log.format("event", ["error": CancellationError()]) == "event error=Cancelled")
         #expect(Log.format("event", ["error": URLError(.timedOut)]) == "event error=NSURLErrorDomain error -1001")
