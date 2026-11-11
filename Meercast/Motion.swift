@@ -201,6 +201,8 @@ private struct Shimmer: ViewModifier {
     @Environment(\.motion) private var motion
 
     func body(content: Content) -> some View {
+        // Only the highlight is masked to the content's shapes; the content
+        // itself draws unchanged, and nothing is added while inactive.
         content
             .overlay {
                 if isActive, motion.shimmers {
@@ -218,9 +220,11 @@ private struct Shimmer: ViewModifier {
                             LinearKeyframe(1.0, duration: Motion.shimmerDuration)
                         }
                     }
+                    .mask { content }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
                 }
             }
-            .mask { content }
     }
 }
 
