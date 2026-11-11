@@ -228,6 +228,13 @@ public actor JellyfinClient {
         return source
     }
 
+    /// Starts the bitrate measurement `playbackSource` needs, so pressing Play
+    /// does not wait for it. It is the same shared measurement: a following
+    /// `playbackSource` joins or reuses it. Never throws.
+    public func prepareForPlayback() async {
+        _ = await maxStreamingBitrate()
+    }
+
     /// The connection's capacity, measured against the server and shared by
     /// concurrent callers. Never throws: without a measurement Jellyfin gets
     /// the device's upper limit.

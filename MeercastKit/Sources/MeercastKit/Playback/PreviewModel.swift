@@ -4,7 +4,8 @@ import Observation
 /// Preview: rank the startup item once into `currentMedia`, and let the
 /// user Shuffle away from a bad suggestion, and pick a fresh one when the app
 /// returns after a while. Preview never creates a player, preflights a stream,
-/// reports playstate, or persists queue context.
+/// reports playstate, or persists queue context. It does warm the connection
+/// measurement playback starts with, so Play does not wait for it.
 @MainActor
 @Observable
 public final class PreviewModel {
@@ -69,6 +70,7 @@ public final class PreviewModel {
             session.currentMedia = media
             lastLoadedAt = Date()
             Log.info("preview.media_lookup_succeeded", ["itemId": media.itemId, "seriesId": media.seriesId])
+            warmUpPlayback()
         } catch {
             guard !Task.isCancelled else {
                 return
@@ -116,6 +118,7 @@ public final class PreviewModel {
             shuffleExcludedItemIds = []
             shuffleExcludedSeriesIds = []
             Log.info("preview.refresh_succeeded", ["itemId": media.itemId])
+            warmUpPlayback()
         } catch {
             guard !Task.isCancelled else {
                 return
@@ -128,6 +131,14 @@ public final class PreviewModel {
                 fail(error, fallback: "Unable to load the meercast video.")
             }
         }
+    }
+
+    /// Fire and forget: the measurement is shared and its result is only used
+    /// when playback starts.
+    private func warmUpPlayback() {
+        let client = session.client
+
+        Task { await client.prepareForPlayback() }
     }
 
     private func startupMedia() async throws -> CurrentMedia {

@@ -36,6 +36,27 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         #expect(!preview.isLoading)
     }
 
+    @Test func measuresTheBitrateOnceTheSuggestionLoadedAndPlaybackReusesIt() async throws {
+        fixture.seed(serverUrl: mock.serverUrl)
+        mock.on("GET", "/UserItems/Resume", json: items([item("movie", type: "Movie", ticks: 1)]))
+        mock.on("POST", "/Items/movie/PlaybackInfo") { _ in playbackInfo("movie") }
+        // A slow first download ends the measurement after one request.
+        mock.on("GET", "/Playback/BitrateTest") { request in
+            Thread.sleep(forTimeInterval: 1)
+            return MockJellyfin.Response(body: Data(count: Int(request.value("size") ?? "") ?? 0))
+        }
+
+        let session = try #require(fixture.sessions().session)
+
+        await PreviewModel(session: session).loadIfNeeded()
+        await eventually { mock.requests("GET", "/Playback/BitrateTest").count == 1 }
+
+        _ = try await session.client.playbackSource(for: try #require(session.currentMedia))
+
+        #expect(mock.requests("GET", "/Playback/BitrateTest").count == 1)
+        #expect(mock.requests("POST", "/Items/movie/PlaybackInfo").count == 1)
+    }
+
     @Test func keepsExistingPreviewMediaWithoutReloading() async throws {
         fixture.seed(serverUrl: mock.serverUrl)
 
