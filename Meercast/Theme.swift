@@ -52,6 +52,8 @@ enum Theme {
         static let transportTrackHeight: CGFloat = 10
         static let transportFocusedTrackHeight: CGFloat = 16
         static let transportScrimHeight: CGFloat = 420
+        static let scrubPreviewWidth: CGFloat = 320
+        static let scrubPreviewCornerRadius: CGFloat = 12
     #else
         static let contentMaxWidth: CGFloat = 560
         static let heroColumnWidth: CGFloat = 520

@@ -53,6 +53,13 @@ public final class PlaybackModel {
     /// signing in again helps, which preview offers once playback is dismissed
     /// (`PreviewModel.playbackRequiresSignIn()`). Cleared by Try Again.
     public private(set) var requiresSignIn = false
+    /// Where the current source's scrub thumbnails are; `nil` while loading,
+    /// when the server has none (before Jellyfin 10.9, or not generated), and
+    /// always unless the screen asked for it (`loadsTrickplay`).
+    public private(set) var trickplay: TrickplayManifest?
+    /// The player screen draws scrub previews, so the manifest is worth a
+    /// request per source; screens that do not send none.
+    private let loadsTrickplay: Bool
 
     public var source: PlaybackSource? {
         if case .ready(let source) = state { source } else { nil }
@@ -94,15 +101,20 @@ public final class PlaybackModel {
     /// it is set.
     @ObservationIgnored private var isExternalPlaybackActive = false
     @ObservationIgnored private var segmentsTask: Task<Void, Never>?
+    /// The media source `trickplay` is loaded (or loading) for; a track
+    /// switch keeps the media source, so it keeps the manifest.
+    @ObservationIgnored private var trickplayMediaSourceId: String?
+    @ObservationIgnored private var trickplayTask: Task<Void, Never>?
     @ObservationIgnored private var sourceTask: Task<Void, Never>?
     @ObservationIgnored private var nextTask: Task<Void, Never>?
     @ObservationIgnored private var prefetchTask: Task<Void, Never>?
 
     private var client: JellyfinClient { session.client }
 
-    public init(session: ActiveSession, media: CurrentMedia) {
+    public init(session: ActiveSession, media: CurrentMedia, loadsTrickplay: Bool = false) {
         self.session = session
         self.media = media
+        self.loadsTrickplay = loadsTrickplay
     }
 
     public func start() {
@@ -121,7 +133,7 @@ public final class PlaybackModel {
         endReport(endedNaturally: false)
         pendingNaturalEndItemId = nil
 
-        for task in [sourceTask, nextTask, prefetchTask, segmentsTask] {
+        for task in [sourceTask, nextTask, prefetchTask, segmentsTask, trickplayTask] {
             task?.cancel()
         }
     }
@@ -432,7 +444,7 @@ public final class PlaybackModel {
     // MARK: Loading
 
     private func load(_ media: CurrentMedia) {
-        for task in [sourceTask, nextTask, prefetchTask, segmentsTask] {
+        for task in [sourceTask, nextTask, prefetchTask, segmentsTask, trickplayTask] {
             task?.cancel()
         }
 
@@ -445,6 +457,8 @@ public final class PlaybackModel {
         upNextCountdown = nil
         skipPrompt = nil
         segments = []
+        trickplay = nil
+        trickplayMediaSourceId = nil
         prefetchItemId = nil
         options = negotiationDefaults()
 
@@ -475,6 +489,37 @@ public final class PlaybackModel {
             Log.info("play.media_segments_ready", ["itemId": media.itemId, "segmentCount": segments.count])
         } catch {
             Log.info("play.media_segments_unavailable", ["error": error, "itemId": media.itemId])
+        }
+    }
+
+    /// Best-effort, once per media source: without a manifest scrubbing
+    /// simply has no preview.
+    private func loadTrickplayIfNeeded(for source: PlaybackSource) {
+        guard loadsTrickplay, let mediaSourceId = source.mediaSourceId, mediaSourceId != trickplayMediaSourceId else {
+            return
+        }
+
+        let itemId = source.media.itemId
+
+        trickplayTask?.cancel()
+        trickplay = nil
+        trickplayMediaSourceId = mediaSourceId
+        trickplayTask = Task {
+            do {
+                let manifest = try await client.trickplayManifest(itemId: itemId, mediaSourceId: mediaSourceId)
+
+                guard !Task.isCancelled else {
+                    return
+                }
+
+                trickplay = manifest
+                Log.info(
+                    manifest == nil ? "play.trickplay_none" : "play.trickplay_ready",
+                    ["itemId": itemId, "mediaSourceId": mediaSourceId, "thumbnailCount": manifest?.thumbnailCount, "width": manifest?.width]
+                )
+            } catch {
+                Log.info("play.trickplay_unavailable", ["error": error, "itemId": itemId, "mediaSourceId": mediaSourceId])
+            }
         }
     }
 
@@ -591,6 +636,7 @@ public final class PlaybackModel {
 
     private func sourceReady(_ source: PlaybackSource) {
         state = .ready(source)
+        loadTrickplayIfNeeded(for: source)
         report = (source, source.media.resumePositionSeconds)
         Log.info("video.reporting_start_sent", ["itemId": source.media.itemId, "playSessionId": source.playSessionId])
         enqueueReport("video.reporting_start_failed") { client in

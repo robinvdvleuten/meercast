@@ -364,13 +364,13 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         )
     }
 
-    private func start(resumeAt resume: Double = 0) throws -> PlaybackModel {
+    private func start(resumeAt resume: Double = 0, loadsTrickplay: Bool = false) throws -> PlaybackModel {
         let session = try #require(sessions.session)
         let media = CurrentMedia(itemId: "current", resumePositionSeconds: resume, seriesId: "show", title: "Current")
 
         session.currentMedia = media
 
-        let model = PlaybackModel(session: session, media: media)
+        let model = PlaybackModel(session: session, media: media, loadsTrickplay: loadsTrickplay)
 
         model.start()
 
@@ -1027,5 +1027,89 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
 
         #expect(model.isInCredits == false)
         #expect(model.upNextCountdown == 9)
+    }
+    /// Trickplay for the current item's `source`, on the item lookup that asks
+    /// for it; `status` fails that lookup instead.
+    private func routeTrickplay(source: String = "source-current", status: Int = 200) {
+        let info: [String: Any] = ["Width": 320, "Height": 180, "TileWidth": 10, "TileHeight": 10, "ThumbnailCount": 100, "Interval": 10_000]
+        let queue = MockJellyfin.Response.json(items([item("current", type: "Movie"), item("next", type: "Movie")]))
+        let trickplay = MockJellyfin.Response.json(items([item("current", type: "Movie", extra: ["Trickplay": [source: ["320": info]]])]), status: status)
+
+        mock.on("GET", "/Items") { request in
+            request.values("fields").contains("Trickplay") ? trickplay : queue
+        }
+    }
+
+    private func trickplayLookups() -> [MockJellyfin.Request] {
+        mock.requests("GET", "/Items").filter { $0.values("fields").contains("Trickplay") }
+    }
+
+    @Test func loadsTheTrickplayManifestForTheReadySource() async throws {
+        routeTrickplay()
+
+        let model = try start(loadsTrickplay: true)
+
+        await eventually { model.trickplay != nil }
+
+        #expect(model.trickplay?.itemId == "current")
+        #expect(model.trickplay?.mediaSourceId == "source-current")
+        #expect(model.trickplay?.thumbnailCount == 100)
+        #expect(trickplayLookups().map { $0.values("ids") } == [["current"]])
+    }
+
+    @Test func sendsNoTrickplayLookupUnlessTheScreenAsksForIt() async throws {
+        routeTrickplay()
+
+        let model = try start()
+
+        await eventually { model.source != nil && model.nextMedia != nil }
+        try await Task.sleep(for: .milliseconds(30))
+
+        #expect(trickplayLookups().isEmpty)
+        #expect(model.trickplay == nil)
+    }
+
+    @Test func playsWithoutAPreviewWhenTheTrickplayLookupFails() async throws {
+        routeTrickplay(status: 500)
+
+        let model = try start(loadsTrickplay: true)
+
+        await eventually { model.source != nil && trickplayLookups().count == 1 }
+        try await Task.sleep(for: .milliseconds(30))
+
+        #expect(model.trickplay == nil)
+        #expect(model.source != nil)
+    }
+
+    @Test func keepsTheManifestThroughATrackSwitch() async throws {
+        routeNegotiation()
+        routeTrickplay(source: "ms")
+
+        let model = try start(loadsTrickplay: true)
+        let direct = await nextSource(of: model, after: nil)
+
+        await eventually { model.trickplay != nil }
+        model.selectAudioTrack(2, at: 50)
+        _ = await nextSource(of: model, after: direct)
+
+        #expect(model.trickplay?.mediaSourceId == "ms")
+        #expect(trickplayLookups().count == 1)
+    }
+
+    @Test func dropsTheManifestWhenTheItemChanges() async throws {
+        routeTrickplay()
+
+        let model = try start(loadsTrickplay: true)
+
+        await eventually { model.trickplay != nil && model.nextMedia != nil }
+        model.playUpNext(at: 50)
+
+        #expect(model.trickplay == nil)
+        await eventually { model.source?.media.itemId == "next" && trickplayLookups().count == 2 }
+        try await Task.sleep(for: .milliseconds(30))
+
+        // The server has trickplay for the previous item only.
+        #expect(trickplayLookups().last?.values("ids") == ["next"])
+        #expect(model.trickplay == nil)
     }
 }

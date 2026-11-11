@@ -72,7 +72,7 @@ final class PlaybackPresentation: NSObject {
     #endif
 
     init(session: ActiveSession, media: CurrentMedia, onDismiss: @escaping (_ requiresSignIn: Bool) -> Void) {
-        playback = PlaybackModel(session: session, media: media)
+        playback = PlaybackModel(session: session, media: media, loadsTrickplay: Self.drawsScrubPreviews)
         self.onDismiss = onDismiss
         super.init()
     }
@@ -120,6 +120,9 @@ final class PlaybackPresentation: NSObject {
 
 #if os(tvOS)
     extension PlaybackPresentation {
+        /// `TVPlayerViewController` shows a trickplay thumbnail while scrubbing.
+        fileprivate static let drawsScrubPreviews = true
+
         private func makePlayerViewController() -> UIViewController {
             TVPlayerViewController(playback: playback, driver: driver) { [weak self] in
                 self?.finish()
@@ -128,6 +131,9 @@ final class PlaybackPresentation: NSObject {
     }
 #else
     extension PlaybackPresentation: AVPlayerViewControllerDelegate, UIGestureRecognizerDelegate {
+        /// The system player draws its own scrubber, without trickplay.
+        fileprivate static let drawsScrubPreviews = false
+
         private func makePlayerViewController() -> UIViewController {
             playerViewController.player = driver.player
             playerViewController.delegate = self

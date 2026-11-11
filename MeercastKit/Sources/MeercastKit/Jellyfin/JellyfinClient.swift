@@ -280,6 +280,70 @@ public actor JellyfinClient {
             .sorted { $0.startSeconds < $1.startSeconds }
     }
 
+    /// Where a media source's scrub thumbnails are, at the width closest to
+    /// `preferredWidth` (the wider one on a tie); `nil` when the server has
+    /// none for it. Asked for on its own because it is keyed by the media
+    /// source `PlaybackInfo` picks, and carrying it on every queue and
+    /// episode page would cost far more than this one lookup.
+    public func trickplayManifest(
+        itemId: String,
+        mediaSourceId: String,
+        preferredWidth: Int = TrickplayManifest.preferredWidth
+    ) async throws -> TrickplayManifest? {
+        var query = Query()
+
+        query.add("enableImages", false)
+        query.add("fields", ["Trickplay"])
+        query.add("ids", [itemId])
+        query.add("limit", 1)
+        query.add("recursive", true)
+        query.add("userId", userId)
+
+        let result: ItemsResult = try await api.get("/Items", query: query.items)
+        // Both are GUIDs, which Jellyfin writes without dashes; compare the
+        // GUIDs, not their spelling.
+        let sourceKey = guidKey(mediaSourceId)
+        let widths =
+            result.items?
+            .first { $0.id.map(guidKey) == guidKey(itemId) }?
+            .trickplay?
+            .first { guidKey($0.key) == sourceKey }?
+            .value ?? [:]
+        let manifests = widths.compactMap { key, info -> TrickplayManifest? in
+            guard let width = Int(key) else {
+                return nil
+            }
+
+            return TrickplayManifest(
+                itemId: itemId,
+                mediaSourceId: mediaSourceId,
+                width: width,
+                thumbnailWidth: info.width ?? 0,
+                thumbnailHeight: info.height ?? 0,
+                columns: info.tileWidth ?? 0,
+                rows: info.tileHeight ?? 0,
+                intervalMilliseconds: info.interval ?? 0,
+                thumbnailCount: info.thumbnailCount ?? 0
+            )
+        }
+
+        return manifests.min { left, right in
+            let leftDistance = abs(left.width - preferredWidth)
+            let rightDistance = abs(right.width - preferredWidth)
+
+            return leftDistance == rightDistance ? left.width > right.width : leftDistance < rightDistance
+        }
+    }
+
+    /// One trickplay sheet's JPEG bytes. Servers without it answer 404.
+    public func trickplaySheet(_ sheet: TrickplaySheet) async throws -> Data {
+        var query = Query()
+
+        query.add("mediaSourceId", sheet.mediaSourceId)
+
+        return try await api.imageData("/Videos/\(sheet.itemId)/Trickplay/\(sheet.width)/\(sheet.index).jpg", query: query.items)
+    }
+
     public func reportPlaybackStarted(_ source: PlaybackSource, positionSeconds: Double) async throws {
         invalidateSeriesEpisodes(source.media.seriesId)
 
@@ -752,6 +816,10 @@ extension String {
     fileprivate var nonEmpty: String? {
         isEmpty ? nil : self
     }
+}
+
+private func guidKey(_ id: String) -> String {
+    id.replacingOccurrences(of: "-", with: "").lowercased()
 }
 
 private func orderedUnique(_ values: [String]) -> [String] {

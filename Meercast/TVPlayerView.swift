@@ -1,6 +1,7 @@
 #if os(tvOS)
     import AVFoundation
     import AVKit
+    import ImageIO
     import MeercastKit
     import SwiftUI
     import UIKit
@@ -24,6 +25,8 @@
         private let playback: PlaybackModel
         private let driver: PlayerDriver
         private let controlsModel = PlayerControlsModel()
+        /// Scrub preview sheets, kept for as long as this screen.
+        private let trickplaySheets: TrickplaySheetCache<CGImage>
         private let onDismissed: () -> Void
         private var controls: UIHostingController<TVPlayerControls>?
         private var isTransportFocused = false
@@ -40,6 +43,12 @@
             self.playback = playback
             self.driver = driver
             self.onDismissed = onDismissed
+
+            let client = playback.session.client
+
+            trickplaySheets = TrickplaySheetCache { sheet in
+                try await decodedTrickplaySheet(await client.trickplaySheet(sheet))
+            }
             super.init(nibName: nil, bundle: nil)
             modalPresentationStyle = .fullScreen
         }
@@ -66,6 +75,7 @@
                     playback: playback,
                     driver: driver,
                     controls: controlsModel,
+                    trickplaySheets: trickplaySheets,
                     dismiss: { [weak self] in
                         self?.dismiss(animated: true)
                     },
@@ -306,6 +316,22 @@
         }
     }
 
+    private struct UndecodableTrickplaySheet: Error {}
+
+    /// Decodes a sheet's JPEG up front, so cropping one thumbnail out of it
+    /// while scrubbing is cheap. A nonisolated async function, so the decode
+    /// runs off the main actor.
+    private func decodedTrickplaySheet(_ data: Data) async throws -> CGImage {
+        guard
+            let source = CGImageSourceCreateWithData(data as CFData, nil),
+            let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+        else {
+            throw UndecodableTrickplaySheet()
+        }
+
+        return image
+    }
+
     /// Everything over the video: loading and failure, Meercast's buttons,
     /// and the transport bar. Skip and Up Next show whether or not the bar
     /// does, and take focus when they appear while it is hidden, so one
@@ -315,6 +341,7 @@
         let playback: PlaybackModel
         let driver: PlayerDriver
         let controls: PlayerControlsModel
+        let trickplaySheets: TrickplaySheetCache<CGImage>
         let dismiss: () -> Void
         /// Tells the controller when its scrub gestures may act.
         let transportFocusChanged: (Bool) -> Void
@@ -342,6 +369,16 @@
             barVisible && playback.source?.offersTrackChoice == true
         }
 
+        /// The sheet the scrub preview shows from; `nil` when not scrubbing or
+        /// without trickplay.
+        private var previewSheet: TrickplaySheet? {
+            guard let position = controls.scrubPosition, let trickplay = playback.trickplay else {
+                return nil
+            }
+
+            return trickplay.sheet(trickplay.tile(at: position).sheetIndex)
+        }
+
         /// The next logical action: Try Again, then Skip, then Up Next, else
         /// the bar.
         private var preferredFocus: PlayerFocus {
@@ -363,7 +400,13 @@
                 PlayerActionsView(playback: playback, driver: driver, focus: $focus)
 
                 Button(action: selectPressed) {
-                    TransportBar(media: playback.media, driver: driver, controls: controls)
+                    TransportBar(
+                        media: playback.media,
+                        trickplay: playback.trickplay,
+                        driver: driver,
+                        controls: controls,
+                        trickplaySheets: trickplaySheets
+                    )
                 }
                 .buttonStyle(TransportButtonStyle())
                 .focused($focus, equals: .transport)
@@ -439,6 +482,11 @@
                 if focus == .tracks || isTrackMenuOpen {
                     focus = .transport
                 }
+            }
+            // Only the sheet the scrub is in is fetched; moving off it or
+            // ending the scrub cancels its load.
+            .onChange(of: previewSheet, initial: true) { _, sheet in
+                trickplaySheets.request(sheet)
             }
             .onChange(of: driver.isPlaying, initial: true) { _, isPlaying in
                 controls.playingChanged(isPlaying, at: .now)
@@ -524,14 +572,22 @@
 
     /// The item's title art or name, its episode line, and a progress bar
     /// between the elapsed and remaining time, at the pending position while
-    /// scrubbing. The glyph is what Select does: pause while playing, play
-    /// while paused.
+    /// scrubbing, with the preview thumbnail above it when there is trickplay.
+    /// The glyph is what Select does: pause while playing, play while paused.
     private struct TransportBar: View {
+        nonisolated private static let space = "transportBar"
+
         let media: CurrentMedia
+        let trickplay: TrickplayManifest?
         let driver: PlayerDriver
         let controls: PlayerControlsModel
+        let trickplaySheets: TrickplaySheetCache<CGImage>
 
         @Environment(\.isFocused) private var isFocused
+        /// Where the track is in the bar, and the bar's width: the preview
+        /// follows the track's position but stays inside the bar.
+        @State private var trackFrame = CGRect.zero
+        @State private var barWidth: CGFloat = 0
 
         var body: some View {
             let position = controls.scrubPosition ?? driver.currentTime
@@ -554,6 +610,11 @@
                     Text(format.string(position))
 
                     track(position: position)
+                        .onGeometryChange(for: CGRect.self) { geometry in
+                            geometry.frame(in: .named(Self.space))
+                        } action: { frame in
+                            trackFrame = frame
+                        }
 
                     if let duration = driver.duration {
                         Text("-\(format.string(max(0, duration - position)))")
@@ -563,7 +624,43 @@
             }
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .coordinateSpace(.named(Self.space))
+            .onGeometryChange(for: CGFloat.self) { geometry in
+                geometry.size.width
+            } action: { width in
+                barWidth = width
+            }
+            .overlay(alignment: .topLeading) {
+                if let scrubPosition = controls.scrubPosition, let trickplay {
+                    preview(trickplay, at: scrubPosition, time: format.string(scrubPosition))
+                }
+            }
             .animation(.easeOut(duration: 0.15), value: isFocused)
+        }
+
+        /// Centred over the pending position, just above the track; a
+        /// failed sheet shows none.
+        @ViewBuilder
+        private func preview(_ trickplay: TrickplayManifest, at position: Double, time: String) -> some View {
+            let tile = trickplay.tile(at: position)
+            let sheet = trickplay.sheet(tile.sheetIndex)
+            let width = Theme.scrubPreviewWidth
+            let height = width * CGFloat(tile.height) / CGFloat(tile.width)
+            let center = trackFrame.minX + trackFrame.width * fraction(position)
+
+            if !trickplaySheets.hasFailed(sheet) {
+                ScrubPreview(
+                    thumbnail: trickplaySheets.sheet(sheet)?.cropping(
+                        to: CGRect(x: tile.x, y: tile.y, width: tile.width, height: tile.height)
+                    ),
+                    time: time
+                )
+                .frame(width: width, height: height)
+                .offset(
+                    x: max(0, min(center - width / 2, barWidth - width)),
+                    y: trackFrame.minY - height - Theme.transportSpacing
+                )
+            }
         }
 
         private var glyph: String {
@@ -618,6 +715,38 @@
             }
 
             return min(1, max(0, position / duration))
+        }
+    }
+
+    /// One scrub thumbnail with the pending time on it, or a plain frame
+    /// while its sheet loads.
+    private struct ScrubPreview: View {
+        let thumbnail: CGImage?
+        let time: String
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: Theme.scrubPreviewCornerRadius)
+
+            ZStack(alignment: .bottom) {
+                if let thumbnail {
+                    Image(decorative: thumbnail, scale: 1)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                } else {
+                    Rectangle()
+                        .fill(.black.opacity(0.6))
+                }
+
+                Text(time)
+                    .font(.callout.monospacedDigit().weight(.semibold))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 4)
+                    .background(.black.opacity(0.6), in: Capsule())
+                    .padding(8)
+            }
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(.white.opacity(0.8), lineWidth: 2))
+            .shadow(color: .black.opacity(0.5), radius: 12)
         }
     }
 

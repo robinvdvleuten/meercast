@@ -120,6 +120,9 @@ struct JellyfinItem: Decodable, Equatable, Sendable {
     var seriesId: String?
     var seriesName: String?
     var tags: [String]?
+    /// Scrub thumbnails per media source id, then per width (as a string);
+    /// only returned with `fields=Trickplay` (Jellyfin 10.9+).
+    var trickplay: [String: [String: TrickplayInfo]?]?
     var type: String?
     var userData: UserItemData?
 
@@ -143,8 +146,30 @@ struct JellyfinItem: Decodable, Equatable, Sendable {
         case seriesId = "SeriesId"
         case seriesName = "SeriesName"
         case tags = "Tags"
+        case trickplay = "Trickplay"
         case type = "Type"
         case userData = "UserData"
+    }
+}
+
+/// `TrickplayInfoDto`: one width's thumbnail sheets. Sizes are pixels, the
+/// grid is thumbnails per row (`TileWidth`) and per column (`TileHeight`),
+/// and `Interval` is milliseconds between thumbnails.
+struct TrickplayInfo: Decodable, Equatable, Sendable {
+    var height: Int?
+    var interval: Int?
+    var thumbnailCount: Int?
+    var tileHeight: Int?
+    var tileWidth: Int?
+    var width: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case height = "Height"
+        case interval = "Interval"
+        case thumbnailCount = "ThumbnailCount"
+        case tileHeight = "TileHeight"
+        case tileWidth = "TileWidth"
+        case width = "Width"
     }
 }
 

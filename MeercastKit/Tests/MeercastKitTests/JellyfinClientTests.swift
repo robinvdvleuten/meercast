@@ -928,3 +928,87 @@ private func routeItems(
         #expect(movie.episodeLine == nil)
     }
 }
+
+@Suite struct TrickplayRequestTests {
+    let mock = MockJellyfin()
+
+    private func info(width: Int, height: Int = 180, interval: Int = 10_000, count: Int = 250) -> [String: Any] {
+        ["Width": width, "Height": height, "TileWidth": 10, "TileHeight": 10, "ThumbnailCount": count, "Interval": interval, "Bandwidth": 1]
+    }
+
+    private func routeItem(trickplay: Any?) {
+        var extra: [String: Any] = [:]
+
+        extra["Trickplay"] = trickplay
+        mock.on("GET", "/Items", json: items([item("item-1", type: "Movie", extra: extra)]))
+    }
+
+    @Test func asksTheItemForItsTrickplayAndPicksTheClosestWidth() async throws {
+        routeItem(trickplay: [
+            "other-source": ["320": info(width: 320)],
+            "source-1": ["160": info(width: 160, height: 90), "480": info(width: 480, height: 270), "320": info(width: 320)],
+        ])
+
+        let manifest = try #require(await mock.client().trickplayManifest(itemId: "item-1", mediaSourceId: "source-1", preferredWidth: 300))
+        let request = try #require(mock.requests("GET", "/Items").first)
+
+        #expect(request.values("fields").contains("Trickplay"))
+        #expect(request.values("ids") == ["item-1"])
+        #expect(request.value("userId") == "user-1")
+        #expect(
+            manifest
+                == TrickplayManifest(
+                    itemId: "item-1", mediaSourceId: "source-1", width: 320, thumbnailWidth: 320, thumbnailHeight: 180,
+                    columns: 10, rows: 10, intervalMilliseconds: 10_000, thumbnailCount: 250
+                )
+        )
+        #expect(try await mock.client().trickplayManifest(itemId: "item-1", mediaSourceId: "source-1", preferredWidth: 400)?.width == 480)
+        #expect(try await mock.client().trickplayManifest(itemId: "item-1", mediaSourceId: "source-1", preferredWidth: 100)?.width == 160)
+    }
+
+    @Test func matchesTheMediaSourceWhateverTheGuidSpelling() async throws {
+        routeItem(trickplay: ["0f8fad5bd9cb469fa16570867728950e": ["320": info(width: 320)]])
+
+        let manifest = try await mock.client().trickplayManifest(itemId: "item-1", mediaSourceId: "0F8FAD5B-D9CB-469F-A165-70867728950E")
+
+        #expect(manifest?.width == 320)
+        #expect(manifest?.mediaSourceId == "0F8FAD5B-D9CB-469F-A165-70867728950E")
+    }
+
+    @Test func hasNoManifestWithoutUsableTrickplay() async throws {
+        let client = mock.client()
+
+        for trickplay: Any? in [nil, NSNull(), [:] as [String: Any], ["source-1": NSNull()], ["other-source": ["320": info(width: 320)]]] {
+            routeItem(trickplay: trickplay)
+            #expect(try await client.trickplayManifest(itemId: "item-1", mediaSourceId: "source-1") == nil)
+        }
+
+        routeItem(trickplay: ["source-1": ["320": info(width: 320, interval: 0), "wide": info(width: 640)]])
+        #expect(try await client.trickplayManifest(itemId: "item-1", mediaSourceId: "source-1") == nil)
+
+        mock.on("GET", "/Items", json: items([]))
+        #expect(try await client.trickplayManifest(itemId: "item-1", mediaSourceId: "source-1") == nil)
+    }
+
+    @Test func fetchesASheetWithHeaderAuthorization() async throws {
+        let jpeg = Data([0xFF, 0xD8, 0xFF, 0xD9])
+
+        mock.on("GET", "/Videos/item-1/Trickplay/320/3.jpg") { _ in MockJellyfin.Response(body: jpeg) }
+
+        let data = try await mock.client().trickplaySheet(TrickplaySheet(itemId: "item-1", mediaSourceId: "source-1", width: 320, index: 3))
+        let request = try #require(mock.requests("GET", "/Videos/item-1/Trickplay/320/3.jpg").first)
+
+        #expect(data == jpeg)
+        #expect(request.query == ["mediaSourceId": ["source-1"]])
+        #expect(request.headers["Authorization"]?.contains("Token=\"access-token\"") == true)
+        #expect(request.headers["Accept"] == "image/*")
+    }
+
+    @Test func failsForAMissingSheet() async {
+        mock.on("GET", "/Videos/item-1/Trickplay/320/9.jpg") { _ in MockJellyfin.Response(status: 404) }
+
+        await #expect(throws: JellyfinHTTPError(status: 404)) {
+            try await mock.client().trickplaySheet(TrickplaySheet(itemId: "item-1", mediaSourceId: "source-1", width: 320, index: 9))
+        }
+    }
+}

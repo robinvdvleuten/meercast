@@ -178,6 +178,93 @@ public struct MediaSegment: Equatable, Sendable {
     }
 }
 
+/// Where a media source's scrub thumbnails are, from Jellyfin trickplay
+/// (10.9+): sheets of `columns` × `rows` thumbnails, one every `interval`,
+/// numbered row by row across sheets. The last sheet may be partly filled.
+public struct TrickplayManifest: Hashable, Sendable {
+    /// One thumbnail: which sheet it is on, and its pixel rectangle there.
+    public struct Tile: Equatable, Sendable {
+        public var sheetIndex: Int
+        public var x: Int
+        public var y: Int
+        public var width: Int
+        public var height: Int
+    }
+
+    /// Jellyfin's default trickplay width, about the preview's width on a
+    /// 1080p TV; a server offering several widths serves the closest one.
+    public static let preferredWidth = 320
+
+    public var itemId: String
+    public var mediaSourceId: String
+    /// The width the sheets are requested by.
+    public var width: Int
+    public var thumbnailWidth: Int
+    public var thumbnailHeight: Int
+    public var columns: Int
+    public var rows: Int
+    public var intervalMilliseconds: Int
+    public var thumbnailCount: Int
+
+    /// `nil` for a manifest with nothing to show, or one whose grid or
+    /// interval would divide by zero.
+    public init?(
+        itemId: String,
+        mediaSourceId: String,
+        width: Int,
+        thumbnailWidth: Int,
+        thumbnailHeight: Int,
+        columns: Int,
+        rows: Int,
+        intervalMilliseconds: Int,
+        thumbnailCount: Int
+    ) {
+        guard [width, thumbnailWidth, thumbnailHeight, columns, rows, intervalMilliseconds, thumbnailCount].allSatisfy({ $0 > 0 }) else {
+            return nil
+        }
+
+        self.itemId = itemId
+        self.mediaSourceId = mediaSourceId
+        self.width = width
+        self.thumbnailWidth = thumbnailWidth
+        self.thumbnailHeight = thumbnailHeight
+        self.columns = columns
+        self.rows = rows
+        self.intervalMilliseconds = intervalMilliseconds
+        self.thumbnailCount = thumbnailCount
+    }
+
+    /// The thumbnail for a position: the one at or before it, the first
+    /// before the start, and the last past the end.
+    public func tile(at positionSeconds: Double) -> Tile {
+        let exact = positionSeconds.isNaN ? 0 : (positionSeconds * 1000 / Double(intervalMilliseconds)).rounded(.down)
+        // Clamped as a `Double`, so a huge position never overflows `Int`.
+        let thumbnail = Int(min(max(0, exact), Double(thumbnailCount - 1)))
+        let perSheet = columns * rows
+        let offset = thumbnail % perSheet
+
+        return Tile(
+            sheetIndex: thumbnail / perSheet,
+            x: offset % columns * thumbnailWidth,
+            y: offset / columns * thumbnailHeight,
+            width: thumbnailWidth,
+            height: thumbnailHeight
+        )
+    }
+
+    public func sheet(_ index: Int) -> TrickplaySheet {
+        TrickplaySheet(itemId: itemId, mediaSourceId: mediaSourceId, width: width, index: index)
+    }
+}
+
+/// One trickplay sheet image, as Jellyfin serves it.
+public struct TrickplaySheet: Hashable, Sendable {
+    public var itemId: String
+    public var mediaSourceId: String
+    public var width: Int
+    public var index: Int
+}
+
 public struct PlaybackSource: Equatable, Sendable {
     public var media: CurrentMedia
     public var audioTracks: [PlaybackTrack]

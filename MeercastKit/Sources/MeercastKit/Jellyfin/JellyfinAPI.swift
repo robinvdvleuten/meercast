@@ -161,18 +161,25 @@ public struct JellyfinAPI: Sendable {
         return try await send("GET", "/Playback/BitrateTest", query: query.items, body: nil, cachePolicy: .reloadIgnoringLocalCacheData)
     }
 
+    /// An image the API serves (such as a trickplay sheet), as raw bytes,
+    /// authenticated like every other call.
+    func imageData(_ path: String, query: [URLQueryItem] = []) async throws -> Data {
+        try await send("GET", path, query: query, body: nil, accept: "image/*")
+    }
+
     private func send(
         _ method: String,
         _ path: String,
         query: [URLQueryItem],
         body: (any Encodable)?,
+        accept: String = "application/json",
         cachePolicy: URLRequest.CachePolicy = .useProtocolCachePolicy
     ) async throws -> Data {
         var request = URLRequest(url: url(path, query: query), cachePolicy: cachePolicy, timeoutInterval: Self.requestTimeout)
 
         request.httpMethod = method
         request.setValue(authorizationHeader, forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(accept, forHTTPHeaderField: "Accept")
 
         if let body {
             request.httpBody = try Self.encoder.encode(body)
