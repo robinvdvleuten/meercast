@@ -44,7 +44,7 @@ Lint, format and test commands are under Enforced by tooling.
 - Enable the git hooks once per clone: `git config core.hooksPath .githooks` (`pre-commit` runs the format lint and the catalog check, `commit-msg` checks the subject).
 - Generate the Xcode project: `xcodegen generate` (rerun after editing `project.yml` or adding/removing files in `Meercast/`).
 - Build: `xcodebuild build -project Meercast.xcodeproj -scheme Meercast -destination 'generic/platform=iOS Simulator'` (or `tvOS Simulator`)
-- Run: open `Meercast.xcodeproj` in Xcode and run the `Meercast` scheme on an iPhone, iPad, or Apple TV destination.
+- Run: agents follow the `run-app` skill (`.claude/skills/run-app/SKILL.md`) to build, launch and screenshot on the simulators; humans run the `Meercast` scheme from Xcode.
 
 ## Editing Guidance
 
