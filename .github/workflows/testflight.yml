@@ -1,0 +1,55 @@
+name: TestFlight
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testflight
+
+jobs:
+  upload:
+    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [iOS, tvOS]
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+      - run: xcodegen generate
+      # App Store Connect rejects a build number it has seen. The run number
+      # rises by itself and is the same for both platforms; 3 was the last
+      # build uploaded by hand.
+      - run: echo "BUILD_NUMBER=$((GITHUB_RUN_NUMBER + 3))" >> "$GITHUB_ENV"
+      # Unsigned: signing an archive needs a development profile, which the
+      # team cannot get for tvOS without a registered Apple TV. The export
+      # signs it for distribution.
+      - run: >-
+          xcodebuild archive
+          -project Meercast.xcodeproj
+          -scheme Meercast
+          -destination "generic/platform=${{ matrix.platform }}"
+          -archivePath "$RUNNER_TEMP/Meercast.xcarchive"
+          CODE_SIGNING_ALLOWED=NO
+          CURRENT_PROJECT_VERSION="$BUILD_NUMBER"
+      - name: Sign and upload
+        env:
+          APP_STORE_CONNECT_KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          printf '%s' "$APP_STORE_CONNECT_KEY" > "$RUNNER_TEMP/AuthKey.p8"
+
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/Meercast.xcarchive" \
+            -exportOptionsPlist .github/ExportOptions.plist \
+            -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
+            -authenticationKeyID "$APP_STORE_CONNECT_KEY_ID" \
+            -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID"

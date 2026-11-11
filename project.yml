@@ -12,8 +12,9 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    # Matches the version in App Store Connect. Raise the build number for
-    # every upload; App Store Connect rejects a number it has seen.
+    # The marketing version matches the version in App Store Connect. The
+    # build number is the local default; the TestFlight workflow sets its own
+    # for every upload.
     MARKETING_VERSION: "1.0"
     CURRENT_PROJECT_VERSION: "3"
     DEVELOPMENT_TEAM: 2QECHVMRS3

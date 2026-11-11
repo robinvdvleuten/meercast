@@ -19,6 +19,8 @@ CI (`.github/workflows/ci.yml`) runs these; do not restate them as prose elsewhe
 - Tests: `swift test --package-path MeercastKit` (Swift Testing, runs on macOS without a simulator).
 - Build: XcodeGen project, then `xcodebuild build` for the iOS and tvOS simulators. Swift 6 language mode makes data races compile errors.
 
+TestFlight uploads are a separate, manually triggered workflow (`.github/workflows/testflight.yml`, see Commands).
+
 Update this file in the same change whenever a session, queue, playback, routing, persistence, or other architectural/behavioral contract changes.
 
 ## Repository Shape
@@ -210,7 +212,7 @@ Tests live in `MeercastKit/Tests/MeercastKitTests` and use Swift Testing (`@Suit
 - Format: `swift format -i -r Meercast MeercastKit`
 - Build: `xcodebuild build -project Meercast.xcodeproj -scheme Meercast -destination 'generic/platform=iOS Simulator'` (or `tvOS Simulator`)
 - Run: open `Meercast.xcodeproj` in Xcode and run the `Meercast` scheme on an iPhone, iPad, or Apple TV destination.
-- TestFlight: raise `CURRENT_PROJECT_VERSION` in `project.yml` (App Store Connect rejects a build number it has seen; `MARKETING_VERSION` matches the App Store Connect version), regenerate, then in Xcode choose "Any tvOS Device" (or "Any iOS Device"), Product › Archive, and Distribute App › TestFlight & App Store. Signing needs an Apple account for team `2QECHVMRS3` in Xcode › Settings › Accounts. Archiving signs with a development profile first, which fails for tvOS while the team has no registered Apple TV ("Your team has no devices"). Then archive with `CODE_SIGNING_ALLOWED=NO` and let `xcodebuild -exportArchive -allowProvisioningUpdates` sign it for distribution and upload it.
+- TestFlight: run the `TestFlight` workflow (`.github/workflows/testflight.yml`) from the Actions tab; it is manual only and uploads the iOS and tvOS builds. The build number is the workflow's run number plus 3 (App Store Connect rejects a number it has seen, and 3 was the last build uploaded by hand), so `CURRENT_PROJECT_VERSION` in `project.yml` is only the local default; `MARKETING_VERSION` matches the App Store Connect version and is raised by hand. The archive is built with `CODE_SIGNING_ALLOWED=NO`, because signing it needs a development profile, which fails for tvOS while the team has no registered Apple TV ("Your team has no devices"); `xcodebuild -exportArchive -allowProvisioningUpdates` then signs it for distribution with a cloud-managed certificate and uploads it (`.github/ExportOptions.plist`). It authenticates with an App Store Connect team API key (Admin role) from the repository secrets `APP_STORE_CONNECT_KEY` (the `.p8` contents), `APP_STORE_CONNECT_KEY_ID` and `APP_STORE_CONNECT_ISSUER_ID`. The same two commands work from a Mac signed in to team `2QECHVMRS3` in Xcode › Settings › Accounts, without the key flags.
 
 ## Editing Guidance
 
