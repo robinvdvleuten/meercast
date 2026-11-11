@@ -15,6 +15,9 @@ public final class PreviewModel {
     /// The server no longer accepts this user's token; only signing in
     /// again helps.
     public private(set) var requiresSignIn = false
+    /// The library has nothing tagged `meercast` yet; trying again only helps
+    /// once the user has tagged something in Jellyfin.
+    public private(set) var isLibraryEmpty = false
 
     /// Items and series skipped by Shuffle during this preview, so repeated
     /// presses do not bounce back to earlier suggestions.
@@ -50,6 +53,7 @@ public final class PreviewModel {
 
         loadError = nil
         requiresSignIn = false
+        isLibraryEmpty = false
         Log.info(
             "preview.media_lookup_started",
             [
@@ -225,6 +229,7 @@ public final class PreviewModel {
     private func fail(_ error: any Error, fallback: String) {
         loadError = errorMessage(error, fallback: fallback)
         requiresSignIn = (error as? JellyfinHTTPError)?.status == 401
+        isLibraryEmpty = error is NoTaggedMediaError
     }
 
     private func nextMedia(after current: CurrentMedia, _ excludedItemIds: [String], _ excludedSeriesIds: [String]) async throws -> CurrentMedia? {

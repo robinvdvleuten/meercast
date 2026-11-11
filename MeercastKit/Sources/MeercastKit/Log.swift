@@ -12,6 +12,10 @@ public struct MeercastError: LocalizedError, Equatable, Sendable {
     public var errorDescription: String? { message }
 }
 
+/// The library has no video tagged `meercast`: not a failure to fix by trying
+/// again, but a first-launch state that needs the user to tag something.
+public struct NoTaggedMediaError: Error, Equatable, Sendable {}
+
 /// A non-2xx response from the Jellyfin server.
 public struct JellyfinHTTPError: Error, Equatable, Sendable {
     public let status: Int
@@ -28,6 +32,8 @@ public func errorMessage(_ error: any Error, fallback: String? = nil) -> String 
         case 500...: String(localized: "The Jellyfin server returned an error (\(error.status)).", bundle: .module)
         default: String(localized: "The Jellyfin server rejected the request (\(error.status)).", bundle: .module)
         }
+    case is NoTaggedMediaError:
+        String(localized: "No meercast video found.", bundle: .module)
     case let error as MeercastError:
         error.message
     case let error as URLError:
@@ -98,7 +104,7 @@ public enum Log {
     /// status, a decoding path), never its payload.
     static func describe(_ error: any Error) -> String {
         switch error {
-        case is JellyfinHTTPError, is MeercastError, is URLError:
+        case is JellyfinHTTPError, is MeercastError, is NoTaggedMediaError, is URLError:
             return errorMessage(error)
         case let error as KeychainError:
             return error.description

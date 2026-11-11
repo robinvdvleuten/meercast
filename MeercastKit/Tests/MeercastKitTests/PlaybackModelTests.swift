@@ -72,6 +72,40 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         #expect(!preview.isLoading)
     }
 
+    @Test func reportsAnEmptyLibraryApartFromOtherFailures() async throws {
+        fixture.seed(serverUrl: mock.serverUrl)
+        mock.on("GET", "/UserItems/Resume", json: items([]))
+        mock.on("GET", "/Items", json: items([]))
+
+        let preview = PreviewModel(session: try #require(fixture.sessions().session))
+
+        await preview.loadIfNeeded()
+
+        #expect(preview.isLibraryEmpty)
+        #expect(preview.loadError == "No meercast video found.")
+        #expect(!preview.requiresSignIn)
+
+        // Tagging something and trying again clears the state.
+        mock.on("GET", "/Items", json: items([item("tagged", type: "Movie")]))
+        await preview.loadIfNeeded()
+
+        #expect(!preview.isLibraryEmpty)
+        #expect(preview.loadError == nil)
+        #expect(preview.session.currentMedia?.itemId == "tagged")
+    }
+
+    @Test func otherLookupFailuresAreNotAnEmptyLibrary() async throws {
+        fixture.seed(serverUrl: mock.serverUrl)
+        mock.on("GET", "/UserItems/Resume") { _ in MockJellyfin.Response(status: 500) }
+
+        let preview = PreviewModel(session: try #require(fixture.sessions().session))
+
+        await preview.loadIfNeeded()
+
+        #expect(!preview.isLibraryEmpty)
+        #expect(preview.loadError != nil)
+    }
+
     @Test func keepsExistingPreviewMediaWithoutReloading() async throws {
         fixture.seed(serverUrl: mock.serverUrl)
 

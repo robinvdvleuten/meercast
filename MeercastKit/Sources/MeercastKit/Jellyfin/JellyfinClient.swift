@@ -110,7 +110,7 @@ public actor JellyfinClient {
         guard
             let ranked = rank(queueItems, context: PlaybackQueueContext(recentItemIds: recentItemIds, recentSeriesIds: recentSeriesIds)).first
         else {
-            throw MeercastError(String(localized: "No meercast video found.", bundle: .module))
+            throw NoTaggedMediaError()
         }
 
         return try currentMedia(await resolveSeriesPlayableItem(ranked) ?? ranked)

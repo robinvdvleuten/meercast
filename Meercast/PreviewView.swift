@@ -287,23 +287,50 @@ struct PreviewView: View {
         }
     }
 
+    private var errorTitle: LocalizedStringKey {
+        if preview.requiresSignIn {
+            "Signed out"
+        } else if preview.isLibraryEmpty {
+            "Nothing to watch yet"
+        } else {
+            "Couldn't find something to watch"
+        }
+    }
+
+    private var errorSymbol: String {
+        if preview.requiresSignIn {
+            "person.crop.circle.badge.exclamationmark"
+        } else if preview.isLibraryEmpty {
+            "tag"
+        } else {
+            "exclamationmark.triangle.fill"
+        }
+    }
+
     /// The suggestion could not load: say why and offer the way out. A token
-    /// the server rejects needs a fresh sign-in; anything else may pass.
+    /// the server rejects needs a fresh sign-in; an empty library needs
+    /// something tagged first; anything else may pass.
     private func errorState(_ message: String) -> some View {
         VStack(alignment: .leading, spacing: Theme.detailSpacing) {
             Label {
-                Text(preview.requiresSignIn ? "Signed out" : "Couldn't find something to watch")
+                Text(errorTitle)
             } icon: {
-                Image(systemName: preview.requiresSignIn ? "person.crop.circle.badge.exclamationmark" : "exclamationmark.triangle.fill")
+                Image(systemName: errorSymbol)
                     .foregroundStyle(Color.accentColor)
             }
             .font(.title2.bold())
             .foregroundStyle(.white)
 
-            Text(message)
-                .foregroundStyle(.white.opacity(0.75))
-                .frame(maxWidth: Theme.overviewWidth, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
+            Group {
+                if preview.isLibraryEmpty {
+                    Text("Meercast plays the videos and series tagged “meercast”. In Jellyfin, open an item, choose Edit metadata, and add the tag under Tags.")
+                } else {
+                    Text(message)
+                }
+            }
+            .foregroundStyle(.white.opacity(0.75))
+            .frame(maxWidth: Theme.overviewWidth, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 14) {
                 if preview.requiresSignIn {

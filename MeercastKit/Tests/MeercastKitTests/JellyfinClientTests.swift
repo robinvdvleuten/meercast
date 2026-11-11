@@ -243,7 +243,7 @@ private func routeItems(
         mock.on("GET", "/UserItems/Resume", json: items([]))
         routeItems(mock)
 
-        await #expect(throws: MeercastError("No meercast video found.")) {
+        await #expect(throws: NoTaggedMediaError()) {
             try await mock.client().startupMedia(lastActiveItemId: nil, recentItemIds: [], recentSeriesIds: [])
         }
     }
