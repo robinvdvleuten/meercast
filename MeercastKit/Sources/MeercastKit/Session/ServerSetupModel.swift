@@ -104,7 +104,8 @@ public final class ServerSetupModel {
         Log.info("setup.connect_started", ["isSavedServer": isSavedServer])
 
         do {
-            let api = try JellyfinAPI(serverUrl: serverUrl, deviceId: try sessions.deviceId(), urlSession: sessions.urlSession)
+            let api = try JellyfinAPI(
+                serverUrl: serverUrl, deviceId: try sessions.deviceId(), deviceName: JellyfinAPI.currentDeviceName(), urlSession: sessions.urlSession)
 
             async let details = api.serverDetails()
             async let users = api.publicUsers()

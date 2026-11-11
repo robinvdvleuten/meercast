@@ -1,5 +1,9 @@
 import Foundation
 
+#if canImport(UIKit)
+    import UIKit
+#endif
+
 /// Validates a user-entered server URL. A scheme-less host defaults to
 /// `https://`, like most Jellyfin clients; anything that is not an http(s)
 /// URL with a host is rejected before any network call.
@@ -36,7 +40,8 @@ public func normalizeServerUrl(_ serverUrl: String) throws -> String {
 /// token-bearing copy with `withAccessToken(_:)`.
 public struct JellyfinAPI: Sendable {
     public static let clientName = "Meercast"
-    public static let deviceName = "Meercast"
+    /// The `Device` sent when the caller does not describe the device.
+    public static let defaultDeviceName = clientName
     /// How long an API request may sit idle before failing, so an unreachable
     /// server is reported quickly. Media streams go through `AVPlayer` and do
     /// not use this.
@@ -44,29 +49,53 @@ public struct JellyfinAPI: Sendable {
 
     public let baseURL: URL
     public let deviceId: String
+    /// What the server's device list shows for this install.
+    public let deviceName: String
     let accessToken: String?
     let urlSession: URLSession
 
-    public init(serverUrl: String, deviceId: String, accessToken: String? = nil, urlSession: URLSession = .shared) throws {
+    public init(
+        serverUrl: String,
+        deviceId: String,
+        deviceName: String = JellyfinAPI.defaultDeviceName,
+        accessToken: String? = nil,
+        urlSession: URLSession = .shared
+    ) throws {
         guard let baseURL = URL(string: try normalizeServerUrl(serverUrl)) else {
             throw MeercastError("Enter a valid Jellyfin server URL.")
         }
 
         self.baseURL = baseURL
         self.deviceId = deviceId
+        self.deviceName = deviceName
         self.accessToken = accessToken
         self.urlSession = urlSession
     }
 
-    private init(baseURL: URL, deviceId: String, accessToken: String?, urlSession: URLSession) {
+    private init(baseURL: URL, deviceId: String, deviceName: String, accessToken: String?, urlSession: URLSession) {
         self.baseURL = baseURL
         self.deviceId = deviceId
+        self.deviceName = deviceName
         self.accessToken = accessToken
         self.urlSession = urlSession
+    }
+
+    /// "Meercast on Apple TV", "Meercast on iPhone" or "Meercast on iPad", so
+    /// the server's device list tells installs apart. The model, not the name
+    /// the user gave the device: that needs an entitlement. `UIDevice` is main
+    /// actor isolated, so resolve this once and pass the string on. macOS only
+    /// exists for tests and keeps the client name.
+    @MainActor
+    public static func currentDeviceName() -> String {
+        #if canImport(UIKit)
+            "\(clientName) on \(UIDevice.current.model)"
+        #else
+            defaultDeviceName
+        #endif
     }
 
     public func withAccessToken(_ accessToken: String?) -> JellyfinAPI {
-        JellyfinAPI(baseURL: baseURL, deviceId: deviceId, accessToken: accessToken, urlSession: urlSession)
+        JellyfinAPI(baseURL: baseURL, deviceId: deviceId, deviceName: deviceName, accessToken: accessToken, urlSession: urlSession)
     }
 
     /// The `MediaBrowser` authorization header Jellyfin expects on every
@@ -76,7 +105,7 @@ public struct JellyfinAPI: Sendable {
 
         return [
             "MediaBrowser Client=\"\(encodeComponent(Self.clientName))\"",
-            "Device=\"\(encodeComponent(Self.deviceName))\"",
+            "Device=\"\(encodeComponent(deviceName))\"",
             "DeviceId=\"\(encodeComponent(deviceId))\"",
             "Version=\"\(encodeComponent(version))\"",
             "Token=\"\(encodeComponent(accessToken ?? ""))\"",

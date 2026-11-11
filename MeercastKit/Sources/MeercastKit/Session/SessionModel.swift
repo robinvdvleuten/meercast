@@ -253,6 +253,7 @@ public final class SessionModel {
         let api = try JellyfinAPI(
             serverUrl: store.serverUrl,
             deviceId: deviceId,
+            deviceName: JellyfinAPI.currentDeviceName(),
             accessToken: userSession.accessToken,
             urlSession: urlSession
         )

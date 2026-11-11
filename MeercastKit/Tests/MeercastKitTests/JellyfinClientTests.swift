@@ -91,6 +91,19 @@ private func routeItems(
         #expect(header.contains("Token=\"token\""))
     }
 
+    @Test func describesTheDeviceInTheAuthorizationHeader() async throws {
+        mock.on("GET", "/Users/Public", json: [[String: Any]]())
+
+        let api = try JellyfinAPI(
+            serverUrl: mock.serverUrl, deviceId: "device-id", deviceName: "Meercast on Apple TV", accessToken: "token", urlSession: MockJellyfin.urlSession)
+
+        _ = try await api.publicUsers()
+
+        let header = try #require(mock.requests.first?.headers["Authorization"])
+
+        #expect(header.contains("Client=\"Meercast\", Device=\"Meercast%20on%20Apple%20TV\""))
+    }
+
     @Test func startsQuickConnectOnlyWhenEnabled() async throws {
         mock.on("GET", "/QuickConnect/Enabled", json: true)
         mock.on("POST", "/QuickConnect/Initiate", json: ["Code": "123456", "Secret": "secret"])
