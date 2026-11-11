@@ -17,8 +17,9 @@ struct LaunchIdentOverlay: View {
 
     var body: some View {
         // One full-screen button: a tap, or Select on the Siri Remote, skips.
-        // Disabled once the ident ends, so it takes no more taps and gives
-        // tvOS focus up to the screen's default focus.
+        // It keeps taps and tvOS focus until the app takes input (a press
+        // while it fades out does nothing, and Menu still cannot leave the
+        // app), then gives focus up to the screen's default focus.
         Button {
             end(.skipped)
         } label: {
@@ -43,7 +44,7 @@ struct LaunchIdentOverlay: View {
             .ignoresSafeArea()
         }
         .buttonStyle(IdentButtonStyle())
-        .disabled(!ident.coversApp)
+        .disabled(ident.allowsInput)
         .opacity(ident.phase == .fadingOut ? 0 : 1)
         .accessibilityHidden(true)
         #if os(tvOS)
@@ -128,9 +129,11 @@ struct LaunchIdentOverlay: View {
         update { $0.end(reason) }
     }
 
-    /// Applies `change`; when it ended the ident, stops the player (fading
-    /// its sound out when it was cut short), which hands the audio session
-    /// back to playback, and fades the last frame out over the app.
+    /// Applies `change`; when it ended the ident, fades the last frame out
+    /// over the app and stops the player (fading its sound out when it was
+    /// cut short), which hands the audio session back to playback and then
+    /// lets the app take input. Without a fade that happens in this same
+    /// update.
     private func update(_ change: (inout LaunchIdent) -> Bool) {
         var next = ident
 
@@ -138,23 +141,25 @@ struct LaunchIdentOverlay: View {
             return
         }
 
-        player.finish(fadingAudio: next.fadesAudio)
-
         if next.endReason == .stalled {
             Log.warn("ident.stalled", ["phase": "\(ident.phase)"])
         } else {
             Log.info("ident.ended", ["reason": next.endReason?.rawValue])
         }
 
-        guard next.phase == .fadingOut else {
+        if next.phase == .fadingOut {
+            withAnimation(.motionCrossFade) {
+                ident = next
+            } completion: {
+                ident.didFadeOut()
+            }
+        } else {
             ident = next
-            return
         }
 
-        withAnimation(.motionCrossFade) {
-            ident = next
-        } completion: {
-            ident.didFadeOut()
+        player.finish(fadingAudio: next.fadesAudio) {
+            Log.info("ident.input_allowed")
+            ident.didHandBackAudio()
         }
     }
 }
@@ -234,14 +239,33 @@ final class IdentPlayer {
     /// gives the audio session back to playback. With `fadingAudio` the
     /// sound first ramps down to silence over `Motion.crossFade` instead of
     /// stopping mid-waveform, which clicks.
-    func finish(fadingAudio: Bool) {
-        guard finishing == nil, let player else {
+    ///
+    /// `handedBack` runs once the session is set up for playback again: at
+    /// once without a fade (or when nothing played), after the ramp with
+    /// one. If the paused player still held the session it does not run;
+    /// `stop()` forces the hand-back, and the app takes input once the
+    /// ident is gone either way.
+    ///
+    /// A skip before the audio track has loaded (a few milliseconds) stops
+    /// without a ramp; the sting is digital silence for its first 0.395 s,
+    /// so that cannot click.
+    func finish(fadingAudio: Bool, handedBack: @escaping @MainActor () -> Void) {
+        guard finishing == nil else {
+            return
+        }
+
+        guard let player else {
+            handedBack()
             return
         }
 
         guard fadingAudio, let audioTrack, let item = player.currentItem else {
             player.pause()
-            releaseAudioSession()
+
+            if releaseAudioSession() {
+                handedBack()
+            }
+
             return
         }
 
@@ -256,8 +280,16 @@ final class IdentPlayer {
 
         finishing = Task { [weak self] in
             try? await Task.sleep(for: .seconds(Motion.crossFade))
-            self?.player?.pause()
-            self?.releaseAudioSession()
+
+            guard let self else {
+                return
+            }
+
+            self.player?.pause()
+
+            if releaseAudioSession() {
+                handedBack()
+            }
         }
     }
 
@@ -284,10 +316,14 @@ final class IdentPlayer {
 
     /// The session goes back to playback once: on pause, or, if the paused
     /// player still held it, on `stop()` once the player let go.
-    private func releaseAudioSession(force: Bool = false) {
+    /// Returns whether the session is no longer the ident's.
+    @discardableResult
+    private func releaseAudioSession(force: Bool = false) -> Bool {
         if ownsAudioSession, AppAudioSession.endIdent(force: force) {
             ownsAudioSession = false
         }
+
+        return !ownsAudioSession
     }
 }
 

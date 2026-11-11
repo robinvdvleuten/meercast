@@ -131,6 +131,42 @@ struct LaunchIdentTests {
         #expect(!playing().fadesAudio)
     }
 
+    @Test func takesInputOnlyOnceTheAudioSessionIsHandedBack() {
+        var ident = playing()
+
+        #expect(!ident.allowsInput)
+
+        ident.end(.skipped)
+
+        // The picture fades out while the sound ramps down; the app stays
+        // disabled until the session is back to playback.
+        #expect(ident.phase == .fadingOut && !ident.allowsInput)
+
+        ident.didHandBackAudio()
+
+        #expect(ident.allowsInput && ident.phase == .fadingOut)
+    }
+
+    @Test func takesInputOnceGoneEvenIfTheHandBackIsLate() {
+        var ident = playing()
+        ident.end(.ended)
+        ident.didFadeOut()
+
+        #expect(ident.phase == .finished && !ident.hasHandedBackAudio && ident.allowsInput)
+
+        var backgrounded = playing()
+        backgrounded.end(.backgrounded)
+
+        #expect(backgrounded.allowsInput)
+    }
+
+    @Test func takesInputAtOnceWhenItNeverPlays() {
+        let reduced = LaunchIdent(motion: MotionPolicy(reduceMotion: true), decodesHEVC: true)
+
+        #expect(reduced.allowsInput)
+        #expect(!loading().allowsInput)
+    }
+
     @Test func deadlinesNeverCutTheVideoShort() {
         #expect(LaunchIdent.Deadline.end.delay > Motion.identLength)
         #expect(LaunchIdent.Deadline.firstFrame.delay > 0)

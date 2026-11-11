@@ -117,10 +117,12 @@ struct RootView: View {
             }
         }
         .animation(screenChange, value: sessions.session.map(ObjectIdentifier.init))
-        // Under the ident the screen loads but takes no input or focus, so
-        // focus lands on its default focus once the ident ends.
-        .disabled(ident.coversApp)
-        .accessibilityHidden(ident.coversApp)
+        // Under the ident the screen loads but takes no input or focus
+        // until the ident has handed the audio session back to playback, so
+        // nothing plays under its session; focus then lands on the screen's
+        // default focus.
+        .disabled(!ident.allowsInput)
+        .accessibilityHidden(!ident.allowsInput)
         .overlay {
             if ident.isVisible {
                 LaunchIdentOverlay(ident: $ident)

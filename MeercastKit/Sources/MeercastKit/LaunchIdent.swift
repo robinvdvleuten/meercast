@@ -48,6 +48,9 @@ public struct LaunchIdent: Equatable, Sendable {
 
     public private(set) var phase: Phase
     public private(set) var endReason: EndReason?
+    /// The ident's player let go of the audio session and the session is
+    /// set up for playback again.
+    public private(set) var hasHandedBackAudio = false
 
     /// Plays unless Reduce Motion is on, the device cannot decode the HEVC
     /// video in hardware (Apple TV HD), where it would stutter, or VoiceOver
@@ -58,9 +61,22 @@ public struct LaunchIdent: Equatable, Sendable {
         phase = motion.playsLaunchIdent && decodesHEVC && !assistiveTechnologyRunning ? .loading : .finished
     }
 
-    /// Covers the app, which takes no input or focus until it fades out.
+    /// Still loading or playing: an end (`end(_:)`, a deadline) applies.
     public var coversApp: Bool {
         phase == .loading || phase == .playing
+    }
+
+    /// The app underneath takes input and focus. Not before the ident has
+    /// handed the audio session back to playback, so nothing can start
+    /// playing under the ident's session, even while the picture fades out
+    /// over it; at the latest once the ident is gone, so no path leaves the
+    /// app disabled.
+    public var allowsInput: Bool {
+        switch phase {
+        case .loading, .playing: false
+        case .fadingOut: hasHandedBackAudio
+        case .finished: true
+        }
     }
 
     /// The video layer is on screen. Before its first frame only the
@@ -103,6 +119,11 @@ public struct LaunchIdent: Equatable, Sendable {
         case .skipped, .backgrounded, .assistiveTechnology: true
         case .ended, .failed, .stalled, nil: false
         }
+    }
+
+    /// The audio session is set up for playback again.
+    public mutating func didHandBackAudio() {
+        hasHandedBackAudio = true
     }
 
     /// The fade out is over.
