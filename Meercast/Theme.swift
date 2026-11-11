@@ -283,7 +283,7 @@ struct ResumeProgressRow: View {
                     if motion.reduceMotion {
                         shownProgress = progress
                     } else {
-                        withAnimation(.easeOut(duration: Motion.progressFill)) {
+                        withAnimation(.motionFill) {
                             shownProgress = progress
                         }
                     }

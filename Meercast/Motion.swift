@@ -21,6 +21,16 @@ extension Animation {
     static let motionFade = Animation.easeOut(duration: Motion.standard)
     /// One backdrop dissolving into the next.
     static let motionCrossFade = Animation.easeInOut(duration: Motion.crossFade)
+    /// A progress bar filling to its value.
+    static let motionFill = Animation.easeOut(duration: Motion.progressFill)
+}
+
+extension MotionPolicy {
+    /// The animation for a state change that moves views around, or none
+    /// with Reduce Motion.
+    var layoutChange: Animation? {
+        animatesLayout ? .motionStandard : nil
+    }
 }
 
 extension View {
@@ -256,8 +266,9 @@ private struct Shimmer: ViewModifier {
 }
 
 /// Card feedback on iOS for plain buttons: the label shrinks and dims
-/// slightly while pressed and springs back on release. With Reduce Motion it
-/// only dims. tvOS cards use their system focus effect instead.
+/// slightly while pressed and springs back on release, and is dimmed while
+/// disabled. With Reduce Motion it only dims. tvOS cards use their system
+/// focus effect instead.
 struct PressableButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         PressableLabel(label: configuration.label, isPressed: configuration.isPressed)
@@ -269,11 +280,12 @@ private struct PressableLabel: View {
     let isPressed: Bool
 
     @Environment(\.motion) private var motion
+    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
         label
             .scaleEffect(isPressed ? motion.pressScale : 1)
-            .opacity(isPressed ? Motion.pressOpacity : 1)
+            .opacity(isEnabled ? (isPressed ? Motion.pressOpacity : 1) : Motion.disabledOpacity)
             .animation(.motionQuick, value: isPressed)
     }
 }

@@ -345,6 +345,7 @@ struct PreviewView: View {
                 Image(systemName: errorSymbol)
                     .foregroundStyle(Color.accentColor)
                     .contentTransition(.symbolEffect(.replace))
+                    .animation(.motionQuick, value: errorSymbol)
             }
             .font(.title2.bold())
             .foregroundStyle(.white)

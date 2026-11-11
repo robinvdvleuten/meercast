@@ -30,9 +30,11 @@ public enum Motion {
     public static let entranceOffset: Double = 12
     public static let entranceStartOpacity: Double = 0.05
 
-    /// A pressed card on iOS: slightly smaller and dimmer.
+    /// A pressed card on iOS: slightly smaller and dimmer. A disabled one is
+    /// dimmer still.
     public static let pressScale: Double = 0.97
     public static let pressOpacity: Double = 0.8
+    public static let disabledOpacity: Double = 0.5
     /// A focused profile tile on tvOS, where the system draws no effect.
     public static let focusScale: Double = 1.1
 
@@ -76,6 +78,14 @@ public struct MotionPolicy: Equatable, Sendable {
 
     /// The scale of a pressed card.
     public var pressScale: Double { reduceMotion ? 1 : Motion.pressScale }
+
+    /// The scale of a focused profile tile; it keeps its ring and shadow
+    /// with Reduce Motion but does not grow.
+    public var focusScale: Double { reduceMotion ? 1 : Motion.focusScale }
+
+    /// Whether a state change that moves views around (a setup step
+    /// replacing another) animates; with Reduce Motion it applies at once.
+    public var animatesLayout: Bool { !reduceMotion }
 
     /// The delay before the item at `index` enters, capped at
     /// `Motion.staggerLimit` steps. Everything enters together with Reduce

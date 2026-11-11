@@ -17,6 +17,7 @@ struct SetupView: View {
     @State private var draftServerUrl = ""
     @FocusState private var focus: Focus?
     @Namespace private var artwork
+    @Environment(\.motion) private var motion
 
     init(sessions: SessionModel) {
         self.sessions = sessions
@@ -61,7 +62,7 @@ struct SetupView: View {
             // Each step settles into the next: the server collapses into its
             // summary, the profiles give way to Quick Connect, and the chosen
             // profile's photo moves into the panel.
-            .animation(.motionStandard, value: setup.status)
+            .animation(motion.layoutChange, value: setup.status)
         }
         .scrollDismissesKeyboard(.interactively)
         .background(Theme.background)
@@ -317,6 +318,7 @@ struct SetupView: View {
         let namespace: Namespace.ID
 
         @Environment(\.isFocused) private var isFocused
+        @Environment(\.motion) private var motion
 
         var body: some View {
             VStack(spacing: 10) {
@@ -325,7 +327,7 @@ struct SetupView: View {
                     .overlay {
                         Circle().strokeBorder(ringColor, lineWidth: isFocused || isSelected ? 5 : 0)
                     }
-                    .scaleEffect(isFocused ? Motion.focusScale : 1)
+                    .scaleEffect(isFocused ? motion.focusScale : 1)
                     .shadow(color: .black.opacity(isFocused ? 0.5 : 0), radius: 18, y: 10)
 
                 VStack(spacing: 2) {
