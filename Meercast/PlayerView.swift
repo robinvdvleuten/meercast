@@ -349,6 +349,8 @@ final class PlaybackPresentation: NSObject, AVPlayerViewControllerDelegate {
 private struct PlayerContentOverlay: View {
     let playback: PlaybackModel
 
+    @Environment(\.motion) private var motion
+
     var body: some View {
         status
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -365,10 +367,10 @@ private struct PlayerContentOverlay: View {
                         }
                         // Above the contextual actions.
                         .padding(.bottom, 120)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                        .transition(.motionMove(edge: .trailing, motion))
                     }
                 }
-                .animation(.easeInOut(duration: 0.25), value: playback.upNext)
+                .animation(.motionQuick, value: playback.upNext)
             #endif
     }
 
@@ -500,8 +502,8 @@ private struct CountdownRing: View {
         Text(seconds, format: .number)
             .font(.system(size: Theme.upNextRingSize * 0.4, weight: .semibold))
             .monospacedDigit()
-            .contentTransition(.numericText(countsDown: true))
-            .animation(.snappy, value: seconds)
+            .numericTextTransition(countsDown: true)
+            .animation(.motionQuick, value: seconds)
             .frame(width: Theme.upNextRingSize, height: Theme.upNextRingSize)
             .background(.black.opacity(0.55), in: .circle)
             .overlay {
@@ -524,6 +526,8 @@ private struct CountdownRing: View {
         let playback: PlaybackModel
         let driver: PlayerDriver
         let trackButton: TrackButtonVisibility
+
+        @Environment(\.motion) private var motion
 
         var body: some View {
             VStack(alignment: .trailing, spacing: 12) {
@@ -575,7 +579,7 @@ private struct CountdownRing: View {
                         }
                         .padding(.top, 4)
                     }
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                    .transition(.motionMove(edge: .trailing, motion))
                 }
 
                 if let source = playback.source, source.offersTrackChoice {
@@ -585,9 +589,9 @@ private struct CountdownRing: View {
                 }
             }
             .foregroundStyle(.white)
-            .animation(.easeInOut(duration: 0.25), value: playback.skipPrompt)
-            .animation(.easeInOut(duration: 0.25), value: playback.upNext)
-            .animation(.easeInOut(duration: 0.25), value: trackButton.isVisible)
+            .animation(.motionQuick, value: playback.skipPrompt)
+            .animation(.motionQuick, value: playback.upNext)
+            .animation(.motionQuick, value: trackButton.isVisible)
         }
     }
 

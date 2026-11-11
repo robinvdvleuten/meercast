@@ -280,8 +280,8 @@ struct PreviewView: View {
                 .id(current.itemId)
                 .transition(
                     .asymmetric(
-                        insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.12)),
-                        removal: .opacity.animation(.easeIn(duration: 0.12))
+                        insertion: .opacity.animation(.easeOut(duration: Motion.swapIn).delay(Motion.swapOut)),
+                        removal: .opacity.animation(.easeIn(duration: Motion.swapOut))
                     )
                 )
         }

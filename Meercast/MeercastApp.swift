@@ -36,12 +36,19 @@ struct MeercastApp: App {
 struct RootView: View {
     let sessions: SessionModel
 
+    @Environment(\.motion) private var motion
+
     var body: some View {
-        if let session = sessions.session {
-            PreviewView(sessions: sessions, session: session)
-                .id(ObjectIdentifier(session))
-        } else {
-            SetupView(sessions: sessions)
+        Group {
+            if let session = sessions.session {
+                PreviewView(sessions: sessions, session: session)
+                    .id(ObjectIdentifier(session))
+            } else {
+                SetupView(sessions: sessions)
+            }
         }
+        // SF Symbol effects bounce and wiggle; Reduce Motion turns them off
+        // for every screen at once.
+        .symbolEffectsRemoved(motion.reduceMotion)
     }
 }

@@ -81,7 +81,7 @@ struct ArtworkImage<Fallback: View>: View {
     @ViewBuilder let fallback: Fallback
 
     var body: some View {
-        AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.35))) { phase in
+        AsyncImage(url: url, transaction: Transaction(animation: .motionFade)) { phase in
             switch phase {
             case .success(let image):
                 image.resizable().aspectRatio(contentMode: contentMode).transition(.opacity)
