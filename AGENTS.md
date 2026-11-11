@@ -17,7 +17,9 @@ CI (`.github/workflows/ci.yml`) runs these; do not restate them as prose elsewhe
 
 - Lint: `swift format lint --strict --recursive Meercast MeercastKit` (config in `.swift-format`). Fix with `swift format -i -r Meercast MeercastKit`.
 - Tests: `swift test --package-path MeercastKit` (Swift Testing, runs on macOS without a simulator).
-- Build: XcodeGen project (installed through `jdx/mise-action`, so CI uses the version pinned in `mise.toml`), then `xcodebuild build` for the iOS and tvOS simulators. Swift 6 language mode makes data races compile errors.
+- Workflow lint: `actionlint` (pinned in `mise.toml`) over `.github/workflows/`.
+- String catalogs: `python3 scripts/check-localization-keys.py` fails when a localized literal is missing from its catalog or a catalog key is unused.
+- Build: XcodeGen project (installed through `jdx/mise-action`, so CI uses the version pinned in `mise.toml`), then `xcodebuild build` for the iOS and tvOS simulators and an unsigned `xcodebuild archive` for each platform (as `testflight.yml` does). Swift 6 language mode makes data races compile errors.
 
 ## Contracts
 
@@ -38,7 +40,8 @@ The contracts live in `docs/`. Read the doc that owns the area before changing i
 
 Lint, format and test commands are under Enforced by tooling.
 
-- Install tools: `mise install` (XcodeGen).
+- Install tools: `mise install` (XcodeGen, actionlint).
+- Enable the git hooks once per clone: `git config core.hooksPath .githooks` (`pre-commit` runs the format lint and the catalog check, `commit-msg` checks the subject).
 - Generate the Xcode project: `xcodegen generate` (rerun after editing `project.yml` or adding/removing files in `Meercast/`).
 - Build: `xcodebuild build -project Meercast.xcodeproj -scheme Meercast -destination 'generic/platform=iOS Simulator'` (or `tvOS Simulator`)
 - Run: open `Meercast.xcodeproj` in Xcode and run the `Meercast` scheme on an iPhone, iPad, or Apple TV destination.

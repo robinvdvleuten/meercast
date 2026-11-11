@@ -16,7 +16,10 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           persist-credentials: false
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
       - run: swift format lint --strict --recursive Meercast MeercastKit
+      - run: actionlint
+      - run: python3 scripts/check-localization-keys.py
 
   test:
     runs-on: macos-26
@@ -30,7 +33,7 @@ jobs:
     runs-on: macos-26
     strategy:
       matrix:
-        platform: [iOS Simulator, tvOS Simulator]
+        platform: [iOS, tvOS]
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -41,7 +44,16 @@ jobs:
           xcodebuild build
           -project Meercast.xcodeproj
           -scheme Meercast
+          -destination "generic/platform=${{ matrix.platform }} Simulator"
+          CODE_SIGNING_ALLOWED=NO
+      # Unsigned, as testflight.yml archives it: catches what only an archive
+      # build exposes before a release run does.
+      - run: >-
+          xcodebuild archive
+          -project Meercast.xcodeproj
+          -scheme Meercast
           -destination "generic/platform=${{ matrix.platform }}"
+          -archivePath "$RUNNER_TEMP/Meercast.xcarchive"
           CODE_SIGNING_ALLOWED=NO
 
   commits:

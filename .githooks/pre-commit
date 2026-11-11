@@ -1,0 +1,6 @@
+#!/bin/sh
+# Fast checks only; tests run in CI. Enable with: git config core.hooksPath .githooks
+set -e
+cd "$(git rev-parse --show-toplevel)"
+swift format lint --strict --recursive Meercast MeercastKit
+python3 scripts/check-localization-keys.py
