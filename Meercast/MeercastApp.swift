@@ -44,9 +44,18 @@ enum AppAudioSession {
     }
 
     /// `.ambient` follows the Ring/Silent switch and mixes with, never
-    /// interrupts or ducks, audio another app is playing.
+    /// interrupts or ducks, audio another app is playing. Activated here, so
+    /// the ident's player starts in it.
     static func configureForIdent() {
         setCategory(.ambient, mode: .default)
+
+        do {
+            try AVAudioSession.sharedInstance().setActive(true)
+        } catch {
+            Log.warn("app.audio_session_activation_failed", ["error": error])
+        }
+
+        logCategory("ident")
     }
 
     /// Back to playback after the ident. The session is deactivated first,
@@ -66,7 +75,16 @@ enum AppAudioSession {
         }
 
         configureForPlayback()
+        logCategory("playback")
         return true
+    }
+
+    private static func logCategory(_ stage: String) {
+        let session = AVAudioSession.sharedInstance()
+
+        Log.info(
+            "app.audio_session",
+            ["stage": stage, "category": session.category.rawValue, "mode": session.mode.rawValue, "otherAudio": session.isOtherAudioPlaying])
     }
 
     private static func setCategory(_ category: AVAudioSession.Category, mode: AVAudioSession.Mode) {

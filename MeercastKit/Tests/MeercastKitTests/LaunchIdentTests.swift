@@ -113,6 +113,24 @@ struct LaunchIdentTests {
         #expect(skipped.endReason == .skipped)
     }
 
+    @Test func fadesTheSoundOnlyWhenItIsCutShort() {
+        for reason in [LaunchIdent.EndReason.skipped, .backgrounded, .assistiveTechnology] {
+            var ident = playing()
+            ident.end(reason)
+
+            #expect(ident.fadesAudio)
+        }
+
+        for reason in [LaunchIdent.EndReason.ended, .failed, .stalled] {
+            var ident = playing()
+            ident.end(reason)
+
+            #expect(!ident.fadesAudio)
+        }
+
+        #expect(!playing().fadesAudio)
+    }
+
     @Test func deadlinesNeverCutTheVideoShort() {
         #expect(LaunchIdent.Deadline.end.delay > Motion.identLength)
         #expect(LaunchIdent.Deadline.firstFrame.delay > 0)

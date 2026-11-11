@@ -128,8 +128,9 @@ struct LaunchIdentOverlay: View {
         update { $0.end(reason) }
     }
 
-    /// Applies `change`; when it ended the ident, hands the audio session
-    /// back to playback and fades the last frame out over the app.
+    /// Applies `change`; when it ended the ident, stops the player (fading
+    /// its sound out when it was cut short), which hands the audio session
+    /// back to playback, and fades the last frame out over the app.
     private func update(_ change: (inout LaunchIdent) -> Bool) {
         var next = ident
 
@@ -137,7 +138,7 @@ struct LaunchIdentOverlay: View {
             return
         }
 
-        player.pause()
+        player.finish(fadingAudio: next.fadesAudio)
 
         if next.endReason == .stalled {
             Log.warn("ident.stalled", ["phase": "\(ident.phase)"])
@@ -172,6 +173,8 @@ final class IdentPlayer {
     fileprivate lazy var view = PlayerLayerView()
 
     private var player: AVPlayer?
+    private var audioTrack: AVAssetTrack?
+    private var finishing: Task<Void, Never>?
     private var events: AsyncStream<Event>.Continuation?
     private var observations: [NSKeyValueObservation] = []
     private var notificationObservers: [any NSObjectProtocol] = []
@@ -212,30 +215,71 @@ final class IdentPlayer {
             },
         ]
 
+        // Mixes with other apps' audio and follows the Ring/Silent switch;
+        // active before the player starts, so the player never activates a
+        // session of another category.
         ownsAudioSession = true
         AppAudioSession.configureForIdent()
         player.play()
+
+        Task { [weak self] in
+            let track = try? await item.asset.loadTracks(withMediaType: .audio).first
+            self?.audioTrack = track
+        }
+
         return stream
     }
 
-    /// Holds the current frame on screen, for the fade out, and gives the
-    /// audio session back to playback.
-    func pause() {
-        player?.pause()
-        releaseAudioSession()
+    /// Holds the current frame on screen for the picture's fade out, and
+    /// gives the audio session back to playback. With `fadingAudio` the
+    /// sound first ramps down to silence over `Motion.crossFade` instead of
+    /// stopping mid-waveform, which clicks.
+    func finish(fadingAudio: Bool) {
+        guard finishing == nil, let player else {
+            return
+        }
+
+        guard fadingAudio, let audioTrack, let item = player.currentItem else {
+            player.pause()
+            releaseAudioSession()
+            return
+        }
+
+        let ramp = AVMutableAudioMixInputParameters(track: audioTrack)
+        let duration = CMTime(seconds: Motion.crossFade, preferredTimescale: 600)
+
+        ramp.setVolumeRamp(fromStartVolume: 1, toEndVolume: 0, timeRange: CMTimeRange(start: item.currentTime(), duration: duration))
+
+        let mix = AVMutableAudioMix()
+        mix.inputParameters = [ramp]
+        item.audioMix = mix
+
+        finishing = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Motion.crossFade))
+            self?.player?.pause()
+            self?.releaseAudioSession()
+        }
     }
 
+    /// Tears the player down once a fading sound has finished, so leaving
+    /// for the background does not cut it off either.
     func stop() {
         observations = []
         notificationObservers.forEach(NotificationCenter.default.removeObserver)
         notificationObservers = []
         events?.finish()
         events = nil
-        player?.pause()
-        player?.replaceCurrentItem(with: nil)
-        view.playerLayer.player = nil
-        player = nil
-        releaseAudioSession(force: true)
+
+        let finishing = finishing
+
+        Task {
+            await finishing?.value
+            player?.pause()
+            player?.replaceCurrentItem(with: nil)
+            view.playerLayer.player = nil
+            player = nil
+            releaseAudioSession(force: true)
+        }
     }
 
     /// The session goes back to playback once: on pause, or, if the paused

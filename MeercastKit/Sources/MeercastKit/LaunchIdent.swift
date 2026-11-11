@@ -51,8 +51,9 @@ public struct LaunchIdent: Equatable, Sendable {
 
     /// Plays unless Reduce Motion is on, the device cannot decode the HEVC
     /// video in hardware (Apple TV HD), where it would stutter, or VoiceOver
-    /// or Switch Control is running: the ident is silent and only delays a
-    /// user who navigates by them, so they get the app at once.
+    /// or Switch Control is running: the ident is decoration, with nothing to
+    /// navigate, and its sting would only play over the screen reader and
+    /// delay a user who navigates by them, so they get the app at once.
     public init(motion: MotionPolicy, decodesHEVC: Bool, assistiveTechnologyRunning: Bool = false) {
         phase = motion.playsLaunchIdent && decodesHEVC && !assistiveTechnologyRunning ? .loading : .finished
     }
@@ -91,6 +92,17 @@ public struct LaunchIdent: Equatable, Sendable {
         // Leaving for the background, nothing is on screen to fade out.
         phase = reason == .backgrounded ? .finished : .fadingOut
         return true
+    }
+
+    /// Whether the ident's sound fades out, over the same `Motion.crossFade`
+    /// as the picture, instead of stopping where it is: it is cut short
+    /// when skipped or interrupted, but has already ended, or never played,
+    /// after its end, a failure or a stall.
+    public var fadesAudio: Bool {
+        switch endReason {
+        case .skipped, .backgrounded, .assistiveTechnology: true
+        case .ended, .failed, .stalled, nil: false
+        }
     }
 
     /// The fade out is over.
