@@ -458,7 +458,7 @@ private struct UpNextTile<Footer: View>: View {
             Theme.surface
 
             if let url = media.landscapeArtworkURL {
-                ArtworkImage(url: url, contentMode: .fill)
+                ArtworkImage(url: url, contentMode: .fill, shimmers: true)
             }
 
             // Keeps the title and metadata readable over any artwork.

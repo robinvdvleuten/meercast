@@ -79,6 +79,8 @@ struct ArtworkImage<Fallback: View>: View {
     let url: URL
     let contentMode: ContentMode
     var fadeIn: Animation = .motionFade
+    /// Shows a shimmering surface while loading instead of nothing.
+    var shimmers = false
     @ViewBuilder let fallback: Fallback
 
     var body: some View {
@@ -89,7 +91,11 @@ struct ArtworkImage<Fallback: View>: View {
             case .failure:
                 fallback
             default:
-                Color.clear
+                if shimmers {
+                    Theme.surface.shimmer(isActive: true)
+                } else {
+                    Color.clear
+                }
             }
         }
         // A new URL starts a fresh load instead of cross-fading over the
@@ -137,8 +143,8 @@ struct UserAvatar: View {
 }
 
 extension ArtworkImage where Fallback == Color {
-    init(url: URL, contentMode: ContentMode) {
-        self.init(url: url, contentMode: contentMode) { Color.clear }
+    init(url: URL, contentMode: ContentMode, shimmers: Bool = false) {
+        self.init(url: url, contentMode: contentMode, shimmers: shimmers) { Color.clear }
     }
 }
 
@@ -196,13 +202,13 @@ extension View {
     }
 
     /// Profile tiles draw their own focus effect (see `ProfileTile`), so the
-    /// system adds no platter.
+    /// system adds no platter; on iOS they give press feedback.
     @ViewBuilder
     func profileButtonStyle() -> some View {
         #if os(tvOS)
             buttonStyle(.borderless)
         #else
-            buttonStyle(.plain)
+            buttonStyle(PressableButtonStyle())
         #endif
     }
 }

@@ -175,6 +175,7 @@ struct PreviewView: View {
             .overlay {
                 if current == nil, preview.loadError == nil {
                     Theme.surface
+                        .shimmer(isActive: isHeroVisible)
                 } else {
                     BackdropImage(url: current?.backdropURL)
                         .kenBurns(isActive: isHeroVisible)
@@ -244,38 +245,7 @@ struct PreviewView: View {
     private var details: some View {
         VStack(alignment: .leading, spacing: Theme.detailSpacing) {
             if let current {
-                // Shuffle fades the old suggestion out before the new one
-                // fades in. The actions keep their identity, so focus stays
-                // on Shuffle.
-                swapping(current) {
-                    VStack(alignment: .leading, spacing: Theme.detailSpacing) {
-                        titleBlock(current)
-                        MediaMetadataLine(media: current)
-                            .font(Theme.metadataFont)
-
-                        if let progress = current.progress, let remainingLabel = current.remainingLabel {
-                            ResumeProgressRow(progress: progress, remainingLabel: remainingLabel)
-                                .font(Theme.metadataFont)
-                        }
-                    }
-                }
-
-                actions(current)
-
-                if let overview = current.overview {
-                    swapping(current) {
-                        Text(overview)
-                            .font(Theme.bodyFont)
-                            .foregroundStyle(.white.opacity(0.75))
-                            .lineLimit(isWide ? 3 : 4)
-                            .frame(maxWidth: Theme.overviewWidth, alignment: .leading)
-                    }
-                }
-
-                if let loadError = preview.loadError {
-                    Text(loadError)
-                        .foregroundStyle(Theme.danger)
-                }
+                content(current)
             } else if let loadError = preview.loadError {
                 errorState(loadError)
             } else {
@@ -283,6 +253,49 @@ struct PreviewView: View {
             }
         }
         .animation(.default, value: current?.itemId)
+    }
+
+    /// The suggestion's details. They enter staggered when the first
+    /// suggestion arrives; a Shuffle only swaps their contents.
+    private func content(_ current: CurrentMedia) -> some View {
+        VStack(alignment: .leading, spacing: Theme.detailSpacing) {
+            // Shuffle fades the old suggestion out before the new one
+            // fades in. The actions keep their identity, so focus stays
+            // on Shuffle.
+            swapping(current) {
+                VStack(alignment: .leading, spacing: Theme.detailSpacing) {
+                    titleBlock(current)
+                    MediaMetadataLine(media: current)
+                        .font(Theme.metadataFont)
+
+                    if let progress = current.progress, let remainingLabel = current.remainingLabel {
+                        ResumeProgressRow(progress: progress, remainingLabel: remainingLabel)
+                            .font(Theme.metadataFont)
+                    }
+                }
+            }
+            .entrance(index: 0)
+
+            actions(current)
+                .entrance(index: 1)
+
+            if let overview = current.overview {
+                swapping(current) {
+                    Text(overview)
+                        .font(Theme.bodyFont)
+                        .foregroundStyle(.white.opacity(0.75))
+                        .lineLimit(isWide ? 3 : 4)
+                        .frame(maxWidth: Theme.overviewWidth, alignment: .leading)
+                }
+                .entrance(index: 2)
+            }
+
+            if let loadError = preview.loadError {
+                Text(loadError)
+                    .foregroundStyle(Theme.danger)
+            }
+        }
+        .entranceGroup()
     }
 
     private func swapping(_ current: CurrentMedia, @ViewBuilder content: () -> some View) -> some View {
@@ -449,10 +462,8 @@ struct PreviewView: View {
 }
 
 /// Placeholder shapes in the hero's layout while the first suggestion
-/// loads, pulsing unless Reduce Motion is on.
+/// loads, shimmering unless Reduce Motion is on.
 private struct PreviewSkeleton: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.detailSpacing) {
             Text("Something to watch")
@@ -473,11 +484,7 @@ private struct PreviewSkeleton: View {
         }
         .foregroundStyle(.white)
         .redacted(reason: .placeholder)
-        .phaseAnimator(reduceMotion ? [1] : [1, 0.45]) { content, opacity in
-            content.opacity(opacity)
-        } animation: { _ in
-            .easeInOut(duration: 0.9)
-        }
+        .shimmer(isActive: true)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Finding something to watch")
     }

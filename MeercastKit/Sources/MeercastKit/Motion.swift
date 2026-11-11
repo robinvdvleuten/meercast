@@ -27,8 +27,9 @@ public enum Motion {
     /// How far an entering item rises into place.
     public static let entranceOffset: Double = 12
 
-    /// A pressed card on iOS.
+    /// A pressed card on iOS: slightly smaller and dimmer.
     public static let pressScale: Double = 0.97
+    public static let pressOpacity: Double = 0.8
     /// A focused profile tile on tvOS, where the system draws no effect.
     public static let focusScale: Double = 1.1
 
@@ -43,8 +44,9 @@ public enum Motion {
     /// How far the phone hero's artwork moves per point scrolled.
     public static let parallaxFactor: Double = 0.3
 
-    /// One sweep of the loading shimmer.
+    /// One sweep of the loading shimmer, and the opacity of its highlight.
     public static let shimmerDuration: Double = 1.4
+    public static let shimmerHighlight: Double = 0.08
 }
 
 /// Which motion a screen may use. With Reduce Motion on, movement (drift,

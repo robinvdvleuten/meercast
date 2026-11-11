@@ -161,12 +161,14 @@ struct SetupView: View {
                 Text("Recent")
                     .font(.headline)
 
-                ForEach(sessions.recentServers) { server in
+                ForEach(Array(sessions.recentServers.enumerated()), id: \.element.id) { index, server in
                     ServerChoice(name: server.name, address: server.url, systemImage: "clock.arrow.circlepath") {
                         connect(to: server.url)
                     }
+                    .entrance(index: index)
                 }
             }
+            .entranceGroup()
         }
     }
 
@@ -208,12 +210,14 @@ struct SetupView: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
 
-            ForEach(servers) { server in
+            ForEach(Array(servers.enumerated()), id: \.element.id) { index, server in
                 ServerChoice(name: server.name, address: server.address, systemImage: "wifi") {
                     connect(to: server.address)
                 }
+                .entrance(index: index)
             }
         }
+        .entranceGroup()
     }
 
     /// The chosen server, collapsed once it is connected.
@@ -269,10 +273,12 @@ struct SetupView: View {
                 alignment: .leading,
                 spacing: Theme.profileSpacing
             ) {
-                ForEach(server.users) { user in
+                ForEach(Array(server.users.enumerated()), id: \.element.id) { index, user in
                     profile(user, imageURL: server.api.userImageURL(userId: user.id, tag: user.primaryImageTag))
+                        .entrance(index: index)
                 }
             }
+            .entranceGroup()
         }
     }
 
@@ -309,7 +315,7 @@ struct SetupView: View {
                     .overlay {
                         Circle().strokeBorder(ringColor, lineWidth: isFocused || isSelected ? 5 : 0)
                     }
-                    .scaleEffect(isFocused ? 1.1 : 1)
+                    .scaleEffect(isFocused ? Motion.focusScale : 1)
                     .shadow(color: .black.opacity(isFocused ? 0.5 : 0), radius: 18, y: 10)
 
                 VStack(spacing: 2) {
@@ -325,7 +331,7 @@ struct SetupView: View {
             }
             .frame(width: Theme.profileTileWidth)
             .contentShape(.rect)
-            .animation(.easeOut(duration: 0.15), value: isFocused)
+            .animation(.motionQuick, value: isFocused)
         }
 
         private var ringColor: Color {
@@ -529,7 +535,7 @@ private struct ServerChoice: View {
         #if os(tvOS)
             .buttonStyle(.card)
         #else
-            .buttonStyle(.plain)
+            .buttonStyle(PressableButtonStyle())
         #endif
         .accessibilityLabel(name.map { "\($0), \(address)" } ?? address)
     }

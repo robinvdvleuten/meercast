@@ -135,3 +135,114 @@ struct BackdropImage: View {
         }
     }
 }
+
+// MARK: Entrances, presses and loading
+
+extension EnvironmentValues {
+    /// Whether the enclosing `entranceGroup` has appeared. Views outside a
+    /// group are already in place.
+    @Entry var hasEntered = true
+}
+
+extension View {
+    /// Marks the container whose `entrance(index:)` children enter together,
+    /// staggered, the first time it appears. A child created later (a lazy
+    /// grid cell scrolled back into view) finds the group entered and shows
+    /// in place, so nothing replays on scroll.
+    func entranceGroup() -> some View {
+        modifier(EntranceGroup())
+    }
+
+    /// Fades this view in and lets it rise `Motion.entranceOffset` into
+    /// place when its `entranceGroup` first appears, `index` steps after the
+    /// first. With Reduce Motion everything fades in together.
+    func entrance(index: Int) -> some View {
+        modifier(Entrance(index: index))
+    }
+
+    /// Sweeps a soft highlight across this view's shapes while `isActive`,
+    /// for placeholders. Static with Reduce Motion.
+    func shimmer(isActive: Bool) -> some View {
+        modifier(Shimmer(isActive: isActive))
+    }
+}
+
+private struct EntranceGroup: ViewModifier {
+    @State private var hasEntered = false
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.hasEntered, hasEntered)
+            .onAppear {
+                hasEntered = true
+            }
+    }
+}
+
+private struct Entrance: ViewModifier {
+    let index: Int
+
+    @Environment(\.hasEntered) private var hasEntered
+    @Environment(\.motion) private var motion
+
+    func body(content: Content) -> some View {
+        // Opacity and offset only: the layout is final from the first frame,
+        // so focus and hit testing never wait for the animation.
+        content
+            .opacity(hasEntered ? 1 : 0)
+            .offset(y: hasEntered ? 0 : motion.entranceOffset)
+            .animation(.motionStandard.delay(motion.entranceDelay(index: index)), value: hasEntered)
+    }
+}
+
+private struct Shimmer: ViewModifier {
+    let isActive: Bool
+
+    @Environment(\.motion) private var motion
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if isActive, motion.shimmers {
+                    GeometryReader { proxy in
+                        let width = proxy.size.width
+
+                        LinearGradient(
+                            colors: [.clear, .white.opacity(Motion.shimmerHighlight), .clear],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        .keyframeAnimator(initialValue: -1.0) { band, position in
+                            band.offset(x: position * width)
+                        } keyframes: { _ in
+                            LinearKeyframe(1.0, duration: Motion.shimmerDuration)
+                        }
+                    }
+                }
+            }
+            .mask { content }
+    }
+}
+
+/// Card feedback on iOS for plain buttons: the label shrinks and dims
+/// slightly while pressed and springs back on release. With Reduce Motion it
+/// only dims. tvOS cards use their system focus effect instead.
+struct PressableButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        PressableLabel(label: configuration.label, isPressed: configuration.isPressed)
+    }
+}
+
+private struct PressableLabel: View {
+    let label: ButtonStyleConfiguration.Label
+    let isPressed: Bool
+
+    @Environment(\.motion) private var motion
+
+    var body: some View {
+        label
+            .scaleEffect(isPressed ? motion.pressScale : 1)
+            .opacity(isPressed ? Motion.pressOpacity : 1)
+            .animation(.motionQuick, value: isPressed)
+    }
+}
