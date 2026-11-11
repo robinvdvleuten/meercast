@@ -78,10 +78,11 @@ enum Theme {
 struct ArtworkImage<Fallback: View>: View {
     let url: URL
     let contentMode: ContentMode
+    var fadeIn: Animation = .motionFade
     @ViewBuilder let fallback: Fallback
 
     var body: some View {
-        AsyncImage(url: url, transaction: Transaction(animation: .motionFade)) { phase in
+        AsyncImage(url: url, transaction: Transaction(animation: fadeIn)) { phase in
             switch phase {
             case .success(let image):
                 image.resizable().aspectRatio(contentMode: contentMode).transition(.opacity)

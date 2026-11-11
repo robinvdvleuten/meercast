@@ -14,6 +14,7 @@ struct PreviewView: View {
     @State private var preview: PreviewModel
     @State private var playingMedia: CurrentMedia?
     @State private var refreshTask: Task<Void, Never>?
+    @State private var heroScroll = ParallaxTracker()
     @FocusState private var focus: Focus?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -26,6 +27,12 @@ struct PreviewView: View {
 
     private var current: CurrentMedia? {
         preview.session.currentMedia
+    }
+
+    /// The hero is on screen: the app is active and no player covers it.
+    /// The backdrop only drifts while it is.
+    private var isHeroVisible: Bool {
+        scenePhase == .active && playingMedia == nil
     }
 
     /// Full-bleed artwork with a leading column (TV, iPad, phone landscape)
@@ -155,19 +162,23 @@ struct PreviewView: View {
                 }
             }
             .scrollBounceBehavior(.basedOnSize)
+            .tracksParallax(heroScroll)
         }
     }
 
     @ViewBuilder
     private var artwork: some View {
         // Sized by its container and clipped, so the filled image never
-        // widens the layout.
+        // widens the layout. The phone layout scrolls it with the content,
+        // trailing slightly; the wide layout pins it behind the content.
         Color.clear
             .overlay {
-                if let backdropURL = current?.backdropURL {
-                    ArtworkImage(url: backdropURL, contentMode: .fill)
-                } else if current == nil, preview.loadError == nil {
+                if current == nil, preview.loadError == nil {
                     Theme.surface
+                } else {
+                    BackdropImage(url: current?.backdropURL)
+                        .kenBurns(isActive: isHeroVisible)
+                        .parallax(heroScroll)
                 }
             }
             .clipped()

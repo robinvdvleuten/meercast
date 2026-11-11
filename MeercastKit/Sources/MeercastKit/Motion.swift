@@ -32,11 +32,13 @@ public enum Motion {
     /// A focused profile tile on tvOS, where the system draws no effect.
     public static let focusScale: Double = 1.1
 
-    /// One leg of the hero backdrop's Ken Burns drift, its zoom, and its
-    /// sideways travel as a fraction of the backdrop's width.
+    /// One leg of the hero backdrop's Ken Burns drift, its zoom, and the
+    /// point it zooms towards (unit coordinates), which makes the zoom pan
+    /// slightly up and to the right, away from the details column.
     public static let driftDuration: Double = 24
     public static let driftScale: Double = 1.06
-    public static let driftTravel: Double = 0.015
+    public static let driftAnchorX: Double = 0.7
+    public static let driftAnchorY: Double = 0.35
 
     /// How far the phone hero's artwork moves per point scrolled.
     public static let parallaxFactor: Double = 0.3
