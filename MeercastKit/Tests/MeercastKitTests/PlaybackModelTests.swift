@@ -57,6 +57,21 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         #expect(mock.requests("POST", "/Items/movie/PlaybackInfo").count == 1)
     }
 
+    @Test func showsTheSignInStateWhenPlaybackFoundTheTokenRejected() async throws {
+        fixture.seed(serverUrl: mock.serverUrl)
+
+        let session = try #require(fixture.sessions().session)
+        let preview = PreviewModel(session: session)
+
+        session.currentMedia = CurrentMedia(itemId: "a", title: "A")
+        preview.playbackRequiresSignIn()
+
+        #expect(session.currentMedia == nil)
+        #expect(preview.requiresSignIn)
+        #expect(preview.loadError == "The Jellyfin session is no longer valid. Sign in again.")
+        #expect(!preview.isLoading)
+    }
+
     @Test func keepsExistingPreviewMediaWithoutReloading() async throws {
         fixture.seed(serverUrl: mock.serverUrl)
 
@@ -352,6 +367,34 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         await eventually { model.state != .loading }
 
         #expect(model.state == .failed("The Jellyfin server returned an error (500)."))
+    }
+
+    @Test func flagsARejectedTokenWhenTheSourceLookupFails() async throws {
+        mock.on("POST", "/Items/current/PlaybackInfo") { _ in MockJellyfin.Response(status: 401) }
+
+        let model = try start()
+
+        await eventually { model.state != .loading }
+
+        #expect(model.state == .failed("The Jellyfin session is no longer valid. Sign in again."))
+        #expect(model.requiresSignIn)
+
+        // Try Again looks again, and a success clears the flag.
+        mock.on("POST", "/Items/current/PlaybackInfo") { _ in playbackInfo("current") }
+        model.retry()
+        await eventually { model.source != nil }
+
+        #expect(!model.requiresSignIn)
+    }
+
+    @Test func doesNotFlagOtherSourceFailuresAsSignedOut() async throws {
+        mock.on("POST", "/Items/current/PlaybackInfo") { _ in MockJellyfin.Response(status: 500) }
+
+        let model = try start()
+
+        await eventually { model.state != .loading }
+
+        #expect(!model.requiresSignIn)
     }
 
     /// Direct play until it is ruled out, HLS after, with two audio tracks

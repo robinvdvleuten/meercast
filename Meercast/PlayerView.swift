@@ -7,14 +7,17 @@ extension View {
     /// Presents the system player for `media` while it is non-nil. The
     /// player is presented modally so it keeps its native chrome: the close
     /// button and swipe-down on iPhone and iPad, the Menu button on tvOS.
-    func playerPresentation(media: Binding<CurrentMedia?>, session: ActiveSession) -> some View {
-        background(PlayerPresenter(media: media, session: session))
+    /// `onSignInRequired` runs after dismissal when the server rejected the
+    /// user's token during playback.
+    func playerPresentation(media: Binding<CurrentMedia?>, session: ActiveSession, onSignInRequired: @escaping () -> Void) -> some View {
+        background(PlayerPresenter(media: media, session: session, onSignInRequired: onSignInRequired))
     }
 }
 
 private struct PlayerPresenter: UIViewControllerRepresentable {
     @Binding var media: CurrentMedia?
     let session: ActiveSession
+    let onSignInRequired: () -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -31,10 +34,15 @@ private struct PlayerPresenter: UIViewControllerRepresentable {
 
         let binding = $media
         let coordinator = context.coordinator
+        let onSignInRequired = onSignInRequired
 
-        coordinator.playback = PlaybackPresentation(session: session, media: media) {
+        coordinator.playback = PlaybackPresentation(session: session, media: media) { requiresSignIn in
             coordinator.playback = nil
             binding.wrappedValue = nil
+
+            if requiresSignIn {
+                onSignInRequired()
+            }
         }
 
         // Present once the update pass is over and the host is in a window.
@@ -56,13 +64,13 @@ final class PlaybackPresentation: NSObject, AVPlayerViewControllerDelegate {
     private let playback: PlaybackModel
     private let driver = PlayerDriver()
     private let playerViewController = AVPlayerViewController()
-    private let onDismiss: () -> Void
+    private let onDismiss: (_ requiresSignIn: Bool) -> Void
     private var isFinished = false
     #if os(iOS)
         private let trackButton = TrackButtonVisibility()
     #endif
 
-    init(session: ActiveSession, media: CurrentMedia, onDismiss: @escaping () -> Void) {
+    init(session: ActiveSession, media: CurrentMedia, onDismiss: @escaping (_ requiresSignIn: Bool) -> Void) {
         playback = PlaybackModel(session: session, media: media)
         self.onDismiss = onDismiss
         super.init()
@@ -142,7 +150,7 @@ final class PlaybackPresentation: NSObject, AVPlayerViewControllerDelegate {
 
         isFinished = true
         driver.detach()
-        onDismiss()
+        onDismiss(playback.requiresSignIn)
     }
 
     // MARK: Overlays

@@ -141,6 +141,14 @@ public final class PreviewModel {
         Task { await client.prepareForPlayback() }
     }
 
+    /// Playback was dismissed after the server rejected the token: show the
+    /// sign-in state, as if the lookup here had been rejected.
+    public func playbackRequiresSignIn() {
+        Log.info("preview.playback_requires_sign_in", ["userId": session.user.id])
+        session.currentMedia = nil
+        fail(JellyfinHTTPError(status: 401), fallback: "Unable to load the meercast video.")
+    }
+
     private func startupMedia() async throws -> CurrentMedia {
         let queue = session.queue
         var delays = connectionRetryDelays[...]

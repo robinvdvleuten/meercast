@@ -71,7 +71,9 @@ struct PreviewView: View {
                 refreshTask?.cancel()
             }
         }
-        .playerPresentation(media: $playingMedia, session: preview.session)
+        .playerPresentation(media: $playingMedia, session: preview.session) {
+            preview.playbackRequiresSignIn()
+        }
     }
 
     // MARK: Layouts

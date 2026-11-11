@@ -49,6 +49,10 @@ public final class PlaybackModel {
     /// nothing is counting down.
     public private(set) var upNextCountdown: Int?
     public private(set) var skipPrompt: SkipPrompt?
+    /// The server rejected the user's token while looking up a source; only
+    /// signing in again helps, which preview offers once playback is dismissed
+    /// (`PreviewModel.playbackRequiresSignIn()`). Cleared by Try Again.
+    public private(set) var requiresSignIn = false
 
     public var source: PlaybackSource? {
         if case .ready(let source) = state { source } else { nil }
@@ -279,6 +283,7 @@ public final class PlaybackModel {
         }
 
         Log.info("play.retry_pressed", ["itemId": media.itemId])
+        requiresSignIn = false
         reloadSource()
 
         if nextMedia == nil {
@@ -365,6 +370,7 @@ public final class PlaybackModel {
 
         self.media = media
         state = .loading
+        requiresSignIn = false
         nextMedia = nil
         isNearEnd = false
         isInCredits = false
@@ -422,6 +428,7 @@ public final class PlaybackModel {
             }
 
             Log.error("play.playback_source_lookup_failed", ["error": error, "itemId": media.itemId])
+            requiresSignIn = (error as? JellyfinHTTPError)?.status == 401
             state = .failed(errorMessage(error, fallback: "Unable to start playback."))
         }
     }
