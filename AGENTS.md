@@ -33,6 +33,9 @@ Update this file in the same change whenever a session, queue, playback, routing
   - `Jellyfin/ServerSetupAPI.swift`: unauthenticated setup calls on `JellyfinAPI`.
   - `Jellyfin/ServerDiscovery.swift`: local server discovery over UDP broadcast.
   - `Jellyfin/JellyfinClient.swift`: the authenticated media/playback actor.
+  - `Jellyfin/DeviceProfile.swift`: the `AVPlayer` device profile and HEVC decode check.
+  - `Jellyfin/BitrateMeasurement.swift`: the `/Playback/BitrateTest` measurement and its constants.
+  - `Playback/PlaybackTypes.swift`: the value types shared by client and models (`CurrentMedia`, `PlayMethod`, `PlaybackTrack`, `PlaybackOptions`, `MediaSegment`, `PlaybackSource`).
   - `Playback/PlaybackCandidateRanker.swift`: the pure queue ranker.
   - `Playback/PreviewModel.swift`, `Playback/PlaybackModel.swift`: screen logic for preview and playback.
   - `Session/`: `SecureStorage` (Keychain), `SessionStorage` (persistence), `SessionModel`/`ActiveSession`, `ServerSetupModel`.
