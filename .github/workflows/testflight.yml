@@ -17,7 +17,7 @@ jobs:
       matrix:
         platform: [iOS, tvOS]
     steps:
-      - uses: actions/checkout@v6.0.3
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - uses: jdx/mise-action@v5.2.7
