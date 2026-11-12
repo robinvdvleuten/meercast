@@ -63,9 +63,12 @@
         override func loadView() {
             let video = PlayerLayerView()
 
+            // The shared layer view is made for the launch ident, which takes
+            // no input; here it is the controller's view and carries the
+            // remote's gesture recognizers and the controls.
+            video.isUserInteractionEnabled = true
             video.backgroundColor = .black
             video.playerLayer.player = driver.player
-            video.playerLayer.videoGravity = .resizeAspect
             view = video
         }
 
@@ -333,19 +336,6 @@
 
                 self.displayManager?.preferredDisplayCriteria = criteria
             }
-        }
-    }
-
-    /// Shows the player's video, aspect-fit, with the subtitles `AVPlayerLayer`
-    /// renders itself.
-    private final class PlayerLayerView: UIView {
-        override static var layerClass: AnyClass {
-            AVPlayerLayer.self
-        }
-
-        var playerLayer: AVPlayerLayer {
-            // `layerClass` makes it one.
-            layer as! AVPlayerLayer
         }
     }
 
