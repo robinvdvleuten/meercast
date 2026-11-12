@@ -8,9 +8,21 @@ extension View {
     /// screen: the system player with its close button and swipe-down on
     /// iPhone and iPad, Meercast's own player, closed with Menu, on tvOS.
     /// `onSignInRequired` runs after dismissal when the server rejected the
-    /// user's token during playback.
+    /// user's token during playback. Publishes `PlayerIsUpKey` while the
+    /// player is up, playing here or on AirPlay.
     func playerPresentation(media: Binding<CurrentMedia?>, session: ActiveSession, onSignInRequired: @escaping () -> Void) -> some View {
         background(PlayerPresenter(media: media, session: session, onSignInRequired: onSignInRequired))
+            .preference(key: PlayerIsUpKey.self, value: media.wrappedValue != nil)
+    }
+}
+
+/// Whether a `playerPresentation` has its player up, so a return from the
+/// background never replays the launch ident behind it.
+struct PlayerIsUpKey: PreferenceKey {
+    static let defaultValue = false
+
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
     }
 }
 

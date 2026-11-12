@@ -3,8 +3,9 @@ import MeercastKit
 import SwiftUI
 import UIKit
 
-/// The logo ident over the app at launch. The app underneath restores its
-/// session and loads its first screen meanwhile; `LaunchIdent` decides what
+/// The logo ident over the app at launch, cold or warm. The app underneath
+/// restores its session and loads its first screen, or refreshes it,
+/// meanwhile; `LaunchIdent` decides what
 /// shows, this view plays the video and reports what happened. A tap on
 /// iPhone and iPad, and Select, Play/Pause or Menu on the Siri Remote, skip
 /// it.
@@ -99,7 +100,7 @@ struct LaunchIdentOverlay: View {
             return
         }
 
-        Log.info("ident.started", ["framing": framing.rawValue, "resource": url.deletingPathExtension().lastPathComponent])
+        Log.info("ident.started", ["launch": ident.launch.rawValue, "framing": framing.rawValue, "resource": url.deletingPathExtension().lastPathComponent])
 
         for await event in player.play(url) {
             switch event {

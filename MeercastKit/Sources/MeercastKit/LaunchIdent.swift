@@ -1,12 +1,28 @@
 import Foundation
 
-/// The logo ident that plays once per process start, over the first screen
-/// while the session restores and that screen loads, then fades out over it.
+/// The logo ident that plays at launch, over the first screen while the
+/// session restores and that screen loads, then fades out over it. It plays
+/// on every process start (a cold launch), and again when the app returns
+/// after at least `warmLaunchAway` in the background (a warm launch), over
+/// the suggestion refreshing underneath.
 /// It never delays the app: it ends when the video does, when the user skips
 /// it, or when the player fails or stalls (`Deadline`), whichever is first.
 /// The app target plays the video and reports what happened; this decides
 /// what is on screen.
 public struct LaunchIdent: Equatable, Sendable {
+    /// Which launch the ident plays for, for the log.
+    public enum Launch: String, Equatable, Sendable {
+        /// The process started.
+        case cold
+        /// The app came back from the background after `warmLaunchAway`.
+        case warm
+    }
+
+    /// How long the app must have been in the background for its return to
+    /// replay the ident: long enough that it reads as a new visit, so a quick
+    /// app switch resumes where it was.
+    public static let warmLaunchAway: Duration = .seconds(60 * 60)
+
     public enum Phase: Equatable, Sendable {
         /// The video is loading: the background colour, the same as the
         /// launch screen and the video's first frame, covers the app.
@@ -46,6 +62,7 @@ public struct LaunchIdent: Equatable, Sendable {
         }
     }
 
+    public let launch: Launch
     public private(set) var phase: Phase
     public private(set) var endReason: EndReason?
     /// The ident's player let go of the audio session and the session is
@@ -57,7 +74,8 @@ public struct LaunchIdent: Equatable, Sendable {
     /// or Switch Control is running: the ident is decoration, with nothing to
     /// navigate, and its sting would only play over the screen reader and
     /// delay a user who navigates by them, so they get the app at once.
-    public init(motion: MotionPolicy, decodesHEVC: Bool, assistiveTechnologyRunning: Bool = false) {
+    public init(motion: MotionPolicy, decodesHEVC: Bool, assistiveTechnologyRunning: Bool = false, launch: Launch = .cold) {
+        self.launch = launch
         phase = motion.playsLaunchIdent && decodesHEVC && !assistiveTechnologyRunning ? .loading : .finished
     }
 
@@ -87,6 +105,15 @@ public struct LaunchIdent: Equatable, Sendable {
 
     public var isVisible: Bool {
         phase != .finished
+    }
+
+    /// Whether the app returning from `away` in the background is a warm
+    /// launch that replays the ident (as a new `LaunchIdent(launch: .warm)`,
+    /// which still skips it with Reduce Motion or assistive technology).
+    /// Never while the player is up, local or on AirPlay: the ident would
+    /// play behind it and take its audio session.
+    public func replaysOnReturn(after away: Duration, playerIsUp: Bool) -> Bool {
+        !isVisible && !playerIsUp && away >= Self.warmLaunchAway
     }
 
     /// The video layer has its first frame to show.

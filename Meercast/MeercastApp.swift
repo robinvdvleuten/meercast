@@ -6,8 +6,8 @@ import UIKit
 @main
 struct MeercastApp: App {
     @State private var sessions: SessionModel
-    /// Once per process: a scene that is recreated, or the app returning
-    /// from the background, does not play it again.
+    /// Held here, so a recreated scene does not play it again; `RootView`
+    /// replays it on a warm launch.
     @State private var ident: LaunchIdent
 
     init() {
@@ -15,12 +15,7 @@ struct MeercastApp: App {
         // larger artwork cache before anything creates that session.
         URLCache.shared = URLCache(memoryCapacity: 64 * 1024 * 1024, diskCapacity: 512 * 1024 * 1024)
         _sessions = State(initialValue: SessionModel())
-        _ident = State(
-            initialValue: LaunchIdent(
-                motion: MotionPolicy(reduceMotion: UIAccessibility.isReduceMotionEnabled),
-                decodesHEVC: deviceDecodesHEVC(),
-                assistiveTechnologyRunning: UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
-            ))
+        _ident = State(initialValue: .current(.cold))
         AppAudioSession.configureForPlayback()
     }
 
@@ -29,6 +24,19 @@ struct MeercastApp: App {
             RootView(sessions: sessions, ident: $ident)
                 .preferredColorScheme(.dark)
         }
+    }
+}
+
+extension LaunchIdent {
+    /// The ident for `launch` as this device and its accessibility settings
+    /// allow it now.
+    static func current(_ launch: Launch) -> LaunchIdent {
+        LaunchIdent(
+            motion: MotionPolicy(reduceMotion: UIAccessibility.isReduceMotionEnabled),
+            decodesHEVC: deviceDecodesHEVC(),
+            assistiveTechnologyRunning: UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning,
+            launch: launch
+        )
     }
 }
 
@@ -98,12 +106,16 @@ enum AppAudioSession {
 
 /// Routing is derived from session state: no active user means setup,
 /// otherwise preview (which presents playback). The launch ident covers both
-/// while the session restores and the first screen loads.
+/// while the session restores and the first screen loads, and again on a
+/// warm launch while the preview refreshes its suggestion.
 struct RootView: View {
     let sessions: SessionModel
     @Binding var ident: LaunchIdent
 
+    @State private var backgroundedAt: ContinuousClock.Instant?
+    @State private var playerIsUp = false
     @Environment(\.motion) private var motion
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ZStack {
@@ -128,9 +140,36 @@ struct RootView: View {
                 LaunchIdentOverlay(ident: $ident)
             }
         }
+        .onPreferenceChange(PlayerIsUpKey.self) { isUp in
+            playerIsUp = isUp
+        }
+        .onChange(of: scenePhase) { _, phase in
+            returned(to: phase)
+        }
         // SF Symbol effects bounce and wiggle; Reduce Motion turns them off
         // for every screen at once.
         .symbolEffectsRemoved(motion.reduceMotion)
+    }
+
+    /// Replays the ident on a warm launch, as early as the scene leaves the
+    /// background (inactive, before active), so it covers the screen from the
+    /// start while the preview refreshes its suggestion underneath. The
+    /// continuous clock keeps counting while the device sleeps.
+    private func returned(to phase: ScenePhase) {
+        if phase == .background {
+            backgroundedAt = .now
+            return
+        }
+
+        guard let backgroundedAt else {
+            return
+        }
+
+        self.backgroundedAt = nil
+
+        if ident.replaysOnReturn(after: .now - backgroundedAt, playerIsUp: playerIsUp) {
+            ident = .current(.warm)
+        }
     }
 
     /// Signing in, switching user and changing server cross-fade between the

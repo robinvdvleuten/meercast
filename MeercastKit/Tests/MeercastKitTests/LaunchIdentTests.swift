@@ -167,6 +167,39 @@ struct LaunchIdentTests {
         #expect(!loading().allowsInput)
     }
 
+    @Test func replaysAsAWarmLaunchOnlyAfterAnHourAway() {
+        var cold = playing()
+        cold.end(.backgrounded)
+
+        #expect(cold.launch == .cold)
+        #expect(!cold.replaysOnReturn(after: .seconds(5), playerIsUp: false))
+        #expect(!cold.replaysOnReturn(after: .seconds(59 * 60), playerIsUp: false))
+        #expect(cold.replaysOnReturn(after: LaunchIdent.warmLaunchAway, playerIsUp: false))
+        #expect(cold.replaysOnReturn(after: .seconds(24 * 60 * 60), playerIsUp: false))
+
+        let warm = LaunchIdent(motion: MotionPolicy(reduceMotion: false), decodesHEVC: true, launch: .warm)
+
+        #expect(warm.launch == .warm && warm.phase == .loading && !warm.allowsInput)
+    }
+
+    @Test func neverReplaysOverThePlayer() {
+        let skipped = LaunchIdent(motion: MotionPolicy(reduceMotion: true), decodesHEVC: true)
+
+        #expect(!skipped.replaysOnReturn(after: .seconds(2 * 60 * 60), playerIsUp: true))
+        // Still on screen (a scene that never left the foreground): nothing
+        // to replay.
+        #expect(!loading().replaysOnReturn(after: .seconds(2 * 60 * 60), playerIsUp: false))
+    }
+
+    @Test func aWarmLaunchStillSkipsForReduceMotionAndAssistiveTechnology() {
+        let reduced = LaunchIdent(motion: MotionPolicy(reduceMotion: true), decodesHEVC: true, launch: .warm)
+        let voiceOver = LaunchIdent(
+            motion: MotionPolicy(reduceMotion: false), decodesHEVC: true, assistiveTechnologyRunning: true, launch: .warm)
+
+        #expect(!reduced.isVisible && reduced.allowsInput)
+        #expect(!voiceOver.isVisible && voiceOver.allowsInput)
+    }
+
     @Test func deadlinesNeverCutTheVideoShort() {
         #expect(LaunchIdent.Deadline.end.delay > Motion.identLength)
         #expect(LaunchIdent.Deadline.firstFrame.delay > 0)
