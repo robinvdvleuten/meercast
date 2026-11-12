@@ -6,7 +6,7 @@ import Testing
 
 /// 320×180 thumbnails, 10 per row and 10 per column, one every 10 s; 250 of
 /// them, so the third sheet holds only 50.
-private func manifest(
+private func makeManifest(
     columns: Int = 10,
     rows: Int = 10,
     interval: Int = 10_000,
@@ -27,7 +27,7 @@ private func manifest(
 
 @Suite struct TrickplayManifestTests {
     @Test func mapsAPositionToItsSheetAndTile() throws {
-        let manifest = try #require(manifest())
+        let manifest = try #require(makeManifest())
 
         // Thumbnail 123: second sheet, offset 23, row 2, column 3.
         #expect(manifest.tile(at: 1_234.5) == TrickplayManifest.Tile(sheetIndex: 1, x: 960, y: 360, width: 320, height: 180))
@@ -37,7 +37,7 @@ private func manifest(
     }
 
     @Test func startsAtTheFirstThumbnail() throws {
-        let manifest = try #require(manifest())
+        let manifest = try #require(makeManifest())
         let first = TrickplayManifest.Tile(sheetIndex: 0, x: 0, y: 0, width: 320, height: 180)
 
         #expect(manifest.tile(at: 0) == first)
@@ -47,7 +47,7 @@ private func manifest(
     }
 
     @Test func holdsTheLastThumbnailPastTheEnd() throws {
-        let manifest = try #require(manifest())
+        let manifest = try #require(makeManifest())
         // Thumbnail 249: third sheet, offset 49, row 4, column 9.
         let last = TrickplayManifest.Tile(sheetIndex: 2, x: 2_880, y: 720, width: 320, height: 180)
 
@@ -59,7 +59,7 @@ private func manifest(
 
     @Test func readsAPartlyFilledLastSheetRowByRow() throws {
         // 3 × 2 sheets, 8 thumbnails: the second sheet has 2, on its first row.
-        let manifest = try #require(manifest(columns: 3, rows: 2, interval: 1_000, count: 8))
+        let manifest = try #require(makeManifest(columns: 3, rows: 2, interval: 1_000, count: 8))
 
         #expect(manifest.tile(at: 5) == TrickplayManifest.Tile(sheetIndex: 0, x: 640, y: 180, width: 320, height: 180))
         #expect(manifest.tile(at: 6) == TrickplayManifest.Tile(sheetIndex: 1, x: 0, y: 0, width: 320, height: 180))
@@ -68,11 +68,11 @@ private func manifest(
     }
 
     @Test func hasNoManifestForDegenerateValues() {
-        #expect(manifest(interval: 0) == nil)
-        #expect(manifest(columns: 0) == nil)
-        #expect(manifest(rows: 0) == nil)
-        #expect(manifest(count: 0) == nil)
-        #expect(manifest(count: -1) == nil)
+        #expect(makeManifest(interval: 0) == nil)
+        #expect(makeManifest(columns: 0) == nil)
+        #expect(makeManifest(rows: 0) == nil)
+        #expect(makeManifest(count: 0) == nil)
+        #expect(makeManifest(count: -1) == nil)
         #expect(
             TrickplayManifest(
                 itemId: "item-1", mediaSourceId: "source-1", width: 320, thumbnailWidth: 0, thumbnailHeight: 180,
@@ -82,7 +82,7 @@ private func manifest(
     }
 
     @Test func namesTheSheetsItIsRequestedBy() throws {
-        let manifest = try #require(manifest())
+        let manifest = try #require(makeManifest())
 
         #expect(manifest.sheet(2) == TrickplaySheet(itemId: "item-1", mediaSourceId: "source-1", width: 320, index: 2))
     }
