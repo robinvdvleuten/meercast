@@ -390,8 +390,8 @@ struct UpNextCompactCard: View {
     let media: CurrentMedia
     let playback: PlaybackModel
 
-    // On tvOS the card is a borderless button's label, which gets no system
-    // focus effect, so it lifts and rings itself like `ProfileTile`.
+    // On tvOS the card is the label of a button with no system focus
+    // effect (`SelfFocusedButtonStyle`), so it lifts and rings itself.
     #if os(tvOS)
         @Environment(\.isFocused) private var isFocused
     #else
@@ -583,7 +583,11 @@ struct PlayerActionsView<Accessory: View>: View {
                 } label: {
                     UpNextCompactCard(media: upNext, playback: playback)
                 }
-                .profileButtonStyle()
+                #if os(tvOS)
+                    .buttonStyle(SelfFocusedButtonStyle())
+                #else
+                    .buttonStyle(.plain)
+                #endif
                 .playerFocus(focus, .upNext)
                 .accessibilityLabel("Up Next: \(upNext.headline)")
                 .accessibilityValue(playback.upNextCountdown.map { Text("Starts in \($0) seconds") } ?? Text(verbatim: ""))

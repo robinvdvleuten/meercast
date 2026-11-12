@@ -223,9 +223,10 @@ extension View {
         #endif
     }
 
-    /// For labels that draw their own focus effect (`ProfileTile`,
-    /// `UpNextCompactCard`), so the system adds no platter; on iOS they give
-    /// press feedback.
+    /// For labels that draw their own focus effect (`ProfileTile`), so the
+    /// system adds no platter; on iOS they give press feedback. tvOS still
+    /// lifts and glazes the first image in the label; labels with images that
+    /// must keep their look use `SelfFocusedButtonStyle`.
     @ViewBuilder
     func profileButtonStyle() -> some View {
         #if os(tvOS)
@@ -233,6 +234,18 @@ extension View {
         #else
             buttonStyle(PressableButtonStyle())
         #endif
+    }
+}
+
+/// The label as it is, with no focus effect of the system's: no platter, and
+/// none of the lift and Liquid Glass `.borderless` gives the first image in
+/// a tvOS label (which turned the Up Next card's coral ring white). The
+/// label shows focus itself through `\.isFocused` (`TransportBar`,
+/// `UpNextCompactCard`).
+struct SelfFocusedButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(.rect)
     }
 }
 

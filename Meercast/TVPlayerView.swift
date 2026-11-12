@@ -410,6 +410,9 @@
 
                 PlayerActionsView(playback: playback, driver: driver, focus: $focus)
 
+                // Hidden inside its label: the focus engine never moves focus
+                // to a view at opacity 0, so a hidden button could keep focus
+                // but not take it back after another button went away.
                 Button(action: selectPressed) {
                     TransportBar(
                         media: playback.media,
@@ -418,10 +421,10 @@
                         controls: controls,
                         trickplaySheets: trickplaySheets
                     )
+                    .opacity(barVisible ? 1 : 0)
                 }
-                .buttonStyle(TransportButtonStyle())
+                .buttonStyle(SelfFocusedButtonStyle())
                 .focused($focus, equals: .transport)
-                .opacity(barVisible ? 1 : 0)
                 .accessibilityLabel("Playback position")
                 .accessibilityValue(accessibilityPosition)
                 .accessibilityAdjustableAction { direction in
@@ -454,10 +457,12 @@
             }
             .background(alignment: .bottom) {
                 // Keeps the title and times readable over any picture.
+                // Out of the safe area first, so the frame's height counts
+                // from the screen's bottom edge, not the safe area's.
                 LinearGradient(colors: [.clear, .black.opacity(0.8)], startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea()
                     .frame(height: Theme.transportScrimHeight)
                     .opacity(barVisible ? 1 : 0)
-                    .ignoresSafeArea()
             }
             .defaultFocus($focus, preferredFocus)
             // Try Again takes focus whenever playback fails, because the
@@ -479,6 +484,11 @@
                     isTrackMenuOpen = true
                 } else if new != nil {
                     isTrackMenuOpen = false
+                } else {
+                    // The focused button went away (Up Next advanced, Skip
+                    // or Try Again ended) and the engine found no successor:
+                    // without focus the remote reaches nothing.
+                    focus = preferredFocus
                 }
 
                 updateHeld()
@@ -801,14 +811,6 @@
             let pattern: Duration.TimeFormatStyle.Pattern = (duration ?? 0) >= 3600 ? .hourMinuteSecond : .minuteSecond
 
             return Duration.seconds(max(0, seconds.isFinite ? seconds : 0)).formatted(.time(pattern: pattern))
-        }
-    }
-
-    /// The bar as a button with no platter: `TransportBar` shows focus.
-    private struct TransportButtonStyle: ButtonStyle {
-        func makeBody(configuration: Configuration) -> some View {
-            configuration.label
-                .contentShape(.rect)
         }
     }
 #endif
