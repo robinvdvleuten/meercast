@@ -30,6 +30,8 @@
         private let onDismissed: () -> Void
         private var controls: UIHostingController<TVPlayerControls>?
         private var isTransportFocused = false
+        /// As last told by the controls: the Audio and Subtitles menu is open.
+        private var isTrackMenuOpen = false
         private var holdLeft: UILongPressGestureRecognizer?
         private var holdRight: UILongPressGestureRecognizer?
         private var holdTask: Task<Void, Never>?
@@ -76,11 +78,11 @@
                     driver: driver,
                     controls: controlsModel,
                     trickplaySheets: trickplaySheets,
-                    dismiss: { [weak self] in
-                        self?.dismiss(animated: true)
-                    },
                     transportFocusChanged: { [weak self] isFocused in
                         self?.isTransportFocused = isFocused
+                    },
+                    trackMenuOpenChanged: { [weak self] isOpen in
+                        self?.isTrackMenuOpen = isOpen
                     }
                 )
             )
@@ -93,6 +95,7 @@
             controls.didMove(toParent: self)
             self.controls = controls
             addScrubGestures()
+            addMenuGesture()
 
             // With a bare player layer, the `.playback` audio session and the
             // `audio` background mode would keep the sound going after Home.
@@ -145,6 +148,35 @@
 
             backgroundObserver = nil
             onDismissed()
+        }
+
+        // MARK: Menu
+
+        /// Menu is recognized here, not with `onExitCommand` on the controls,
+        /// whose action never ran in the hosting controller on tvOS 26. A
+        /// recognizer for the press also keeps the system from handling it.
+        private func addMenuGesture() {
+            let menu = UITapGestureRecognizer(target: self, action: #selector(menuPressed))
+
+            menu.allowedPressTypes = [NSNumber(value: UIPress.PressType.menu.rawValue)]
+            view.addGestureRecognizer(menu)
+        }
+
+        /// Cancels a scrub, else hides controls that can hide, else closes.
+        /// A press that reaches us while the track menu seems open is
+        /// swallowed once (the menu closes itself), never more, so the next
+        /// press always hides the controls or closes the player.
+        @objc private func menuPressed() {
+            if isTrackMenuOpen {
+                isTrackMenuOpen = false
+                return
+            }
+
+            let isFailed = if case .failed = playback.state { true } else { false }
+
+            if controlsModel.menuPressed(isFailed: isFailed, at: .now) {
+                dismiss(animated: true)
+            }
         }
 
         // MARK: Scrubbing
@@ -344,15 +376,15 @@
         let driver: PlayerDriver
         let controls: PlayerControlsModel
         let trickplaySheets: TrickplaySheetCache<CGImage>
-        let dismiss: () -> Void
         /// Tells the controller when its scrub gestures may act.
         let transportFocusChanged: (Bool) -> Void
+        /// Tells the controller, which takes Menu, when the track menu opens.
+        let trackMenuOpenChanged: (Bool) -> Void
 
         @FocusState private var focus: PlayerFocus?
         /// Focus left the Audio and Subtitles control for its menu, which is
         /// outside these views, while the control was still on screen. Only
-        /// for focus and the remote, never the model, and it swallows at most
-        /// one Menu press, so Menu can always hide the controls or close.
+        /// so the controls do not hide under the menu, never the model.
         @State private var isTrackMenuOpen = false
 
         private var isFailed: Bool {
@@ -532,7 +564,14 @@
             }
             .onPlayPauseCommand(perform: selectPressed)
             .onMoveCommand(perform: movePressed)
-            .onExitCommand(perform: exitPressed)
+            // Menu hid the controls from the track control: its row goes
+            // away, so focus moves to the bar first and the row's
+            // disappearance is never taken for an open menu.
+            .onChange(of: controls.isShown) { _, isShown in
+                if !isShown, focus == .tracks {
+                    focus = .transport
+                }
+            }
             .task(id: controls.hideDeadline) {
                 guard let deadline = controls.hideDeadline else {
                     return
@@ -556,27 +595,7 @@
         /// The controls must not hide under the track control or its menu.
         private func updateHeld() {
             controls.heldChanged(focus == .tracks || isTrackMenuOpen, at: .now)
-        }
-
-        /// Menu. A press that reaches us while the track menu seems open is
-        /// swallowed once (the menu closes itself), never more, so the next
-        /// press always hides the controls or closes the player. Before our
-        /// own hide removes the track row, focus moves to the bar, so the
-        /// row's disappearance is never taken for an open menu.
-        private func exitPressed() {
-            if isTrackMenuOpen {
-                isTrackMenuOpen = false
-                updateHeld()
-                return
-            }
-
-            let wasShown = controls.isShown
-
-            if controls.menuPressed(isFailed: isFailed, at: .now) {
-                dismiss()
-            } else if wasShown, !controls.isShown, focus == .tracks {
-                focus = .transport
-            }
+            trackMenuOpenChanged(isTrackMenuOpen)
         }
 
         /// Select and Play/Pause: end a scrub at its position, else play or pause.
