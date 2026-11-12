@@ -1,0 +1,8 @@
+# Commit subjects are 'type: description' with no scope.
+extends: existence
+message: "Drop the scope '(%s)': write 'type: description'."
+level: error
+scope: subject
+nonword: true
+raw:
+  - '(?<=^\w+\()[^()]*(?=\))'

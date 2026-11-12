@@ -17,7 +17,8 @@ CI (`.github/workflows/ci.yml`) runs these; do not restate them as prose elsewhe
 
 - Lint: `swift format lint --strict --recursive Meercast MeercastKit` (config in `.swift-format`). Fix with `swift format -i -r Meercast MeercastKit`.
 - Tests: `swift test --package-path MeercastKit` (Swift Testing, runs on macOS without a simulator).
-- Workflow lint: `actionlint` (pinned in `mise.toml`) over `.github/workflows/`.
+- Workflows: `actionlint` and `zizmor .` (both pinned in `mise.toml`), and `gh actions-lock --verify` against `.github/workflows/actions.lock`. Workflows reference actions by version tag; after changing a `uses:` line run `gh actions-lock` to repin the lockfile.
+- Commit messages: every commit in a pull request goes through `.githooks/commit-msg`, which runs Vale (rules in `.vale.ini` and `.vale/styles/Meercast/`).
 - String catalogs: `python3 scripts/check-localization-keys.py` fails when a localized literal is missing from its catalog or a catalog key is unused.
 - Build: XcodeGen project (installed through `jdx/mise-action`, so CI uses the version pinned in `mise.toml`), then `xcodebuild build` for the iOS and tvOS simulators and an unsigned `xcodebuild archive` for each platform (as `testflight.yml` does). Swift 6 language mode makes data races compile errors.
 
@@ -40,8 +41,8 @@ The contracts live in `docs/`. Read the doc that owns the area before changing i
 
 Lint, format and test commands are under Enforced by tooling.
 
-- Install tools: `mise install` (XcodeGen, actionlint).
-- Enable the git hooks once per clone: `git config core.hooksPath .githooks` (`pre-commit` runs the format lint and the catalog check, `commit-msg` checks the subject).
+- Install tools: `mise install` (XcodeGen, actionlint, zizmor, Vale).
+- Enable the git hooks once per clone: `git config core.hooksPath .githooks` (`pre-commit` runs the format lint, the catalog check and an offline `zizmor` audit when `.github/` changes; `commit-msg` lints the message).
 - Generate the Xcode project: `xcodegen generate` (rerun after editing `project.yml` or adding/removing files in `Meercast/`).
 - Build: `xcodebuild build -project Meercast.xcodeproj -scheme Meercast -destination 'generic/platform=iOS Simulator'` (or `tvOS Simulator`)
 - Run: agents follow the `run-app` skill (`.claude/skills/run-app/SKILL.md`) to build, launch and screenshot on the simulators; humans run the `Meercast` scheme from Xcode.
@@ -52,4 +53,4 @@ Lint, format and test commands are under Enforced by tooling.
 - Put logic in `MeercastKit` and keep the app target to views and AVFoundation glue.
 - Use platform conditionals (`#if os(tvOS)` / `#if os(iOS)`) only where the platforms genuinely differ (input, player chrome, keyboard), not for layout tweaks the system already adapts.
 - If you add a source file to `MeercastKit`, add its tests in `MeercastKitTests`.
-- Commit messages are `type: description` (Conventional Commits, never a scope); `scripts/check-commit-message.sh` enforces it.
+- Commit messages are `type: description` (Conventional Commits, never a scope), with body lines of at most 100 characters.

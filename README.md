@@ -47,7 +47,7 @@ Everyone on the server shares the same line-up, but each profile's channel follo
 
 ## Building from source
 
-Requirements: macOS with Xcode and Swift 6, [mise](https://mise.jdx.dev) for the pinned tools (XcodeGen, actionlint). The app targets iOS 18 and tvOS 18.
+Requirements: macOS with Xcode and Swift 6, [mise](https://mise.jdx.dev) for the pinned tools (XcodeGen, actionlint, zizmor, Vale). The app targets iOS 18 and tvOS 18.
 
 ```bash
 git clone https://github.com/meercast/meercast.git
@@ -77,7 +77,7 @@ Then open `Meercast.xcodeproj` and run the `Meercast` scheme on an iPhone, iPad 
 | `python3 scripts/check-localization-keys.py` | Check the string catalogs |
 | `xcodebuild build -project Meercast.xcodeproj -scheme Meercast -destination 'generic/platform=iOS Simulator'` | Build for iOS (use `tvOS Simulator` for Apple TV) |
 
-CI runs all of these on every pull request, plus `actionlint` and an unsigned archive build for both platforms.
+CI runs all of these on every pull request, plus `actionlint`, `zizmor`, `gh actions-lock --verify`, a Vale check of each commit message and an unsigned archive build for both platforms. Dependabot pull requests are squash-merged once CI passes.
 
 ## How it's organised
 
@@ -105,7 +105,7 @@ Issues and pull requests are welcome. Before opening a pull request:
 - Read the doc in `docs/` for the area you're changing, and update it in the same change if its behaviour changes.
 - Check Jellyfin behaviour against the [Jellyfin OpenAPI schema](https://api.jellyfin.org), not against memory or what another client does.
 - Keep logic in `MeercastKit` with tests, and don't add third-party dependencies.
-- Write commit messages as `type: description` ([Conventional Commits](https://www.conventionalcommits.org), no scope). The `commit-msg` hook checks this.
+- Write commit messages as `type: description` ([Conventional Commits](https://www.conventionalcommits.org), no scope). The `commit-msg` hook checks this with Vale.
 
 [CODING_STANDARDS.md](CODING_STANDARDS.md) lists what reviews look for, and [AGENTS.md](AGENTS.md) holds the same rules for coding agents.
 

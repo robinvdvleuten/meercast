@@ -4,3 +4,9 @@ set -e
 cd "$(git rev-parse --show-toplevel)"
 swift format lint --strict --recursive Meercast MeercastKit
 python3 scripts/check-localization-keys.py
+
+# Audits the workflows when the commit changes anything under .github/.
+# Offline keeps the hook fast and needs no token; CI runs the online audits.
+if ! git diff --cached --quiet -- .github/; then
+  zizmor --offline --quiet --no-progress .
+fi

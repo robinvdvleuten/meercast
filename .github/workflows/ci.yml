@@ -9,22 +9,47 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request stops the run it replaces: the macOS jobs are
+# the expensive ones. Runs on main always finish.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   lint:
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - uses: actions/checkout@v6.0.3
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
       - run: swift format lint --strict --recursive Meercast MeercastKit
-      - run: actionlint
       - run: python3 scripts/check-localization-keys.py
+
+  workflows:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6.0.3
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@v5.2.7
+        with:
+          install_args: actionlint zizmor
+      - run: actionlint
+      - run: zizmor --no-progress .
+        env:
+          GH_TOKEN: ${{ github.token }}
+      # Every action, direct or transitive, must match its commit in
+      # .github/workflows/actions.lock.
+      - run: |
+          gh extension install github/gh-actions-lock --pin v0.4.1
+          gh actions-lock --verify
+        env:
+          GH_TOKEN: ${{ github.token }}
 
   test:
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - uses: actions/checkout@v6.0.3
         with:
           persist-credentials: false
       - run: swift test --package-path MeercastKit
@@ -35,10 +60,12 @@ jobs:
       matrix:
         platform: [iOS, tvOS]
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - uses: actions/checkout@v6.0.3
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+      - uses: jdx/mise-action@v5.2.7
+        with:
+          install_args: xcodegen
       - run: xcodegen generate
       - run: >-
           xcodebuild build
@@ -60,17 +87,53 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - uses: actions/checkout@v6.0.3
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: jdx/mise-action@v5.2.7
+        with:
+          install_args: vale
       - env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           status=0
           for sha in $(git rev-list "$BASE_SHA..$HEAD_SHA"); do
-            subject=$(git log -1 --format=%s "$sha")
-            scripts/check-commit-message.sh "$subject" || status=1
+            git log -1 --format=%B "$sha" > "$RUNNER_TEMP/message"
+            echo "::group::$(git log -1 --format='%h %s' "$sha")"
+            .githooks/commit-msg "$RUNNER_TEMP/message" || status=1
+            echo "::endgroup::"
           done
           exit $status
+
+  # One result for the whole run, failing when any job above failed or was
+  # cancelled; a skipped job (commits, on a push) counts as passed. The
+  # Dependabot merge waits on it, and so would a required check.
+  ci-status:
+    runs-on: ubuntu-slim
+    needs: [lint, workflows, test, build, commits]
+    if: ${{ always() }}
+    steps:
+      - if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: exit 1
+
+  # Squash-merges a Dependabot pull request once everything above passed.
+  # Merging here rather than with `gh pr merge --auto` needs no branch
+  # protection, which this private repository does not have.
+  dependabot-merge:
+    runs-on: ubuntu-slim
+    needs: [ci-status]
+    if: >-
+      github.event_name == 'pull_request'
+      && github.event.pull_request.user.login == 'dependabot[bot]'
+      && github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - run: gh pr merge --squash --match-head-commit "$HEAD_SHA" "$PR_URL"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_URL: ${{ github.event.pull_request.html_url }}

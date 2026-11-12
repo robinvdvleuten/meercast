@@ -1,4 +1,23 @@
 #!/bin/sh
-# Rejects commit messages whose subject is not 'type: description'.
-subject=$(head -n 1 "$1")
-exec "$(dirname "$0")/../scripts/check-commit-message.sh" "$subject"
+# Lints a commit message with Vale (rules in .vale.ini): 'type: description',
+# Conventional Commits, no scope. CI runs it on every commit in a pull request.
+# Usage: commit-msg <message-file>; bypass once with `git commit --no-verify`.
+set -e
+
+cd "$(git rev-parse --show-toplevel)"
+
+# Subjects git writes itself are not ours to reword.
+case $(head -n 1 "$1") in
+  "Merge "* | 'Revert "'* | "fixup! "* | "squash! "* | "amend! "*) exit 0 ;;
+esac
+
+if ! command -v vale >/dev/null 2>&1; then
+  echo "commit-msg: Vale is not installed; run 'mise install'." >&2
+  exit 1
+fi
+
+# Packages are not tracked; fetch them on first use.
+[ -d .vale/styles/Commits ] || vale sync >/dev/null
+
+# Drop git's comment lines before linting.
+git stripspace --strip-comments < "$1" | vale --path=COMMIT_EDITMSG
