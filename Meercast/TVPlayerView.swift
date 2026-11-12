@@ -152,8 +152,7 @@
 
         // MARK: Menu
 
-        /// Menu is recognized here, not with `onExitCommand` on the controls,
-        /// whose action never ran in the hosting controller on tvOS 26. A
+        /// Menu is recognized here, in UIKit, like the scrub input. A
         /// recognizer for the press also keeps the system from handling it.
         private func addMenuGesture() {
             let menu = UITapGestureRecognizer(target: self, action: #selector(menuPressed))
