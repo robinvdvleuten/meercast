@@ -33,7 +33,9 @@ final class PlayerDriver {
     @ObservationIgnored private var itemObservation: NSKeyValueObservation?
     @ObservationIgnored private var endObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var failureObserver: (any NSObjectProtocol)?
-    @ObservationIgnored private var artworkTask: Task<Void, Never>?
+    #if os(iOS)
+        @ObservationIgnored private var artworkTask: Task<Void, Never>?
+    #endif
     @ObservationIgnored private var subtitleTask: Task<Void, Never>?
     @ObservationIgnored private var loadedSource: PlaybackSource?
     /// Quiet until `loadedSource`'s item is told to play, so buffering flips
@@ -131,7 +133,9 @@ final class PlayerDriver {
             NotificationCenter.default.removeObserver(observer)
         }
 
-        artworkTask?.cancel()
+        #if os(iOS)
+            artworkTask?.cancel()
+        #endif
         subtitleTask?.cancel()
         timeObservers = []
         endObserver = nil
@@ -218,8 +222,10 @@ final class PlayerDriver {
         let asset = AVURLAsset(url: source.url, options: ["AVURLAssetHTTPHeaderFieldsKey": source.headers])
         let item = AVPlayerItem(asset: asset)
 
-        item.externalMetadata = Self.metadata(for: source.media)
-        loadArtwork(for: source.media, into: item)
+        #if os(iOS)
+            item.externalMetadata = Self.metadata(for: source.media)
+            loadArtwork(for: source.media, into: item)
+        #endif
 
         Log.info("video.source_replace_started", ["itemId": source.media.itemId, "playSessionId": source.playSessionId])
         // Kept for the item's whole life: an item that was ready can still fail.
@@ -236,61 +242,64 @@ final class PlayerDriver {
 
     // MARK: Metadata
 
-    /// Shown by the system player on iPhone and iPad (title, subtitle,
-    /// description). The tvOS player draws its own controls and ignores it.
-    private static func metadata(for media: CurrentMedia) -> [AVMetadataItem] {
-        var items: [AVMetadataItem] = [metadataItem(.commonIdentifierTitle, media.headline as NSString)]
+    #if os(iOS)
+        /// Shown by the system player on iPhone and iPad (title, subtitle,
+        /// description). iOS only: the tvOS player draws its own controls and
+        /// shows nothing from it.
+        private static func metadata(for media: CurrentMedia) -> [AVMetadataItem] {
+            var items: [AVMetadataItem] = [metadataItem(.commonIdentifierTitle, media.headline as NSString)]
 
-        if let episodeLine = media.episodeLine {
-            items.append(metadataItem(.iTunesMetadataTrackSubTitle, episodeLine as NSString))
+            if let episodeLine = media.episodeLine {
+                items.append(metadataItem(.iTunesMetadataTrackSubTitle, episodeLine as NSString))
+            }
+
+            if let overview = media.overview {
+                items.append(metadataItem(.commonIdentifierDescription, overview as NSString))
+            }
+
+            if let officialRating = media.officialRating {
+                items.append(metadataItem(.iTunesMetadataContentRating, officialRating as NSString))
+            }
+
+            return items
         }
 
-        if let overview = media.overview {
-            items.append(metadataItem(.commonIdentifierDescription, overview as NSString))
+        private static func metadataItem(_ identifier: AVMetadataIdentifier, _ value: any NSCopying & NSObjectProtocol) -> AVMutableMetadataItem {
+            let item = AVMutableMetadataItem()
+
+            item.identifier = identifier
+            item.value = value
+            item.extendedLanguageTag = "und"
+
+            return item
         }
 
-        if let officialRating = media.officialRating {
-            items.append(metadataItem(.iTunesMetadataContentRating, officialRating as NSString))
-        }
+        /// Artwork arrives after the item starts; Jellyfin may serve WebP, so it
+        /// is re-encoded as JPEG for the system player.
+        private func loadArtwork(for media: CurrentMedia, into item: AVPlayerItem) {
+            artworkTask?.cancel()
 
-        return items
-    }
-
-    private static func metadataItem(_ identifier: AVMetadataIdentifier, _ value: any NSCopying & NSObjectProtocol) -> AVMutableMetadataItem {
-        let item = AVMutableMetadataItem()
-
-        item.identifier = identifier
-        item.value = value
-        item.extendedLanguageTag = "und"
-
-        return item
-    }
-
-    /// Artwork arrives after the item starts; Jellyfin may serve WebP, so it
-    /// is re-encoded as JPEG for the system player.
-    private func loadArtwork(for media: CurrentMedia, into item: AVPlayerItem) {
-        artworkTask?.cancel()
-
-        guard let url = media.thumbnailURL ?? media.backdropURL else {
-            return
-        }
-
-        artworkTask = Task { [weak self] in
-            guard
-                let (data, _) = try? await URLSession.shared.data(from: url),
-                let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.85),
-                !Task.isCancelled,
-                let self, self.player.currentItem === item
-            else {
+            guard let url = media.thumbnailURL ?? media.backdropURL else {
                 return
             }
 
-            let artwork = Self.metadataItem(.commonIdentifierArtwork, jpeg as NSData)
+            artworkTask = Task { [weak self] in
+                guard
+                    let (data, _) = try? await URLSession.shared.data(from: url),
+                    let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.85),
+                    !Task.isCancelled,
+                    let self, self.player.currentItem === item
+                else {
+                    return
+                }
 
-            artwork.dataType = kCMMetadataBaseDataType_JPEG as String
-            item.externalMetadata.append(artwork)
+                let artwork = Self.metadataItem(.commonIdentifierArtwork, jpeg as NSData)
+
+                artwork.dataType = kCMMetadataBaseDataType_JPEG as String
+                item.externalMetadata.append(artwork)
+            }
         }
-    }
+    #endif
 
     // MARK: Player events
 

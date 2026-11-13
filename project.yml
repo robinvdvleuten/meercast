@@ -44,6 +44,11 @@ targets:
         buildPhase: resources
     dependencies:
       - package: MeercastKit
+      # Linked by name: the tvOS player uses AVKit only through Objective-C
+      # categories (`UIWindow.avDisplayManager`), which reference no symbol,
+      # so an optimized build would otherwise leave AVKit out and crash with
+      # an unrecognized selector.
+      - sdk: AVKit.framework
     info:
       path: Meercast/Info.plist
       properties:
