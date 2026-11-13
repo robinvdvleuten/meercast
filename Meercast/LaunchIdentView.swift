@@ -6,9 +6,8 @@ import UIKit
 /// The logo ident over the app at launch, cold or warm. The app underneath
 /// restores its session and loads its first screen, or refreshes it,
 /// meanwhile; `LaunchIdent` decides what
-/// shows, this view plays the video and reports what happened. A tap on
-/// iPhone and iPad, and Select, Play/Pause or Menu on the Siri Remote, skip
-/// it.
+/// shows, this view plays the video and reports what happened. Select,
+/// Play/Pause or Menu on the Siri Remote skip it.
 struct LaunchIdentOverlay: View {
     @Binding var ident: LaunchIdent
 
@@ -17,30 +16,27 @@ struct LaunchIdentOverlay: View {
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        // One full-screen button: a tap, or Select on the Siri Remote, skips.
-        // It keeps taps and tvOS focus until the app takes input (a press
-        // while it fades out does nothing, and Menu still cannot leave the
-        // app), then gives focus up to the screen's default focus.
+        // One full-screen button: Select skips. It keeps focus until the app
+        // takes input (a press while it fades out does nothing, and Menu
+        // still cannot leave the app), then gives focus up to the screen's
+        // default focus.
         Button {
             end(.skipped)
         } label: {
-            GeometryReader { proxy in
-                ZStack {
-                    // The launch screen, the video's first and last frames
-                    // and the app share this colour, so aspect-fit
-                    // letterboxing and the moment before the first frame are
-                    // invisible.
-                    Theme.background
-                    IdentVideoLayer(player: player)
-                        .opacity(ident.showsVideo ? 1 : 0)
-                }
-                .task {
-                    await play(in: proxy.size)
-                }
-                .task {
-                    try? await Task.sleep(for: .seconds(LaunchIdent.Deadline.firstFrame.delay))
-                    deadlinePassed(.firstFrame)
-                }
+            ZStack {
+                // The launch screen, the video's first and last frames and
+                // the app share this colour, so aspect-fit letterboxing and
+                // the moment before the first frame are invisible.
+                Theme.background
+                IdentVideoLayer(player: player)
+                    .opacity(ident.showsVideo ? 1 : 0)
+            }
+            .task {
+                await play()
+            }
+            .task {
+                try? await Task.sleep(for: .seconds(LaunchIdent.Deadline.firstFrame.delay))
+                deadlinePassed(.firstFrame)
             }
             .ignoresSafeArea()
         }
@@ -48,18 +44,16 @@ struct LaunchIdentOverlay: View {
         .disabled(ident.allowsInput)
         .opacity(ident.phase == .fadingOut ? 0 : 1)
         .accessibilityHidden(true)
-        #if os(tvOS)
-            // Holds focus while it covers the app, so the remote's buttons
-            // reach it; Menu skips it instead of leaving the app.
-            .focused($isFocused)
-            .focusEffectDisabled()
-            .onPlayPauseCommand {
-                end(.skipped)
-            }
-            .onExitCommand {
-                end(.skipped)
-            }
-        #endif
+        // Holds focus while it covers the app, so the remote's buttons reach
+        // it; Menu skips it instead of leaving the app.
+        .focused($isFocused)
+        .focusEffectDisabled()
+        .onPlayPauseCommand {
+            end(.skipped)
+        }
+        .onExitCommand {
+            end(.skipped)
+        }
         .task(id: ident.phase == .playing) {
             guard ident.phase == .playing else {
                 return
@@ -86,21 +80,16 @@ struct LaunchIdentOverlay: View {
         }
     }
 
-    private func play(in size: CGSize) async {
+    private func play() async {
         isFocused = true
 
-        let framing = IdentFraming(width: size.width, height: size.height)
-        let url = framing.resourceNames.lazy
-            .compactMap { Bundle.main.url(forResource: $0, withExtension: IdentFraming.resourceExtension) }
-            .first
-
-        guard let url else {
-            Log.error("ident.resource_missing", ["framing": framing.rawValue])
+        guard let url = Bundle.main.url(forResource: "ident-landscape", withExtension: "mp4") else {
+            Log.error("ident.resource_missing")
             end(.failed)
             return
         }
 
-        Log.info("ident.started", ["launch": ident.launch.rawValue, "framing": framing.rawValue, "resource": url.deletingPathExtension().lastPathComponent])
+        Log.info("ident.started", ["launch": ident.launch.rawValue])
 
         for await event in player.play(url) {
             switch event {
@@ -221,9 +210,8 @@ final class IdentPlayer {
             },
         ]
 
-        // Mixes with other apps' audio and follows the Ring/Silent switch;
-        // active before the player starts, so the player never activates a
-        // session of another category.
+        // Mixes with other apps' audio; active before the player starts, so
+        // the player never activates a session of another category.
         ownsAudioSession = true
         AppAudioSession.configureForIdent()
         player.play()
@@ -328,7 +316,7 @@ final class IdentPlayer {
     }
 }
 
-/// The ident as it is: no press highlight, and no focus lift on tvOS.
+/// The ident as it is: no press highlight and no focus lift.
 private struct IdentButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label

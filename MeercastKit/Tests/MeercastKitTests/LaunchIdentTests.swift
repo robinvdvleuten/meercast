@@ -205,19 +205,4 @@ struct LaunchIdentTests {
         #expect(LaunchIdent.Deadline.firstFrame.delay > 0)
         #expect(LaunchIdent.Deadline.firstFrame.delay < Motion.identLength)
     }
-
-    @Test func picksTheFramingThatFillsTheWindow() {
-        #expect(IdentFraming(width: 402, height: 874) == .portrait)  // iPhone upright
-        #expect(IdentFraming(width: 1032, height: 1376) == .portrait)  // iPad upright
-        #expect(IdentFraming(width: 874, height: 402) == .landscape)  // iPhone on its side
-        #expect(IdentFraming(width: 1376, height: 1032) == .landscape)  // iPad on its side
-        #expect(IdentFraming(width: 1920, height: 1080) == .landscape)  // Apple TV
-        #expect(IdentFraming(width: 500, height: 500) == .landscape)
-        #expect(IdentFraming(width: 0, height: 0) == .landscape)
-    }
-
-    @Test func triesTheSharpestBundledVideoFirst() {
-        #expect(IdentFraming.landscape.resourceNames == ["ident-landscape", "ident-landscape-1080"])
-        #expect(IdentFraming.portrait.resourceNames == ["ident-portrait"])
-    }
 }

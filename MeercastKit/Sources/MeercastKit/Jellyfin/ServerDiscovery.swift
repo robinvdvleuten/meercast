@@ -33,7 +33,7 @@ public struct DiscoveryResult: Equatable, Sendable {
 /// "who is JellyfinServer?" to port 7359, answered by each server with a
 /// JSON `ServerDiscoveryInfo`.
 ///
-/// On iOS and tvOS devices, sending broadcasts requires the
+/// On Apple TV, sending broadcasts requires the
 /// `com.apple.developer.networking.multicast` entitlement. Without it (or
 /// without a usable network) every send fails and discovery reports itself
 /// unavailable (`DiscoveryResult.isAvailable`); manual entry still works.

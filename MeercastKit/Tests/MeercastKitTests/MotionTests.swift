@@ -23,20 +23,9 @@ struct MotionTests {
         #expect(full.entranceOffset > 0)
     }
 
-    @Test func artworkTrailsScrolledContent() {
-        let offset = full.parallaxOffset(scrolled: 100)
-
-        #expect(offset > 0 && offset < 100)
-        #expect(full.parallaxOffset(scrolled: 200) == 2 * offset)
-        #expect(full.parallaxOffset(scrolled: 0) == 0)
-        #expect(full.parallaxOffset(scrolled: -80) == 0)
-    }
-
     @Test func dropsMovementWithReduceMotion() {
         #expect(full.drifts && full.shimmers && full.matchesGeometry && full.animatesLayout && full.playsLaunchIdent)
         #expect(!reduced.drifts && !reduced.shimmers && !reduced.matchesGeometry && !reduced.animatesLayout && !reduced.playsLaunchIdent)
-        #expect(reduced.parallaxOffset(scrolled: 100) == 0)
-        #expect(reduced.pressScale == 1 && full.pressScale < 1)
         #expect(reduced.focusScale == 1 && full.focusScale > 1)
     }
 }

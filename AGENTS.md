@@ -2,7 +2,7 @@
 
 ## Non-negotiables
 
-This is a 100% native Swift app for iPhone, iPad, and Apple TV: SwiftUI, AVKit/AVFoundation, Observation, and Swift 6 strict concurrency. There are no third-party dependencies; do not add one (including a Jellyfin SDK) unless explicitly requested.
+This is a 100% native Swift app for Apple TV: SwiftUI, AVKit/AVFoundation, Observation, and Swift 6 strict concurrency. There are no third-party dependencies; do not add one (including a Jellyfin SDK) unless explicitly requested.
 
 Before changing Jellyfin integration behavior, verify the contract against the Jellyfin OpenAPI schema (`https://api.jellyfin.org`) for the server versions you target, not against memory, endpoint descriptions, or observed UI behavior:
 
@@ -20,7 +20,7 @@ CI (`.github/workflows/ci.yml`) runs these; do not restate them as prose elsewhe
 - Workflows: `actionlint` and `zizmor .` (both pinned in `mise.toml`), and `gh actions-lock --verify` against `.github/workflows/actions.lock`. Workflows reference actions by version tag; after changing a `uses:` line run `gh actions-lock` to repin the lockfile.
 - Commit messages: every commit in a pull request goes through `.githooks/commit-msg`, which runs Vale (rules in `.vale.ini` and `.vale/styles/Meercast/`).
 - String catalogs: `python3 scripts/check-localization-keys.py` fails when a localized literal is missing from its catalog or a catalog key is unused.
-- Build: XcodeGen project (installed through `jdx/mise-action`, so CI uses the version pinned in `mise.toml`), then `xcodebuild build` for the iOS and tvOS simulators in Debug and Release, and an unsigned `xcodebuild archive` for each platform (as `testflight.yml` does). Swift 6 language mode makes data races compile errors.
+- Build: XcodeGen project (installed through `jdx/mise-action`, so CI uses the version pinned in `mise.toml`), then `xcodebuild build` for the tvOS simulator in Debug and Release, and an unsigned `xcodebuild archive` for tvOS (as `testflight.yml` does). Swift 6 language mode makes data races compile errors.
 - Linked frameworks: `scripts/check-linked-frameworks.sh <app binary>` fails when the archived binary does not link a framework the code needs at runtime (AVKit). Add a framework there when code uses it only through Objective-C categories, and link it by name in `project.yml`.
 
 ## Contracts
@@ -45,13 +45,13 @@ Lint, format and test commands are under Enforced by tooling.
 - Install tools: `mise install` (XcodeGen, actionlint, zizmor, Vale).
 - Enable the git hooks once per clone: `git config core.hooksPath .githooks` (`pre-commit` runs the format lint, the catalog check and an offline `zizmor` audit when `.github/` changes; `commit-msg` lints the message).
 - Generate the Xcode project: `xcodegen generate` (rerun after editing `project.yml` or adding/removing files in `Meercast/`).
-- Build: `xcodebuild build -project Meercast.xcodeproj -scheme Meercast -destination 'generic/platform=iOS Simulator'` (or `tvOS Simulator`)
-- Run: agents follow the `run-app` skill (`.claude/skills/run-app/SKILL.md`) to build, launch and screenshot on the simulators; humans run the `Meercast` scheme from Xcode.
+- Build: `xcodebuild build -project Meercast.xcodeproj -scheme Meercast -destination 'generic/platform=tvOS Simulator'`
+- Run: agents follow the `run-app` skill (`.claude/skills/run-app/SKILL.md`) to build, launch and screenshot on the Apple TV simulator; humans run the `Meercast` scheme from Xcode.
 
 ## Editing Guidance
 
 - Keep changes scoped. This repo is intentionally compact.
 - Put logic in `MeercastKit` and keep the app target to views and AVFoundation glue.
-- Use platform conditionals (`#if os(tvOS)` / `#if os(iOS)`) only where the platforms genuinely differ (input, player chrome, keyboard), not for layout tweaks the system already adapts.
+- The app targets tvOS only: write no platform conditionals (`#if os(...)`) and no code for other platforms. `MeercastKit` also builds for macOS, only so `swift test` runs; guard UIKit there with `#if canImport(UIKit)`.
 - If you add a source file to `MeercastKit`, add its tests in `MeercastKitTests`.
 - Commit messages are `type: description` (Conventional Commits, never a scope), with body lines of at most 100 characters.

@@ -57,8 +57,8 @@ public struct KeychainStorage: SecureStorage {
         var query = baseQuery(key)
 
         query[kSecValueData as String] = data
-        // Readable while locked after first unlock, so AirPlay playback that
-        // continues on a locked device can still report playstate.
+        // Readable from the first unlock after a restart on, so a read never
+        // depends on the device being unlocked at that moment.
         query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
 
         let addStatus = SecItemAdd(query as CFDictionary, nil)

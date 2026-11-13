@@ -56,9 +56,6 @@ jobs:
 
   build:
     runs-on: macos-26
-    strategy:
-      matrix:
-        platform: [iOS, tvOS]
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -71,7 +68,7 @@ jobs:
           xcodebuild build
           -project Meercast.xcodeproj
           -scheme Meercast
-          -destination "generic/platform=${{ matrix.platform }} Simulator"
+          -destination "generic/platform=tvOS Simulator"
           CODE_SIGNING_ALLOWED=NO
       # Optimized, for what only fails to compile or link with optimization on.
       - run: >-
@@ -79,7 +76,7 @@ jobs:
           -project Meercast.xcodeproj
           -scheme Meercast
           -configuration Release
-          -destination "generic/platform=${{ matrix.platform }} Simulator"
+          -destination "generic/platform=tvOS Simulator"
           CODE_SIGNING_ALLOWED=NO
       # Unsigned, as testflight.yml archives it: catches what only an archive
       # build exposes before a release run does.
@@ -87,7 +84,7 @@ jobs:
           xcodebuild archive
           -project Meercast.xcodeproj
           -scheme Meercast
-          -destination "generic/platform=${{ matrix.platform }}"
+          -destination "generic/platform=tvOS"
           -archivePath "$RUNNER_TEMP/Meercast.xcarchive"
           CODE_SIGNING_ALLOWED=NO
       # A framework the linker left out builds cleanly and crashes at runtime.

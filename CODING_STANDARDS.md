@@ -9,10 +9,9 @@ A violated rule is a defect to fix, not an observation: report it as a defect, n
 - Domain decisions live in `MeercastKit`. A view or `PlayerDriver` that decides what to play, rank, persist or retry is a defect; they render model state and dispatch actions. [docs/architecture.md](docs/architecture.md)
 - Only `MeercastKit` talks to Jellyfin, and all HTTP goes through `JellyfinAPI`. A `URLSession` call elsewhere is a defect. [docs/jellyfin-client.md](docs/jellyfin-client.md)
 - Routing is derived from state in `RootView`. A router, redirect logic or navigation flag is a defect. [docs/architecture.md](docs/architecture.md)
-- Platform conditionals (`#if os(tvOS)`/`#if os(iOS)`) appear only where input, player chrome or keyboard genuinely differ, not for layout the system adapts. [AGENTS.md](AGENTS.md)
+- The app targets tvOS only. A platform conditional (`#if os(...)`) or code for another platform is a defect; `#if canImport(UIKit)` in `MeercastKit`, for its macOS test build, is the exception. [AGENTS.md](AGENTS.md)
 - Colours come from `Color.accentColor` or the default tint, not literal values. [docs/architecture.md](docs/architecture.md)
 - A new required-reason API is declared in `PrivacyInfo.xcprivacy` in the same diff. [docs/architecture.md](docs/architecture.md)
-- AVKit private views are never walked to hide or restyle system chrome, and `preferredTransition = .zoom` is not used for the player. [docs/architecture.md](docs/architecture.md)
 
 ## Jellyfin integration
 
@@ -72,4 +71,4 @@ A violated rule is a defect to fix, not an observation: report it as a defect, n
 - No third-party dependency (including a Jellyfin SDK) unless the request asked for it. [AGENTS.md](AGENTS.md)
 - No media browsing, library fetching, Jellyfin Next Up endpoints, other random or shuffle paths, remote-control playback or full queue persistence unless the request asked for it. [docs/sessions.md](docs/sessions.md), [docs/playback-and-queue.md](docs/playback-and-queue.md)
 - The diff stays scoped to the request. [AGENTS.md](AGENTS.md)
-- A diff that changes views says whether it was run on an iPhone and an Apple TV simulator; the app target has no unit tests. An unstated check is an unverified claim. [docs/testing.md](docs/testing.md)
+- A diff that changes views says whether it was run on an Apple TV simulator; the app target has no unit tests. An unstated check is an unverified claim. [docs/testing.md](docs/testing.md)

@@ -1,7 +1,6 @@
 import AVFoundation
 import MeercastKit
 import Observation
-import UIKit
 
 /// Owns the one persistent `AVPlayer` for a playback session and connects it
 /// to `PlaybackModel`: swaps the item whenever the model's source changes
@@ -9,7 +8,7 @@ import UIKit
 /// the resume position before playing, applies the source's subtitle choice,
 /// and feeds player events back with the player's position, including failures
 /// at any point in an item's life. Its position, duration and play state
-/// are observable for player screens that draw their own controls.
+/// are observable for the player screen's own controls.
 @MainActor
 @Observable
 final class PlayerDriver {
@@ -33,9 +32,6 @@ final class PlayerDriver {
     @ObservationIgnored private var itemObservation: NSKeyValueObservation?
     @ObservationIgnored private var endObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var failureObserver: (any NSObjectProtocol)?
-    #if os(iOS)
-        @ObservationIgnored private var artworkTask: Task<Void, Never>?
-    #endif
     @ObservationIgnored private var subtitleTask: Task<Void, Never>?
     @ObservationIgnored private var loadedSource: PlaybackSource?
     /// Quiet until `loadedSource`'s item is told to play, so buffering flips
@@ -133,9 +129,6 @@ final class PlayerDriver {
             NotificationCenter.default.removeObserver(observer)
         }
 
-        #if os(iOS)
-            artworkTask?.cancel()
-        #endif
         subtitleTask?.cancel()
         timeObservers = []
         endObserver = nil
@@ -222,11 +215,6 @@ final class PlayerDriver {
         let asset = AVURLAsset(url: source.url, options: ["AVURLAssetHTTPHeaderFieldsKey": source.headers])
         let item = AVPlayerItem(asset: asset)
 
-        #if os(iOS)
-            item.externalMetadata = Self.metadata(for: source.media)
-            loadArtwork(for: source.media, into: item)
-        #endif
-
         Log.info("video.source_replace_started", ["itemId": source.media.itemId, "playSessionId": source.playSessionId])
         // Kept for the item's whole life: an item that was ready can still fail.
         itemObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
@@ -239,67 +227,6 @@ final class PlayerDriver {
         }
         player.replaceCurrentItem(with: item)
     }
-
-    // MARK: Metadata
-
-    #if os(iOS)
-        /// Shown by the system player on iPhone and iPad (title, subtitle,
-        /// description). iOS only: the tvOS player draws its own controls and
-        /// shows nothing from it.
-        private static func metadata(for media: CurrentMedia) -> [AVMetadataItem] {
-            var items: [AVMetadataItem] = [metadataItem(.commonIdentifierTitle, media.headline as NSString)]
-
-            if let episodeLine = media.episodeLine {
-                items.append(metadataItem(.iTunesMetadataTrackSubTitle, episodeLine as NSString))
-            }
-
-            if let overview = media.overview {
-                items.append(metadataItem(.commonIdentifierDescription, overview as NSString))
-            }
-
-            if let officialRating = media.officialRating {
-                items.append(metadataItem(.iTunesMetadataContentRating, officialRating as NSString))
-            }
-
-            return items
-        }
-
-        private static func metadataItem(_ identifier: AVMetadataIdentifier, _ value: any NSCopying & NSObjectProtocol) -> AVMutableMetadataItem {
-            let item = AVMutableMetadataItem()
-
-            item.identifier = identifier
-            item.value = value
-            item.extendedLanguageTag = "und"
-
-            return item
-        }
-
-        /// Artwork arrives after the item starts; Jellyfin may serve WebP, so it
-        /// is re-encoded as JPEG for the system player.
-        private func loadArtwork(for media: CurrentMedia, into item: AVPlayerItem) {
-            artworkTask?.cancel()
-
-            guard let url = media.thumbnailURL ?? media.backdropURL else {
-                return
-            }
-
-            artworkTask = Task { [weak self] in
-                guard
-                    let (data, _) = try? await URLSession.shared.data(from: url),
-                    let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.85),
-                    !Task.isCancelled,
-                    let self, self.player.currentItem === item
-                else {
-                    return
-                }
-
-                let artwork = Self.metadataItem(.commonIdentifierArtwork, jpeg as NSData)
-
-                artwork.dataType = kCMMetadataBaseDataType_JPEG as String
-                item.externalMetadata.append(artwork)
-            }
-        }
-    #endif
 
     // MARK: Player events
 
@@ -372,8 +299,7 @@ final class PlayerDriver {
 
     /// HLS lists every text subtitle in its manifest and `AVPlayer` would pick
     /// one by the device's language; the source's choice overrides that.
-    /// Burned-in and direct sources have nothing to select. The player's own
-    /// menu can still change it.
+    /// Burned-in and direct sources have nothing to select.
     private func applySubtitleSelection(_ source: PlaybackSource) {
         subtitleTask?.cancel()
 

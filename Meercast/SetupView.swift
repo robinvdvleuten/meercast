@@ -64,7 +64,6 @@ struct SetupView: View {
             // profile's photo moves into the panel.
             .animation(motion.layoutChange, value: setup.status)
         }
-        .scrollDismissesKeyboard(.interactively)
         .background(Theme.background)
         // Also where focus goes when the focused profile disappears (for the
         // Quick Connect panel, say), so it never falls to Change Server.
@@ -254,9 +253,6 @@ struct SetupView: View {
                 ActionLabel(title: "Change Server", systemImage: "arrow.left.arrow.right")
             }
             .secondaryActionStyle()
-            #if os(iOS)
-                .controlSize(.small)
-            #endif
             .fixedSize()
         }
         .padding(16)
@@ -307,8 +303,8 @@ struct SetupView: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    /// A profile: photo, name, and whether it needs Quick Connect. On tvOS
-    /// the tile lifts with a white ring while focused.
+    /// A profile: photo, name, and whether it needs Quick Connect. The tile
+    /// lifts with a white ring while focused.
     private struct ProfileTile: View {
         let name: String?
         let imageURL: URL?
@@ -413,9 +409,6 @@ struct SetupView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
                 .accessibilityLabel(quickConnect.code.map(String.init).joined(separator: " "))
-                #if os(iOS)
-                    .textSelection(.enabled)
-                #endif
 
             if let expiresAt = setup.quickConnectExpiresAt {
                 QuickConnectCountdown(expiresAt: expiresAt)
@@ -463,12 +456,6 @@ private struct ServerAddressField: View {
                 .textContentType(.URL)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
-                #if os(iOS)
-                    .keyboardType(.URL)
-                    .padding(14)
-                    .background(Theme.surface, in: .rect(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.border))
-                #endif
                 .submitLabel(.go)
                 .disabled(!isEnabled)
                 .onSubmit(onSubmit)
@@ -545,11 +532,7 @@ private struct ServerChoice: View {
             .background(Theme.surface, in: .rect(cornerRadius: 12))
             .contentShape(.rect)
         }
-        #if os(tvOS)
-            .buttonStyle(.card)
-        #else
-            .buttonStyle(PressableButtonStyle())
-        #endif
+        .buttonStyle(.card)
         .accessibilityLabel(name.map { "\($0), \(address)" } ?? address)
     }
 }

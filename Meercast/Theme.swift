@@ -13,82 +13,46 @@ enum Theme {
     static let badgeFont = Font.caption.weight(.semibold)
     static let bodyFont = Font.body
 
-    #if os(tvOS)
-        static let contentMaxWidth: CGFloat = 1100
-        static let heroColumnWidth: CGFloat = 900
-        static let heroInset: CGFloat = 80
-        static let headerHeight: CGFloat = 120
-        static let detailSpacing: CGFloat = 20
-        static let overviewWidth: CGFloat = 820
-        static let logoMaxWidth: CGFloat = 560
-        static let logoMaxHeight: CGFloat = 200
-        static let progressWidth: CGFloat = 280
-        static let avatarSize: CGFloat = 64
-        static let profileAvatarSize: CGFloat = 180
-        static let profileTileWidth: CGFloat = 220
-        static let profileSpacing: CGFloat = 48
-        static let quickConnectAvatarSize: CGFloat = 120
-        static let quickConnectCodeSize: CGFloat = 104
-        static let setupSpacing: CGFloat = 48
-        static let serverChoicePadding: CGFloat = 32
-        static let stepBadgeSize: CGFloat = 48
-        static let setupMarkHeight: CGFloat = 54
-        static let headerMarkHeight: CGFloat = 30
-        static let upNextTileWidth: CGFloat = 640
-        static let upNextTileHeight: CGFloat = 440
-        static let upNextLogoHeight: CGFloat = 72
-        static let upNextPadding: CGFloat = 28
-        static let upNextSpacing: CGFloat = 12
-        static let upNextCornerRadius: CGFloat = 24
-        static let upNextRingSize: CGFloat = 72
-        static let upNextCompactThumbnailHeight: CGFloat = 72
-        static let upNextCompactPadding: CGFloat = 12
-        static let upNextCompactSpacing: CGFloat = 20
-        static let upNextCompactRingSize: CGFloat = 56
-        static let upNextCompactMaxWidth: CGFloat = 620
-        static let transportLogoHeight: CGFloat = 80
-        static let transportLogoMaxWidth: CGFloat = 480
-        static let transportSpacing: CGFloat = 16
-        static let transportTrackHeight: CGFloat = 10
-        static let transportFocusedTrackHeight: CGFloat = 16
-        static let transportScrimHeight: CGFloat = 420
-        static let scrubPreviewWidth: CGFloat = 320
-        static let scrubPreviewCornerRadius: CGFloat = 12
-    #else
-        static let contentMaxWidth: CGFloat = 560
-        static let heroColumnWidth: CGFloat = 520
-        static let heroInset: CGFloat = 32
-        static let headerHeight: CGFloat = 64
-        static let detailSpacing: CGFloat = 14
-        static let overviewWidth: CGFloat = 520
-        static let logoMaxWidth: CGFloat = 300
-        static let logoMaxHeight: CGFloat = 110
-        static let progressWidth: CGFloat = 140
-        static let avatarSize: CGFloat = 36
-        static let profileAvatarSize: CGFloat = 84
-        static let profileTileWidth: CGFloat = 100
-        static let profileSpacing: CGFloat = 20
-        static let quickConnectAvatarSize: CGFloat = 56
-        static let quickConnectCodeSize: CGFloat = 48
-        static let setupSpacing: CGFloat = 28
-        static let serverChoicePadding: CGFloat = 16
-        static let stepBadgeSize: CGFloat = 28
-        static let setupMarkHeight: CGFloat = 26
-        static let headerMarkHeight: CGFloat = 14
-        static let upNextTileWidth: CGFloat = 310
-        static let upNextTileHeight: CGFloat = 206
-        static let upNextLogoHeight: CGFloat = 40
-        static let upNextPadding: CGFloat = 14
-        static let upNextSpacing: CGFloat = 6
-        static let upNextCornerRadius: CGFloat = 18
-        static let upNextRingSize: CGFloat = 34
-        // 56 pt high, and narrow enough for an iPhone in portrait.
-        static let upNextCompactThumbnailHeight: CGFloat = 44
-        static let upNextCompactPadding: CGFloat = 6
-        static let upNextCompactSpacing: CGFloat = 12
-        static let upNextCompactRingSize: CGFloat = 34
-        static let upNextCompactMaxWidth: CGFloat = 320
-    #endif
+    static let contentMaxWidth: CGFloat = 1100
+    static let heroColumnWidth: CGFloat = 900
+    static let heroInset: CGFloat = 80
+    static let headerHeight: CGFloat = 120
+    static let detailSpacing: CGFloat = 20
+    static let overviewWidth: CGFloat = 820
+    static let logoMaxWidth: CGFloat = 560
+    static let logoMaxHeight: CGFloat = 200
+    static let progressWidth: CGFloat = 280
+    static let avatarSize: CGFloat = 64
+    static let profileAvatarSize: CGFloat = 180
+    static let profileTileWidth: CGFloat = 220
+    static let profileSpacing: CGFloat = 48
+    static let quickConnectAvatarSize: CGFloat = 120
+    static let quickConnectCodeSize: CGFloat = 104
+    static let setupSpacing: CGFloat = 48
+    static let serverChoicePadding: CGFloat = 32
+    static let stepBadgeSize: CGFloat = 48
+    static let setupMarkHeight: CGFloat = 54
+    static let headerMarkHeight: CGFloat = 30
+    static let upNextTileWidth: CGFloat = 640
+    static let upNextTileHeight: CGFloat = 440
+    static let upNextLogoHeight: CGFloat = 72
+    static let upNextPadding: CGFloat = 28
+    static let upNextSpacing: CGFloat = 12
+    static let upNextCornerRadius: CGFloat = 24
+    static let upNextRingSize: CGFloat = 72
+    static let upNextCompactThumbnailHeight: CGFloat = 72
+    static let upNextCompactPadding: CGFloat = 12
+    static let upNextCompactSpacing: CGFloat = 20
+    static let upNextCompactRingSize: CGFloat = 56
+    static let upNextCompactMaxWidth: CGFloat = 620
+    static let transportLogoHeight: CGFloat = 80
+    static let transportLogoMaxWidth: CGFloat = 480
+    static let transportSpacing: CGFloat = 16
+    static let transportTrackHeight: CGFloat = 10
+    static let transportFocusedTrackHeight: CGFloat = 16
+    static let transportScrimHeight: CGFloat = 420
+    static let scrubPreviewWidth: CGFloat = 320
+    static let scrubPreviewCornerRadius: CGFloat = 12
 }
 
 /// Remote artwork that fades in once loaded. Responses go through the
@@ -203,43 +167,28 @@ func avatarInitials(_ name: String?) -> String {
 }
 
 extension View {
-    /// The one dominant action, filled with the coral accent. tvOS fills a
-    /// tinted bordered button and turns it white while focused.
-    @ViewBuilder
+    /// The one dominant action, filled with the coral accent: a tinted
+    /// bordered button that turns white while focused.
     func primaryActionStyle() -> some View {
-        #if os(tvOS)
-            buttonStyle(.bordered).tint(.accentColor)
-        #else
-            buttonStyle(.borderedProminent)
-        #endif
+        buttonStyle(.bordered).tint(.accentColor)
     }
 
-    @ViewBuilder
     func secondaryActionStyle() -> some View {
-        #if os(tvOS)
-            buttonStyle(.bordered)
-        #else
-            buttonStyle(.bordered).tint(.white)
-        #endif
+        buttonStyle(.bordered)
     }
 
     /// For labels that draw their own focus effect (`ProfileTile`), so the
-    /// system adds no platter; on iOS they give press feedback. tvOS still
-    /// lifts and glazes the first image in the label; labels with images that
-    /// must keep their look use `SelfFocusedButtonStyle`.
-    @ViewBuilder
+    /// system adds no platter. It still lifts and glazes the first image in
+    /// the label; labels with images that must keep their look use
+    /// `SelfFocusedButtonStyle`.
     func profileButtonStyle() -> some View {
-        #if os(tvOS)
-            buttonStyle(.borderless)
-        #else
-            buttonStyle(PressableButtonStyle())
-        #endif
+        buttonStyle(.borderless)
     }
 }
 
 /// The label as it is, with no focus effect of the system's: no platter, and
 /// none of the lift and Liquid Glass `.borderless` gives the first image in
-/// a tvOS label (which turned the Up Next card's coral ring white). The
+/// a label (which turned the Up Next card's coral ring white). The
 /// label shows focus itself through `\.isFocused` (`TransportBar`,
 /// `UpNextCompactCard`).
 struct SelfFocusedButtonStyle: ButtonStyle {
@@ -249,16 +198,14 @@ struct SelfFocusedButtonStyle: ButtonStyle {
     }
 }
 
-/// An action label over artwork or video. tvOS colours unfocused bordered
-/// labels with the accent, which is hard to read over artwork; keep them
+/// An action label over artwork or video. The system colours unfocused
+/// bordered labels with the accent, which is hard to read over artwork; keep them
 /// white and switch to dark once the focused platter turns white.
 struct ActionLabel: View {
     private let title: Text
     private let systemImage: String?
 
-    #if os(tvOS)
-        @Environment(\.isFocused) private var isFocused
-    #endif
+    @Environment(\.isFocused) private var isFocused
 
     init(title: LocalizedStringKey, systemImage: String? = nil) {
         self.title = Text(title)
@@ -283,9 +230,7 @@ struct ActionLabel: View {
                 title
             }
         }
-        #if os(tvOS)
-            .foregroundStyle(isFocused ? Color.black : Color.white)
-        #endif
+        .foregroundStyle(isFocused ? Color.black : Color.white)
     }
 }
 

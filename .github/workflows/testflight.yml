@@ -12,10 +12,6 @@ concurrency:
 jobs:
   upload:
     runs-on: macos-26
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [iOS, tvOS]
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -25,8 +21,7 @@ jobs:
           install_args: xcodegen
       - run: xcodegen generate
       # App Store Connect rejects a build number it has seen. The run number
-      # rises by itself and is the same for both platforms; 3 was the last
-      # build uploaded by hand.
+      # rises by itself; 3 was the last build uploaded by hand.
       - run: echo "BUILD_NUMBER=$((GITHUB_RUN_NUMBER + 3))" >> "$GITHUB_ENV"
       # Unsigned: signing an archive needs a development profile, which the
       # team cannot get for tvOS without a registered Apple TV. The export
@@ -35,7 +30,7 @@ jobs:
           xcodebuild archive
           -project Meercast.xcodeproj
           -scheme Meercast
-          -destination "generic/platform=${{ matrix.platform }}"
+          -destination "generic/platform=tvOS"
           -archivePath "$RUNNER_TEMP/Meercast.xcarchive"
           CODE_SIGNING_ALLOWED=NO
           CURRENT_PROJECT_VERSION="$BUILD_NUMBER"

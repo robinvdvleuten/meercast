@@ -73,38 +73,6 @@ extension View {
     func kenBurns() -> some View {
         modifier(KenBurns())
     }
-
-    /// Reports how far this scroll view has scrolled from its resting
-    /// position to `tracker`, for artwork that trails it.
-    func tracksParallax(_ tracker: ParallaxTracker) -> some View {
-        onScrollGeometryChange(for: Double.self) { geometry in
-            max(geometry.contentOffset.y + geometry.contentInsets.top, 0)
-        } action: { _, scrolled in
-            tracker.scrolled = scrolled
-        }
-    }
-
-    /// Moves artwork pinned behind a scroll view up with what `tracker`
-    /// scrolled, a little slower than the content (`Motion.parallaxFactor`),
-    /// so it trails it. With Reduce Motion it moves with the content. While
-    /// not `isActive` it stays where it is.
-    func parallax(_ tracker: ParallaxTracker, isActive: Bool) -> some View {
-        modifier(Parallax(tracker: tracker, isActive: isActive))
-    }
-}
-
-/// The scroll distance from a scroll view to the artwork that trails it. Only
-/// the artwork reads it, so scrolling redraws the artwork's offset and not the
-/// screen.
-@MainActor
-@Observable
-final class ParallaxTracker {
-    fileprivate var scrolled: Double = 0
-
-    /// Back to rest, for a scroll view that was replaced or no longer tracks.
-    func reset() {
-        scrolled = 0
-    }
 }
 
 private struct KenBurns: ViewModifier {
@@ -116,17 +84,6 @@ private struct KenBurns: ViewModifier {
         } animation: { _ in
             .easeInOut(duration: Motion.driftDuration)
         }
-    }
-}
-
-private struct Parallax: ViewModifier {
-    let tracker: ParallaxTracker
-    let isActive: Bool
-
-    @Environment(\.motion) private var motion
-
-    func body(content: Content) -> some View {
-        content.offset(y: isActive ? motion.parallaxOffset(scrolled: tracker.scrolled) - tracker.scrolled : 0)
     }
 }
 
@@ -161,7 +118,7 @@ struct BackdropImage: View {
     }
 }
 
-// MARK: Entrances, presses and loading
+// MARK: Entrances and loading
 
 extension EnvironmentValues {
     /// Whether the enclosing `entranceGroup` has appeared. Views outside a
@@ -262,31 +219,6 @@ private struct Shimmer: ViewModifier {
                     .accessibilityHidden(true)
                 }
             }
-    }
-}
-
-/// Card feedback on iOS for plain buttons: the label shrinks and dims
-/// slightly while pressed and springs back on release, and is dimmed while
-/// disabled. With Reduce Motion it only dims. tvOS cards use their system
-/// focus effect instead.
-struct PressableButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        PressableLabel(label: configuration.label, isPressed: configuration.isPressed)
-    }
-}
-
-private struct PressableLabel: View {
-    let label: ButtonStyleConfiguration.Label
-    let isPressed: Bool
-
-    @Environment(\.motion) private var motion
-    @Environment(\.isEnabled) private var isEnabled
-
-    var body: some View {
-        label
-            .scaleEffect(isPressed ? motion.pressScale : 1)
-            .opacity(isEnabled ? (isPressed ? Motion.pressOpacity : 1) : Motion.disabledOpacity)
-            .animation(.motionQuick, value: isPressed)
     }
 }
 

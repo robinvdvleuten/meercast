@@ -7,13 +7,12 @@
   <h1>Meercast</h1>
 
   <a href="https://github.com/meercast/meercast/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/meercast/meercast/actions/workflows/ci.yml/badge.svg"></a>
-  <img alt="iOS 18+" src="https://img.shields.io/badge/iOS-18+-orange">
   <img alt="tvOS 18+" src="https://img.shields.io/badge/tvOS-18+-orange">
   <img alt="Swift 6" src="https://img.shields.io/badge/Swift-6-orange">
 </div>
 
 <p align="center">
-  Your own TV channel, programmed from your <a href="https://jellyfin.org">Jellyfin</a> library. For iPhone, iPad and Apple TV.
+  Your own TV channel, programmed from your <a href="https://jellyfin.org">Jellyfin</a> library. For Apple TV.
 </p>
 
 Remember turning on the TV and just watching whatever was on? Meercast brings that back for your own media. There's no library to browse and no endless scrolling for something to watch. You open the app, it tells you what's on, and you press Play.
@@ -30,9 +29,9 @@ It is a native Swift app (SwiftUI, AVKit, Swift 6 strict concurrency) with no th
 - **Keeps playing.** When a programme ends, the next one starts. During the credits an Up Next countdown moves you along, or choose Watch Credits to stay.
 - **Series air in order.** Episodes play in season and episode order. Series that share an extra tag (for example a franchise) air as one run before the channel moves on.
 - **Skip Intro and Recap** using Jellyfin media segments (Jellyfin 10.10+).
-- **Native playback.** The system `AVPlayerViewController`, preferring direct play and falling back to HLS transcoding. AirPlay keeps playing while the device is locked.
+- **Native playback.** `AVPlayer` with its own Siri Remote controls, preferring direct play and falling back to HLS transcoding.
 - **Quick Connect sign-in** with multiple saved profiles per device and servers found on the local network.
-- **Built for the Siri Remote** on Apple TV, and respects Reduce Motion.
+- **Built for the Siri Remote**, and respects Reduce Motion.
 - **No tracking.** The app only talks to your own Jellyfin server.
 
 ## Using Meercast
@@ -47,7 +46,7 @@ Everyone on the server shares the same line-up, but each profile's channel follo
 
 ## Building from source
 
-Requirements: macOS with Xcode and Swift 6, [mise](https://mise.jdx.dev) for the pinned tools (XcodeGen, actionlint, zizmor, Vale). The app targets iOS 18 and tvOS 18.
+Requirements: macOS with Xcode and Swift 6, [mise](https://mise.jdx.dev) for the pinned tools (XcodeGen, actionlint, zizmor, Vale). The app targets tvOS 18.
 
 ```bash
 git clone https://github.com/meercast/meercast.git
@@ -65,7 +64,7 @@ git config core.hooksPath .githooks
 xcodegen generate
 ```
 
-Then open `Meercast.xcodeproj` and run the `Meercast` scheme on an iPhone, iPad or Apple TV simulator. The Xcode project is generated from `project.yml`; rerun `xcodegen generate` after changing it or adding files to `Meercast/`. To run on a device, set your own team in `project.yml` (`DEVELOPMENT_TEAM`, and a unique `PRODUCT_BUNDLE_IDENTIFIER`).
+Then open `Meercast.xcodeproj` and run the `Meercast` scheme on an Apple TV simulator. The Xcode project is generated from `project.yml`; rerun `xcodegen generate` after changing it or adding files to `Meercast/`. To run on a device, set your own team in `project.yml` (`DEVELOPMENT_TEAM`, and a unique `PRODUCT_BUNDLE_IDENTIFIER`).
 
 ### Commands
 
@@ -75,9 +74,9 @@ Then open `Meercast.xcodeproj` and run the `Meercast` scheme on an iPhone, iPad 
 | `swift format lint --strict --recursive Meercast MeercastKit` | Check formatting |
 | `swift format -i -r Meercast MeercastKit` | Fix formatting |
 | `python3 scripts/check-localization-keys.py` | Check the string catalogs |
-| `xcodebuild build -project Meercast.xcodeproj -scheme Meercast -destination 'generic/platform=iOS Simulator'` | Build for iOS (use `tvOS Simulator` for Apple TV) |
+| `xcodebuild build -project Meercast.xcodeproj -scheme Meercast -destination 'generic/platform=tvOS Simulator'` | Build for the Apple TV simulator |
 
-CI runs all of these on every pull request, plus `actionlint`, `zizmor`, `gh actions-lock --verify`, a Vale check of each commit message and an unsigned archive build for both platforms. Dependabot pull requests are squash-merged once CI passes.
+CI runs all of these on every pull request, plus `actionlint`, `zizmor`, `gh actions-lock --verify`, a Vale check of each commit message and an unsigned archive build. Dependabot pull requests are squash-merged once CI passes.
 
 ## How it's organised
 

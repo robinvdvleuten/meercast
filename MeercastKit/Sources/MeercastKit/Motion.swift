@@ -30,12 +30,7 @@ public enum Motion {
     public static let entranceOffset: Double = 12
     public static let entranceStartOpacity: Double = 0.05
 
-    /// A pressed card on iOS: slightly smaller and dimmer. A disabled one is
-    /// dimmer still.
-    public static let pressScale: Double = 0.97
-    public static let pressOpacity: Double = 0.8
-    public static let disabledOpacity: Double = 0.5
-    /// A focused profile tile on tvOS, where the system draws no effect.
+    /// A focused profile tile, where the system draws no effect.
     public static let focusScale: Double = 1.1
 
     /// One leg of the hero backdrop's Ken Burns drift, its zoom, and the
@@ -45,9 +40,6 @@ public enum Motion {
     public static let driftScale: Double = 1.06
     public static let driftAnchorX: Double = 0.7
     public static let driftAnchorY: Double = 0.35
-
-    /// How far the phone hero's artwork moves per point scrolled.
-    public static let parallaxFactor: Double = 0.3
 
     /// One sweep of the loading shimmer, and the opacity of its highlight.
     public static let shimmerDuration: Double = 1.4
@@ -63,7 +55,7 @@ public enum Motion {
 }
 
 /// Which motion a screen may use. With Reduce Motion on, movement (drift,
-/// parallax, stagger, rise, shimmer, press and geometry matching) is dropped
+/// stagger, rise, shimmer, focus lift and geometry matching) is dropped
 /// and only fades remain.
 public struct MotionPolicy: Equatable, Sendable {
     public var reduceMotion: Bool
@@ -87,9 +79,6 @@ public struct MotionPolicy: Equatable, Sendable {
     /// How far an entering item rises; it only fades with Reduce Motion.
     public var entranceOffset: Double { reduceMotion ? 0 : Motion.entranceOffset }
 
-    /// The scale of a pressed card.
-    public var pressScale: Double { reduceMotion ? 1 : Motion.pressScale }
-
     /// The scale of a focused profile tile; it keeps its ring and shadow
     /// with Reduce Motion but does not grow.
     public var focusScale: Double { reduceMotion ? 1 : Motion.focusScale }
@@ -103,12 +92,6 @@ public struct MotionPolicy: Equatable, Sendable {
     /// Motion.
     public func entranceDelay(index: Int) -> Double {
         reduceMotion ? 0 : Double(min(max(index, 0), Motion.staggerLimit)) * Motion.staggerStep
-    }
-
-    /// How far down to move artwork that has scrolled `distance` points up,
-    /// so it trails the content. Pulling past the top moves nothing.
-    public func parallaxOffset(scrolled distance: Double) -> Double {
-        reduceMotion ? 0 : max(distance, 0) * Motion.parallaxFactor
     }
 }
 

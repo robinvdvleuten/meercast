@@ -364,13 +364,13 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         )
     }
 
-    private func start(resumeAt resume: Double = 0, loadsTrickplay: Bool = false) throws -> PlaybackModel {
+    private func start(resumeAt resume: Double = 0) throws -> PlaybackModel {
         let session = try #require(sessions.session)
         let media = CurrentMedia(itemId: "current", resumePositionSeconds: resume, seriesId: "show", title: "Current")
 
         session.currentMedia = media
 
-        let model = PlaybackModel(session: session, media: media, loadsTrickplay: loadsTrickplay)
+        let model = PlaybackModel(session: session, media: media)
 
         model.start()
 
@@ -1107,7 +1107,7 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
     @Test func loadsTheTrickplayManifestForTheReadySource() async throws {
         routeTrickplay()
 
-        let model = try start(loadsTrickplay: true)
+        let model = try start()
 
         await eventually { model.trickplay != nil }
 
@@ -1117,22 +1117,10 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         #expect(trickplayLookups().map { $0.values("ids") } == [["current"]])
     }
 
-    @Test func sendsNoTrickplayLookupUnlessTheScreenAsksForIt() async throws {
-        routeTrickplay()
-
-        let model = try start()
-
-        await eventually { model.source != nil && model.nextMedia != nil }
-        try await Task.sleep(for: .milliseconds(30))
-
-        #expect(trickplayLookups().isEmpty)
-        #expect(model.trickplay == nil)
-    }
-
     @Test func playsWithoutAPreviewWhenTheTrickplayLookupFails() async throws {
         routeTrickplay(status: 500)
 
-        let model = try start(loadsTrickplay: true)
+        let model = try start()
 
         await eventually { model.source != nil && trickplayLookups().count == 1 }
         try await Task.sleep(for: .milliseconds(30))
@@ -1145,7 +1133,7 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         routeNegotiation()
         routeTrickplay(source: "ms")
 
-        let model = try start(loadsTrickplay: true)
+        let model = try start()
         let direct = await nextSource(of: model, after: nil)
 
         await eventually { model.trickplay != nil }
@@ -1159,7 +1147,7 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
     @Test func dropsTheManifestWhenTheItemChanges() async throws {
         routeTrickplay()
 
-        let model = try start(loadsTrickplay: true)
+        let model = try start()
 
         await eventually { model.trickplay != nil && model.nextMedia != nil }
         model.playUpNext(at: 50)

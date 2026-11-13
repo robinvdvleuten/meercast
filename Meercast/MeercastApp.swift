@@ -43,16 +43,14 @@ extension LaunchIdent {
 /// The app's audio session: set up for playback, except while the launch
 /// ident plays.
 enum AppAudioSession {
-    /// `.playback` lets AirPlay continue while the app is backgrounded or
-    /// the device is locked. Local video still pauses on background: AVKit
-    /// pauses a player attached to a visible layer, and Picture in Picture
-    /// is disabled.
+    /// `.playback` with `.moviePlayback`, the category for a video player.
+    /// Video still pauses on background: `TVPlayerViewController` pauses it.
     static func configureForPlayback() {
         setCategory(.playback, mode: .moviePlayback)
     }
 
-    /// `.ambient` follows the Ring/Silent switch and mixes with, never
-    /// interrupts or ducks, audio another app is playing. Activated here, so
+    /// `.ambient` mixes with, never interrupts or ducks, audio another app
+    /// is playing. Activated here, so
     /// the ident's player starts in it.
     static func configureForIdent() {
         setCategory(.ambient, mode: .default)
@@ -122,13 +120,15 @@ struct RootView: View {
             if let session = sessions.session {
                 PreviewView(sessions: sessions, session: session)
                     .id(ObjectIdentifier(session))
-                    .transition(.opacity)
             } else {
                 SetupView(sessions: sessions)
-                    .transition(.opacity)
             }
         }
-        .animation(screenChange, value: sessions.session.map(ObjectIdentifier.init))
+        // Signing in, switching user and changing server cut between the
+        // screens: during a cross-fade the outgoing screen's buttons are
+        // still on screen and could keep or take focus from the screen
+        // replacing it.
+        .animation(nil, value: sessions.session.map(ObjectIdentifier.init))
         // Under the ident the screen loads but takes no input or focus
         // until the ident has handed the audio session back to playback, so
         // nothing plays under its session; focus then lands on the screen's
@@ -170,17 +170,5 @@ struct RootView: View {
         if ident.replaysOnReturn(after: .now - backgroundedAt, playerIsUp: playerIsUp) {
             ident = .current(.warm)
         }
-    }
-
-    /// Signing in, switching user and changing server cross-fade between the
-    /// screens on iPhone and iPad. tvOS cuts: during a cross-fade the
-    /// outgoing screen's buttons are still on screen and could keep or take
-    /// focus from the screen replacing it.
-    private var screenChange: Animation? {
-        #if os(tvOS)
-            nil
-        #else
-            .motionStandard
-        #endif
     }
 }

@@ -6,7 +6,6 @@ let package = Package(
     name: "MeercastKit",
     defaultLocalization: "en",
     platforms: [
-        .iOS(.v18),
         .tvOS(.v18),
         // macOS only exists so `swift test` runs on a Mac without a simulator.
         .macOS(.v15),

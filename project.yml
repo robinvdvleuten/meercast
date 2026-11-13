@@ -3,7 +3,6 @@ name: Meercast
 options:
   bundleIdPrefix: com.wbstrnts
   deploymentTarget:
-    iOS: "18.0"
     tvOS: "18.0"
   developmentLanguage: en
 packages:
@@ -24,27 +23,17 @@ settings:
 targets:
   Meercast:
     type: application
-    platform: auto
-    supportedDestinations: [iOS, tvOS]
+    platform: tvOS
     sources:
       - path: Meercast
         excludes:
           - Ident
-      # The launch ident. Apple TV gets the 4K landscape video; iPhone and
-      # iPad get the 1080p landscape one, which is a fraction of the size,
-      # and the portrait one.
+      # The launch ident, the 4K landscape video.
       - path: Meercast/Ident/ident-landscape.mp4
-        destinationFilters: [tvOS]
-        buildPhase: resources
-      - path: Meercast/Ident/ident-landscape-1080.mp4
-        destinationFilters: [iOS]
-        buildPhase: resources
-      - path: Meercast/Ident/ident-portrait.mp4
-        destinationFilters: [iOS]
         buildPhase: resources
     dependencies:
       - package: MeercastKit
-      # Linked by name: the tvOS player uses AVKit only through Objective-C
+      # Linked by name: the player uses AVKit only through Objective-C
       # categories (`UIWindow.avDisplayManager`), which reference no symbol,
       # so an optimized build would otherwise leave AVKit out and crash with
       # an unrecognized selector.
@@ -58,27 +47,15 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen:
           UIColorName: LaunchBackground
-        # AirPlay playback continues while backgrounded or locked.
-        UIBackgroundModes: [audio]
         # Plain-http Jellyfin servers on the local network (IPs, .local).
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         NSLocalNetworkUsageDescription: Meercast connects to Jellyfin servers on your local network.
-        UISupportedInterfaceOrientations:
-          - UIInterfaceOrientationPortrait
-          - UIInterfaceOrientationLandscapeLeft
-          - UIInterfaceOrientationLandscapeRight
-        UISupportedInterfaceOrientations~ipad:
-          - UIInterfaceOrientationPortrait
-          - UIInterfaceOrientationPortraitUpsideDown
-          - UIInterfaceOrientationLandscapeLeft
-          - UIInterfaceOrientationLandscapeRight
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.wbstrnts.meercast
-        TARGETED_DEVICE_FAMILY: "1,2,3"
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        "ASSETCATALOG_COMPILER_APPICON_NAME[sdk=appletv*]": App Icon & Top Shelf Image
+        TARGETED_DEVICE_FAMILY: "3"
+        ASSETCATALOG_COMPILER_APPICON_NAME: App Icon & Top Shelf Image
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
 schemes:
   Meercast:

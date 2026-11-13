@@ -172,27 +172,3 @@ public struct LaunchIdent: Equatable, Sendable {
         }
     }
 }
-
-/// Which framing of the ident fits a window: portrait for a window taller
-/// than wide (iPhone and iPad held upright), landscape otherwise (iPad and
-/// iPhone on their side, Apple TV). Each fills more of its windows than the
-/// other would.
-public enum IdentFraming: String, Equatable, Sendable {
-    case landscape
-    case portrait
-
-    public init(width: Double, height: Double) {
-        self = width > 0 && height > width ? .portrait : .landscape
-    }
-
-    /// Bundled video names to try, best first. tvOS bundles the 4K
-    /// landscape video and iOS the 1080p one, so each finds its own.
-    public var resourceNames: [String] {
-        switch self {
-        case .landscape: ["ident-landscape", "ident-landscape-1080"]
-        case .portrait: ["ident-portrait"]
-        }
-    }
-
-    public static let resourceExtension = "mp4"
-}

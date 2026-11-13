@@ -1,15 +1,12 @@
-import AVKit
 import MeercastKit
 import Observation
 import SwiftUI
 
 extension View {
     /// Presents the player for `media` while it is non-nil, modally and full
-    /// screen: the system player with its close button and swipe-down on
-    /// iPhone and iPad, Meercast's own player, closed with Menu, on tvOS.
-    /// `onSignInRequired` runs after dismissal when the server rejected the
-    /// user's token during playback. Publishes `PlayerIsUpKey` while the
-    /// player is up, playing here or on AirPlay.
+    /// screen, closed with Menu. `onSignInRequired` runs after dismissal when
+    /// the server rejected the user's token during playback. Publishes
+    /// `PlayerIsUpKey` while the player is up.
     func playerPresentation(media: Binding<CurrentMedia?>, session: ActiveSession, onSignInRequired: @escaping () -> Void) -> some View {
         background(PlayerPresenter(media: media, session: session, onSignInRequired: onSignInRequired))
             .preference(key: PlayerIsUpKey.self, value: media.wrappedValue != nil)
@@ -70,27 +67,23 @@ private struct PlayerPresenter: UIViewControllerRepresentable {
 }
 
 /// One playback session: the model, the driver with its single `AVPlayer`,
-/// and the platform's player screen: the system `AVPlayerViewController` with
-/// Meercast's overlays on iPhone and iPad, `TVPlayerViewController` on tvOS.
+/// and the player screen, `TVPlayerViewController`.
 @MainActor
-final class PlaybackPresentation: NSObject {
+final class PlaybackPresentation {
     private let playback: PlaybackModel
     private let driver = PlayerDriver()
     private let onDismiss: (_ requiresSignIn: Bool) -> Void
     private var isFinished = false
-    #if os(iOS)
-        private let playerViewController = AVPlayerViewController()
-        private let trackButton = TrackButtonVisibility()
-    #endif
 
     init(session: ActiveSession, media: CurrentMedia, onDismiss: @escaping (_ requiresSignIn: Bool) -> Void) {
-        playback = PlaybackModel(session: session, media: media, loadsTrickplay: Self.drawsScrubPreviews)
+        playback = PlaybackModel(session: session, media: media)
         self.onDismiss = onDismiss
-        super.init()
     }
 
     func present(from host: UIViewController) {
-        let controller = makePlayerViewController()
+        let controller = TVPlayerViewController(playback: playback, driver: driver) { [weak self] in
+            self?.finish()
+        }
 
         driver.attach(playback)
         playback.start()
@@ -129,141 +122,6 @@ final class PlaybackPresentation: NSObject {
         }
     }
 }
-
-#if os(tvOS)
-    extension PlaybackPresentation {
-        /// `TVPlayerViewController` shows a trickplay thumbnail while scrubbing.
-        fileprivate static let drawsScrubPreviews = true
-
-        private func makePlayerViewController() -> UIViewController {
-            TVPlayerViewController(playback: playback, driver: driver) { [weak self] in
-                self?.finish()
-            }
-        }
-    }
-#else
-    extension PlaybackPresentation: AVPlayerViewControllerDelegate, UIGestureRecognizerDelegate {
-        /// The system player draws its own scrubber, without trickplay.
-        fileprivate static let drawsScrubPreviews = false
-
-        private func makePlayerViewController() -> UIViewController {
-            playerViewController.player = driver.player
-            playerViewController.delegate = self
-            playerViewController.modalPresentationStyle = .fullScreen
-            playerViewController.allowsPictureInPicturePlayback = false
-            playerViewController.updatesNowPlayingInfoCenter = false
-            addOverlays()
-
-            return playerViewController
-        }
-
-        nonisolated func playerViewController(
-            _ playerViewController: AVPlayerViewController,
-            willEndFullScreenPresentationWithAnimationCoordinator coordinator: any UIViewControllerTransitionCoordinator
-        ) {
-            MainActor.assumeIsolated {
-                // A swipe-down can be cancelled half way.
-                _ = coordinator.animate(alongsideTransition: nil) { [weak self] context in
-                    guard !context.isCancelled else {
-                        return
-                    }
-
-                    MainActor.assumeIsolated {
-                        guard let self else {
-                            return
-                        }
-
-                        self.finish()
-                    }
-                }
-            }
-        }
-
-        private func addOverlays() {
-            // Loading and error states sit between the video and the
-            // controls, and never take touches.
-            let status = UIHostingController(rootView: PlayerStatusView(playback: playback))
-
-            status.view.backgroundColor = .clear
-            status.view.isUserInteractionEnabled = false
-            status.view.frame = playerViewController.contentOverlayView?.bounds ?? .zero
-            status.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            playerViewController.addChild(status)
-            playerViewController.contentOverlayView?.addSubview(status.view)
-            status.didMove(toParent: playerViewController)
-
-            // Skip and Up Next stay visible whatever the controls do, sized
-            // to their content so the rest of the screen keeps its gestures,
-            // and placed above the scrubber and its trailing buttons.
-            let trackButton = trackButton
-            let actions = UIHostingController(
-                rootView: PlayerActionsView(playback: playback, driver: driver) { [playback, driver] in
-                    if let source = playback.source, source.offersTrackChoice {
-                        TrackMenu(source: source, driver: driver)
-                            .opacity(trackButton.isVisible ? 1 : 0)
-                            .allowsHitTesting(trackButton.isVisible)
-                            .animation(.motionQuick, value: trackButton.isVisible)
-                    }
-                }
-            )
-
-            actions.sizingOptions = .intrinsicContentSize
-            actions.view.backgroundColor = .clear
-            actions.view.translatesAutoresizingMaskIntoConstraints = false
-            playerViewController.addChild(actions)
-            playerViewController.view.addSubview(actions.view)
-            NSLayoutConstraint.activate([
-                actions.view.trailingAnchor.constraint(equalTo: playerViewController.view.safeAreaLayoutGuide.trailingAnchor, constant: -20),
-                actions.view.bottomAnchor.constraint(equalTo: playerViewController.view.safeAreaLayoutGuide.bottomAnchor, constant: -132),
-            ])
-            actions.didMove(toParent: playerViewController)
-
-            // AVKit has no hook for custom controls on iOS and does not say
-            // when its own appear, so the track button follows the same cue:
-            // a tap shows it for a while.
-            let tap = UITapGestureRecognizer(target: self, action: #selector(playerTapped))
-
-            tap.cancelsTouchesInView = false
-            tap.delegate = self
-            playerViewController.view.addGestureRecognizer(tap)
-            trackButton.reveal()
-        }
-
-        @objc private func playerTapped() {
-            trackButton.reveal()
-        }
-
-        /// Watches taps without taking them from the player's own gestures.
-        nonisolated func gestureRecognizer(
-            _ gestureRecognizer: UIGestureRecognizer,
-            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
-        ) -> Bool {
-            true
-        }
-    }
-
-    /// Fades the track button out with the player's controls. It stays in the
-    /// view hierarchy when hidden, so an open menu does not close under the
-    /// user's finger.
-    @MainActor
-    @Observable
-    private final class TrackButtonVisibility {
-        private(set) var isVisible = false
-        @ObservationIgnored private var hideTask: Task<Void, Never>?
-
-        func reveal() {
-            isVisible = true
-            hideTask?.cancel()
-            hideTask = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(5))
-
-                if !Task.isCancelled {
-                    self?.isVisible = false
-                }
-            }
-        }
-    }
-#endif
 
 /// Loading and failure, centred over the video.
 struct PlayerStatusView: View {
@@ -402,13 +260,9 @@ struct UpNextCompactCard: View {
     let media: CurrentMedia
     let playback: PlaybackModel
 
-    // On tvOS the card is the label of a button with no system focus
-    // effect (`SelfFocusedButtonStyle`), so it lifts and rings itself.
-    #if os(tvOS)
-        @Environment(\.isFocused) private var isFocused
-    #else
-        private let isFocused = false
-    #endif
+    // The card is the label of a button with no system focus effect
+    // (`SelfFocusedButtonStyle`), so it lifts and rings itself.
+    @Environment(\.isFocused) private var isFocused
 
     var body: some View {
         MaxWidthLayout(maxWidth: Theme.upNextCompactMaxWidth) {
@@ -465,8 +319,8 @@ struct UpNextCompactCard: View {
     }
 }
 
-/// Sizes its content to fit, up to `maxWidth`. The iOS actions are measured
-/// at their ideal size, where `frame(maxWidth:)` would not stop a long title.
+/// Sizes its content to fit, up to `maxWidth`. Unlike `frame(maxWidth:)`, it
+/// also stops a long title in content measured at its ideal size.
 private struct MaxWidthLayout: Layout {
     let maxWidth: CGFloat
 
@@ -536,16 +390,12 @@ private struct CountdownRing<Content: View>: View {
 
 /// The buttons Meercast adds to the player, whatever its controls do: Try
 /// Again after a failure, Skip Intro or Recap, and Up Next (a compact card
-/// before the credits, the tile with Play Now and Watch Credits in them),
-/// then `accessory`. iOS draws them over the video as material capsules and
-/// adds the Audio and Subtitles menu as the accessory; tvOS uses the system
-/// focus styles and binds each button to `focus`.
-struct PlayerActionsView<Accessory: View>: View {
+/// before the credits, the tile with Play Now and Watch Credits in them), in
+/// the system focus styles and each bound to `focus`.
+struct PlayerActionsView: View {
     let playback: PlaybackModel
     let driver: PlayerDriver
-    var focus: FocusState<PlayerFocus?>.Binding?
-    /// Called in `body`, so what it reads is observed with the rest.
-    @ViewBuilder let accessory: () -> Accessory
+    let focus: FocusState<PlayerFocus?>.Binding
 
     @Environment(\.motion) private var motion
 
@@ -576,7 +426,7 @@ struct PlayerActionsView<Accessory: View>: View {
                                 .frame(maxWidth: .infinity)
                         }
                         .primaryActionStyle()
-                        .playerFocus(focus, .playNow)
+                        .focused(focus, equals: .playNow)
 
                         Button {
                             playback.watchCredits()
@@ -584,7 +434,7 @@ struct PlayerActionsView<Accessory: View>: View {
                             ActionLabel(title: "Watch Credits")
                         }
                         .secondaryActionStyle()
-                        .playerFocus(focus, .watchCredits)
+                        .focused(focus, equals: .watchCredits)
                     }
                     .padding(.top, 4)
                 }
@@ -595,19 +445,13 @@ struct PlayerActionsView<Accessory: View>: View {
                 } label: {
                     UpNextCompactCard(media: upNext, playback: playback)
                 }
-                #if os(tvOS)
-                    .buttonStyle(SelfFocusedButtonStyle())
-                #else
-                    .buttonStyle(.plain)
-                #endif
-                .playerFocus(focus, .upNext)
+                .buttonStyle(SelfFocusedButtonStyle())
+                .focused(focus, equals: .upNext)
                 .accessibilityLabel("Up Next: \(upNext.headline)")
                 .accessibilityValue(playback.upNextCountdown.map { Text("Starts in \($0) seconds") } ?? Text(verbatim: ""))
                 .accessibilityHint("Play Now")
                 .transition(.motionMove(edge: .trailing, motion))
             }
-
-            accessory()
         }
         .foregroundStyle(.white)
         .animation(.motionQuick, value: playback.skipPrompt)
@@ -615,36 +459,16 @@ struct PlayerActionsView<Accessory: View>: View {
         .animation(.motionQuick, value: playback.isInCredits)
     }
 
-    /// iOS has no focus, so these sit on the video as material capsules;
-    /// tvOS uses the system bordered style for its focus effect.
     private func overlayButton(_ label: ActionLabel, _ target: PlayerFocus, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            #if os(tvOS)
-                label
-            #else
-                label
-                    .font(.headline)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 12)
-                    .background(.ultraThinMaterial, in: .capsule)
-            #endif
+            label
         }
-        #if os(tvOS)
-            .secondaryActionStyle()
-        #else
-            .buttonStyle(.plain)
-        #endif
-        .playerFocus(focus, target)
+        .secondaryActionStyle()
+        .focused(focus, equals: target)
     }
 }
 
-extension PlayerActionsView where Accessory == EmptyView {
-    init(playback: PlaybackModel, driver: PlayerDriver, focus: FocusState<PlayerFocus?>.Binding?) {
-        self.init(playback: playback, driver: driver, focus: focus) { EmptyView() }
-    }
-}
-
-/// The player's focusable buttons, for `@FocusState` on tvOS.
+/// The player's focusable buttons, for `@FocusState`.
 enum PlayerFocus: Hashable {
     /// The transport bar, which stays focusable while hidden: Select plays,
     /// pauses or ends a scrub, left and right skip or scrub.
@@ -658,40 +482,9 @@ enum PlayerFocus: Hashable {
     case tracks
 }
 
-extension View {
-    /// Binds the view to `focus` when there is one (tvOS).
-    @ViewBuilder
-    fileprivate func playerFocus(_ focus: FocusState<PlayerFocus?>.Binding?, _ value: PlayerFocus) -> some View {
-        if let focus {
-            focused(focus, equals: value)
-        } else {
-            self
-        }
-    }
-}
-
-#if os(iOS)
-    private struct TrackMenu: View {
-        let source: PlaybackSource
-        let driver: PlayerDriver
-
-        var body: some View {
-            Menu {
-                TrackMenuSections(source: source, driver: driver)
-            } label: {
-                Image(systemName: "text.bubble")
-                    .font(.headline)
-                    .frame(width: 44, height: 44)
-                    .background(.ultraThinMaterial, in: .circle)
-                    .accessibilityLabel("Audio and Subtitles")
-            }
-        }
-    }
-#endif
-
-/// The Audio and Subtitles menu's content, shared by the iOS track button and
-/// the tvOS transport row: an Audio section when there is a choice, and
-/// Subtitles with Off, each with the current track checked.
+/// The Audio and Subtitles menu's content, in the transport row's menu: an
+/// Audio section when there is a choice, and Subtitles with Off, each with
+/// the current track checked.
 struct TrackMenuSections: View {
     let source: PlaybackSource
     let driver: PlayerDriver

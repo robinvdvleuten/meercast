@@ -80,8 +80,8 @@ public struct JellyfinAPI: Sendable {
         self.urlSession = urlSession
     }
 
-    /// "Meercast on Apple TV", "Meercast on iPhone" or "Meercast on iPad", so
-    /// the server's device list tells installs apart. The model, not the name
+    /// "Meercast on Apple TV", so the server's device list tells installs
+    /// apart from other clients. The model, not the name
     /// the user gave the device: that needs an entitlement. `UIDevice` is main
     /// actor isolated, so resolve this once and pass the string on. macOS only
     /// exists for tests and keeps the client name.

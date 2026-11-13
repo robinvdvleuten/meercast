@@ -53,13 +53,9 @@ public final class PlaybackModel {
     /// signing in again helps, which preview offers once playback is dismissed
     /// (`PreviewModel.playbackRequiresSignIn()`). Cleared by Try Again.
     public private(set) var requiresSignIn = false
-    /// Where the current source's scrub thumbnails are; `nil` while loading,
-    /// when the server has none (before Jellyfin 10.9, or not generated), and
-    /// always unless the screen asked for it (`loadsTrickplay`).
+    /// Where the current source's scrub thumbnails are; `nil` while loading
+    /// and when the server has none (before Jellyfin 10.9, or not generated).
     public private(set) var trickplay: TrickplayManifest?
-    /// The player screen draws scrub previews, so the manifest is worth a
-    /// request per source; screens that do not send none.
-    private let loadsTrickplay: Bool
     /// The user is picking a position the player has not seeked to yet
     /// (`scrubbingChanged`). The real position says nothing about what they
     /// want, so Up Next stops counting down and the credits do not advance.
@@ -115,10 +111,9 @@ public final class PlaybackModel {
 
     private var client: JellyfinClient { session.client }
 
-    public init(session: ActiveSession, media: CurrentMedia, loadsTrickplay: Bool = false) {
+    public init(session: ActiveSession, media: CurrentMedia) {
         self.session = session
         self.media = media
-        self.loadsTrickplay = loadsTrickplay
     }
 
     public func start() {
@@ -511,7 +506,7 @@ public final class PlaybackModel {
     /// Best-effort, once per media source: without a manifest scrubbing
     /// simply has no preview.
     private func loadTrickplayIfNeeded(for source: PlaybackSource) {
-        guard loadsTrickplay, let mediaSourceId = source.mediaSourceId, mediaSourceId != trickplayMediaSourceId else {
+        guard let mediaSourceId = source.mediaSourceId, mediaSourceId != trickplayMediaSourceId else {
             return
         }
 

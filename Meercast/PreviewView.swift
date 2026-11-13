@@ -14,11 +14,8 @@ struct PreviewView: View {
     @State private var preview: PreviewModel
     @State private var playingMedia: CurrentMedia?
     @State private var refreshTask: Task<Void, Never>?
-    @State private var heroScroll = ParallaxTracker()
     @FocusState private var focus: Focus?
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     init(sessions: SessionModel, session: ActiveSession) {
         self.sessions = sessions
@@ -27,16 +24,6 @@ struct PreviewView: View {
 
     private var current: CurrentMedia? {
         preview.session.currentMedia
-    }
-
-    /// Full-bleed artwork with a leading column (TV, iPad, phone landscape)
-    /// versus artwork on top with the details below (phone portrait).
-    private var isWide: Bool {
-        #if os(tvOS)
-            true
-        #else
-            horizontalSizeClass == .regular || verticalSizeClass == .compact
-        #endif
     }
 
     var body: some View {
@@ -67,103 +54,59 @@ struct PreviewView: View {
                     refreshTask?.cancel()
                 }
             }
-            // The wide layout does not trail its scroll; start the phone
-            // layout from rest after a rotation.
-            .onChange(of: isWide) {
-                heroScroll.reset()
-            }
             .playerPresentation(media: $playingMedia, session: preview.session) {
                 preview.playbackRequiresSignIn()
             }
     }
 
-    // MARK: Layouts
+    // MARK: Layout
 
-    /// The artwork's height below the status bar in the phone portrait
-    /// layout, where it sits above the details.
-    private func stackedArtworkHeight(in size: CGSize) -> CGFloat {
-        min(size.width * 1.15, size.height * 0.6)
-    }
-
-    /// The details over the artwork. Both layouts share one scroll view and
-    /// one `details`, so a rotation or a multitasking resize lays them out
-    /// again instead of recreating them (which would replay their entrance).
-    /// Wide (TV, iPad, phone landscape): a leading column at the bottom of
-    /// the screen. Phone portrait: below the artwork, overlapping its faded
-    /// bottom.
+    /// The details in a leading column at the bottom of the screen, over the
+    /// artwork. They scroll when they are taller than the screen.
     private var hero: some View {
         GeometryReader { geometry in
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    Color.clear
-                        .frame(height: isWide ? 0 : stackedArtworkHeight(in: geometry.size))
-
-                    details
-                        .frame(maxWidth: isWide ? Theme.heroColumnWidth : nil, alignment: .leading)
-                        .padding(.horizontal, isWide ? Theme.heroInset : 20)
-                        .padding(.bottom, isWide ? Theme.heroInset : 32)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        #if os(tvOS)
-                            // The buttons sit far left of the avatar; a full-width
-                            // focus section lets "down" from the avatar reach them.
-                            .focusSection()
-                        #endif
-                        .padding(.top, isWide ? Theme.headerHeight : -120)
-                }
-                .frame(maxWidth: .infinity, minHeight: isWide ? geometry.size.height : 0, alignment: .bottomLeading)
+                details
+                    .frame(maxWidth: Theme.heroColumnWidth, alignment: .leading)
+                    .padding(.horizontal, Theme.heroInset)
+                    .padding(.bottom, Theme.heroInset)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    // The buttons sit far left of the avatar; a full-width
+                    // focus section lets "down" from the avatar reach them.
+                    .focusSection()
+                    .padding(.top, Theme.headerHeight)
+                    .frame(maxWidth: .infinity, minHeight: geometry.size.height, alignment: .bottomLeading)
             }
             .scrollBounceBehavior(.basedOnSize)
-            .tracksParallax(heroScroll)
         }
     }
 
-    /// The backdrop behind the hero, one view for both layouts so a rotation
-    /// keeps its image and drift: full screen behind the wide layout, the top
-    /// of the screen on phone portrait, where it scrolls up with the details
-    /// a little slower than them (parallax).
+    /// The backdrop behind the hero, full screen and still.
     private var backdrop: some View {
-        GeometryReader { geometry in
-            artwork
-                .frame(height: isWide ? nil : stackedArtworkHeight(in: geometry.size) + geometry.safeAreaInsets.top)
-                .overlay { scrim }
-                .parallax(heroScroll, isActive: !isWide)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .ignoresSafeArea()
-        }
+        artwork
+            .overlay { scrim }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .ignoresSafeArea()
     }
 
-    @ViewBuilder
     private var scrim: some View {
-        if isWide {
-            ZStack {
-                LinearGradient(
-                    stops: [
-                        .init(color: Theme.background.opacity(0.95), location: 0),
-                        .init(color: Theme.background.opacity(0.75), location: 0.35),
-                        .init(color: .clear, location: 0.75),
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-
-                LinearGradient(
-                    stops: [
-                        .init(color: Theme.background.opacity(0.6), location: 0),
-                        .init(color: .clear, location: 0.25),
-                        .init(color: .clear, location: 0.6),
-                        .init(color: Theme.background.opacity(0.9), location: 1),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            }
-        } else {
+        ZStack {
             LinearGradient(
                 stops: [
-                    .init(color: Theme.background.opacity(0.55), location: 0),
+                    .init(color: Theme.background.opacity(0.95), location: 0),
+                    .init(color: Theme.background.opacity(0.75), location: 0.35),
+                    .init(color: .clear, location: 0.75),
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+
+            LinearGradient(
+                stops: [
+                    .init(color: Theme.background.opacity(0.6), location: 0),
                     .init(color: .clear, location: 0.25),
-                    .init(color: .clear, location: 0.45),
-                    .init(color: Theme.background, location: 1),
+                    .init(color: .clear, location: 0.6),
+                    .init(color: Theme.background.opacity(0.9), location: 1),
                 ],
                 startPoint: .top,
                 endPoint: .bottom
@@ -205,13 +148,11 @@ struct PreviewView: View {
 
             accountMenu
         }
-        .padding(.horizontal, isWide ? Theme.heroInset : 20)
+        .padding(.horizontal, Theme.heroInset)
         .padding(.top, 8)
-        #if os(tvOS)
-            // The avatar sits far right of the buttons; a full-width focus
-            // section lets "up" from any button reach it.
-            .focusSection()
-        #endif
+        // The avatar sits far right of the buttons; a full-width focus
+        // section lets "up" from any button reach it.
+        .focusSection()
     }
 
     private var accountMenu: some View {
@@ -287,7 +228,7 @@ struct PreviewView: View {
                     Text(overview)
                         .font(Theme.bodyFont)
                         .foregroundStyle(.white.opacity(0.75))
-                        .lineLimit(isWide ? 3 : 4)
+                        .lineLimit(3)
                         .frame(maxWidth: Theme.overviewWidth, alignment: .leading)
                 }
                 .entrance(index: 2)
@@ -443,7 +384,6 @@ struct PreviewView: View {
                 ActionLabel(title: current.resumePositionSeconds > 0 ? "Resume" : "Play", systemImage: "play.fill")
                     .contentTransition(.interpolate)
                     .symbolEffect(.bounce, value: current.itemId)
-                    .frame(maxWidth: isWide ? nil : .infinity)
                     .padding(.horizontal, 12)
             }
             .primaryActionStyle()
