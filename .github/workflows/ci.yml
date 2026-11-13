@@ -73,6 +73,14 @@ jobs:
           -scheme Meercast
           -destination "generic/platform=${{ matrix.platform }} Simulator"
           CODE_SIGNING_ALLOWED=NO
+      # Optimized, for what only fails to compile or link with optimization on.
+      - run: >-
+          xcodebuild build
+          -project Meercast.xcodeproj
+          -scheme Meercast
+          -configuration Release
+          -destination "generic/platform=${{ matrix.platform }} Simulator"
+          CODE_SIGNING_ALLOWED=NO
       # Unsigned, as testflight.yml archives it: catches what only an archive
       # build exposes before a release run does.
       - run: >-
@@ -82,6 +90,8 @@ jobs:
           -destination "generic/platform=${{ matrix.platform }}"
           -archivePath "$RUNNER_TEMP/Meercast.xcarchive"
           CODE_SIGNING_ALLOWED=NO
+      # A framework the linker left out builds cleanly and crashes at runtime.
+      - run: scripts/check-linked-frameworks.sh "$RUNNER_TEMP/Meercast.xcarchive/Products/Applications/Meercast.app/Meercast"
 
   commits:
     if: github.event_name == 'pull_request'

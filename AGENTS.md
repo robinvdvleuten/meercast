@@ -20,7 +20,8 @@ CI (`.github/workflows/ci.yml`) runs these; do not restate them as prose elsewhe
 - Workflows: `actionlint` and `zizmor .` (both pinned in `mise.toml`), and `gh actions-lock --verify` against `.github/workflows/actions.lock`. Workflows reference actions by version tag; after changing a `uses:` line run `gh actions-lock` to repin the lockfile.
 - Commit messages: every commit in a pull request goes through `.githooks/commit-msg`, which runs Vale (rules in `.vale.ini` and `.vale/styles/Meercast/`).
 - String catalogs: `python3 scripts/check-localization-keys.py` fails when a localized literal is missing from its catalog or a catalog key is unused.
-- Build: XcodeGen project (installed through `jdx/mise-action`, so CI uses the version pinned in `mise.toml`), then `xcodebuild build` for the iOS and tvOS simulators and an unsigned `xcodebuild archive` for each platform (as `testflight.yml` does). Swift 6 language mode makes data races compile errors.
+- Build: XcodeGen project (installed through `jdx/mise-action`, so CI uses the version pinned in `mise.toml`), then `xcodebuild build` for the iOS and tvOS simulators in Debug and Release, and an unsigned `xcodebuild archive` for each platform (as `testflight.yml` does). Swift 6 language mode makes data races compile errors.
+- Linked frameworks: `scripts/check-linked-frameworks.sh <app binary>` fails when the archived binary does not link a framework the code needs at runtime (AVKit). Add a framework there when code uses it only through Objective-C categories, and link it by name in `project.yml`.
 
 ## Contracts
 
