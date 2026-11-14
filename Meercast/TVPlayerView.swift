@@ -424,35 +424,50 @@ struct TVPlayerControls: View {
         }
     }
 
+    private var transportButton: some View {
+        // Hidden inside its label: the focus engine never moves focus to a
+        // view at opacity 0, so a hidden button could keep focus but not
+        // take it back after another button went away.
+        Button(action: selectPressed) {
+            TransportBar(
+                trickplay: playback.trickplay,
+                driver: driver,
+                controls: controls,
+                trickplaySheets: trickplaySheets
+            )
+            .opacity(barVisible ? 1 : 0)
+        }
+        .buttonStyle(SelfFocusedButtonStyle())
+        .focused($focus, equals: .transport)
+        .accessibilityLabel("Playback position")
+        .accessibilityValue(accessibilityPosition)
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: skip(forward: true)
+            case .decrement: skip(forward: false)
+            @unknown default: break
+            }
+        }
+    }
+
     var body: some View {
         VStack(alignment: .trailing, spacing: Theme.transportSpacing * 2) {
             Spacer(minLength: 0)
 
-            PlayerActionsView(playback: playback, driver: driver, focus: $focus)
+            VStack(spacing: Theme.transportSpacing) {
+                // The buttons share the title's row, so they sit just
+                // above the track, with or without the bar.
+                HStack(alignment: .bottom, spacing: Theme.transportSpacing) {
+                    TransportTitle(media: playback.media)
+                        .opacity(barVisible ? 1 : 0)
 
-            // Hidden inside its label: the focus engine never moves focus
-            // to a view at opacity 0, so a hidden button could keep focus
-            // but not take it back after another button went away.
-            Button(action: selectPressed) {
-                TransportBar(
-                    media: playback.media,
-                    trickplay: playback.trickplay,
-                    driver: driver,
-                    controls: controls,
-                    trickplaySheets: trickplaySheets
-                )
-                .opacity(barVisible ? 1 : 0)
-            }
-            .buttonStyle(SelfFocusedButtonStyle())
-            .focused($focus, equals: .transport)
-            .accessibilityLabel("Playback position")
-            .accessibilityValue(accessibilityPosition)
-            .accessibilityAdjustableAction { direction in
-                switch direction {
-                case .increment: skip(forward: true)
-                case .decrement: skip(forward: false)
-                @unknown default: break
+                    Spacer(minLength: 0)
+
+                    PlayerActionsView(playback: playback, driver: driver, focus: $focus)
+                        .layoutPriority(1)
                 }
+
+                transportButton
             }
 
             if showsTrackMenu, let source = playback.source {
@@ -629,14 +644,47 @@ struct TVPlayerControls: View {
     }
 }
 
-/// The item's title art or name, its episode line, and a progress bar
-/// between the elapsed and remaining time, at the pending position while
-/// scrubbing, with the preview thumbnail above it when there is trickplay.
-/// The glyph is what Select does: pause while playing, play while paused.
+/// The item's title art or name over its episode line, above the bar's
+/// leading end.
+private struct TransportTitle: View {
+    let media: CurrentMedia
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.transportSpacing) {
+            if let logoURL = media.logoURL {
+                ArtworkImage(url: logoURL, contentMode: .fit) {
+                    headline
+                }
+                .frame(maxWidth: Theme.transportLogoMaxWidth, alignment: .bottomLeading)
+                .frame(height: Theme.transportLogoHeight, alignment: .bottomLeading)
+                .accessibilityLabel(media.headline)
+            } else {
+                headline
+            }
+
+            if let episodeLine = media.episodeLine {
+                Text(episodeLine)
+                    .font(Theme.episodeFont)
+                    .lineLimit(1)
+            }
+        }
+        .foregroundStyle(.white)
+    }
+
+    private var headline: some View {
+        Text(media.headline)
+            .font(.title2.bold())
+            .lineLimit(1)
+    }
+}
+
+/// A progress bar between the elapsed and remaining time, at the pending
+/// position while scrubbing, with the preview thumbnail above it when there
+/// is trickplay. The glyph is what Select does: pause while playing, play
+/// while paused.
 private struct TransportBar: View {
     nonisolated private static let space = "transportBar"
 
-    let media: CurrentMedia
     let trickplay: TrickplayManifest?
     let driver: PlayerDriver
     let controls: PlayerControlsModel
@@ -652,35 +700,25 @@ private struct TransportBar: View {
         let position = controls.scrubPosition ?? driver.currentTime
         let format = TimeFormat(duration: driver.duration)
 
-        VStack(alignment: .leading, spacing: Theme.transportSpacing) {
-            title
+        HStack(spacing: Theme.transportSpacing) {
+            Image(systemName: glyph)
+                .font(.title3)
+                .frame(width: 44)
 
-            if let episodeLine = media.episodeLine {
-                Text(episodeLine)
-                    .font(Theme.episodeFont)
-                    .lineLimit(1)
-            }
+            Text(format.string(position))
 
-            HStack(spacing: Theme.transportSpacing) {
-                Image(systemName: glyph)
-                    .font(.title3)
-                    .frame(width: 44)
-
-                Text(format.string(position))
-
-                track(position: position)
-                    .onGeometryChange(for: CGRect.self) { geometry in
-                        geometry.frame(in: .named(Self.space))
-                    } action: { frame in
-                        trackFrame = frame
-                    }
-
-                if let duration = driver.duration {
-                    Text("-\(format.string(max(0, duration - position)))")
+            track(position: position)
+                .onGeometryChange(for: CGRect.self) { geometry in
+                    geometry.frame(in: .named(Self.space))
+                } action: { frame in
+                    trackFrame = frame
                 }
+
+            if let duration = driver.duration {
+                Text("-\(format.string(max(0, duration - position)))")
             }
-            .font(.callout.monospacedDigit())
         }
+        .font(.callout.monospacedDigit())
         .foregroundStyle(.white)
         .frame(maxWidth: .infinity, alignment: .leading)
         .coordinateSpace(.named(Self.space))
@@ -728,26 +766,6 @@ private struct TransportBar: View {
         } else {
             driver.isPlaying ? "pause.fill" : "play.fill"
         }
-    }
-
-    @ViewBuilder
-    private var title: some View {
-        if let logoURL = media.logoURL {
-            ArtworkImage(url: logoURL, contentMode: .fit) {
-                headline
-            }
-            .frame(maxWidth: Theme.transportLogoMaxWidth, alignment: .bottomLeading)
-            .frame(height: Theme.transportLogoHeight, alignment: .bottomLeading)
-            .accessibilityLabel(media.headline)
-        } else {
-            headline
-        }
-    }
-
-    private var headline: some View {
-        Text(media.headline)
-            .font(.title2.bold())
-            .lineLimit(1)
     }
 
     /// White while focused, so the bar reads as the remote's target; the
