@@ -125,7 +125,6 @@ struct PreviewView: View {
                         .shimmer(isActive: true)
                 } else {
                     BackdropImage(url: current?.backdropURL)
-                        .kenBurns()
                 }
             }
             .clipped()

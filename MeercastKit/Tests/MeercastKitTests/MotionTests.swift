@@ -24,8 +24,8 @@ struct MotionTests {
     }
 
     @Test func dropsMovementWithReduceMotion() {
-        #expect(full.drifts && full.shimmers && full.matchesGeometry && full.animatesLayout && full.playsLaunchIdent)
-        #expect(!reduced.drifts && !reduced.shimmers && !reduced.matchesGeometry && !reduced.animatesLayout && !reduced.playsLaunchIdent)
+        #expect(full.shimmers && full.matchesGeometry && full.animatesLayout && full.playsLaunchIdent)
+        #expect(!reduced.shimmers && !reduced.matchesGeometry && !reduced.animatesLayout && !reduced.playsLaunchIdent)
         #expect(reduced.focusScale == 1 && full.focusScale > 1)
     }
 }

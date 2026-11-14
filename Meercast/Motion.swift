@@ -59,34 +59,6 @@ extension AnyTransition {
 
 // MARK: Backdrop
 
-extension View {
-    /// A slow Ken Burns drift: zooms in towards the upper right over
-    /// `Motion.driftDuration` and back, for as long as the view is in the
-    /// hierarchy. Nothing moves with Reduce Motion.
-    ///
-    /// The drift is never stopped and restarted, because changing the phases
-    /// mid-drift can snap the zoom where the user sees it (Control Center,
-    /// the app switcher, an alert, the player's presentation sliding over).
-    /// It costs nothing while hidden: a backgrounded app does not render, and
-    /// a full-screen presentation such as the player removes the presenting
-    /// screen's views from the window until it is dismissed.
-    func kenBurns() -> some View {
-        modifier(KenBurns())
-    }
-}
-
-private struct KenBurns: ViewModifier {
-    @Environment(\.motion) private var motion
-
-    func body(content: Content) -> some View {
-        content.phaseAnimator(motion.drifts ? [false, true] : [false]) { content, drifted in
-            content.scaleEffect(drifted ? Motion.driftScale : 1, anchor: UnitPoint(x: Motion.driftAnchorX, y: Motion.driftAnchorY))
-        } animation: { _ in
-            .easeInOut(duration: Motion.driftDuration)
-        }
-    }
-}
-
 /// A full-bleed backdrop that dissolves into the next one. The last backdrop
 /// that finished fading in stays underneath until a newer one has loaded and
 /// faded in over it; which ones are kept is `BackdropLayers`.

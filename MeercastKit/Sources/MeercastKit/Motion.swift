@@ -33,14 +33,6 @@ public enum Motion {
     /// A focused profile tile, where the system draws no effect.
     public static let focusScale: Double = 1.1
 
-    /// One leg of the hero backdrop's Ken Burns drift, its zoom, and the
-    /// point it zooms towards (unit coordinates), which makes the zoom pan
-    /// slightly up and to the right, away from the details column.
-    public static let driftDuration: Double = 24
-    public static let driftScale: Double = 1.06
-    public static let driftAnchorX: Double = 0.7
-    public static let driftAnchorY: Double = 0.35
-
     /// One sweep of the loading shimmer, and the opacity of its highlight.
     public static let shimmerDuration: Double = 1.4
     public static let shimmerHighlight: Double = 0.08
@@ -54,8 +46,7 @@ public enum Motion {
     public static let identOverrun: Double = 0.5
 }
 
-/// Which motion a screen may use. With Reduce Motion on, movement (drift,
-/// stagger, rise, shimmer, focus lift and geometry matching) is dropped
+/// Which motion a screen may use. With Reduce Motion on, movement (stagger, rise, shimmer, focus lift and geometry matching) is dropped
 /// and only fades remain.
 public struct MotionPolicy: Equatable, Sendable {
     public var reduceMotion: Bool
@@ -63,9 +54,6 @@ public struct MotionPolicy: Equatable, Sendable {
     public init(reduceMotion: Bool) {
         self.reduceMotion = reduceMotion
     }
-
-    /// The backdrop's slow zoom and pan.
-    public var drifts: Bool { !reduceMotion }
 
     /// The loading highlight sweeping across placeholders.
     public var shimmers: Bool { !reduceMotion }
