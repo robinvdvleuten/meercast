@@ -21,8 +21,9 @@ jobs:
           install_args: xcodegen
       - run: xcodegen generate
       # App Store Connect rejects a build number it has seen. The run number
-      # rises by itself; 3 was the last build uploaded by hand.
-      - run: echo "BUILD_NUMBER=$((GITHUB_RUN_NUMBER + 3))" >> "$GITHUB_ENV"
+      # rises by itself; the offset covers the builds uploaded by hand (1 to
+      # 3, and 6), so raise it by one for every further one.
+      - run: echo "BUILD_NUMBER=$((GITHUB_RUN_NUMBER + 4))" >> "$GITHUB_ENV"
       # Unsigned: signing an archive needs a development profile, which the
       # team cannot get for tvOS without a registered Apple TV. The export
       # signs it for distribution.
