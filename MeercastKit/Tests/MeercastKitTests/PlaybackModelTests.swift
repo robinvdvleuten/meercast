@@ -981,6 +981,48 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         #expect(model.session.queue.lastActiveItemId == nil)
     }
 
+    @Test func anOutroWithMoreOfTheItemAfterItIsSkippedNotAdvancedFrom() async throws {
+        mock.on(
+            "GET", "/MediaSegments/current",
+            json: items([
+                ["Type": "Outro", "StartTicks": 500_000_000, "EndTicks": 600_000_000],
+                ["Type": "Outro", "StartTicks": 900_000_000, "EndTicks": 1_000_000_000],
+            ])
+        )
+
+        let model = try start()
+
+        await eventually { model.source != nil && model.nextMedia != nil }
+        try await Task.sleep(for: .milliseconds(30))
+
+        model.playerTick(position: 55, duration: 100)
+        #expect(model.skipPrompt == PlaybackModel.SkipPrompt(title: "Skip Credits", targetSeconds: 60))
+        #expect(model.isInCredits == false)
+        #expect(model.upNext == nil)
+
+        model.playerTick(position: 65, duration: 100)
+        #expect(model.skipPrompt == nil)
+        #expect(model.media.itemId == "current")
+
+        model.playerTick(position: 91, duration: 100)
+        #expect(model.isInCredits)
+        #expect(model.skipPrompt == nil)
+        #expect(model.upNextCountdown == 9)
+    }
+
+    @Test func withoutAnOutroAtTheEndUpNextIsTheFinalSeconds() async throws {
+        mock.on("GET", "/MediaSegments/current", json: items([["Type": "Outro", "StartTicks": 500_000_000, "EndTicks": 600_000_000]]))
+
+        let model = try start()
+
+        await eventually { model.source != nil && model.nextMedia != nil }
+        try await Task.sleep(for: .milliseconds(30))
+
+        model.playerTick(position: 80, duration: 100)
+        #expect(model.isInCredits == false)
+        #expect(model.upNextCountdown == 20)
+    }
+
     @Test func aPendingScrubStopsTheCreditsCountdown() async throws {
         routeSegments()
 

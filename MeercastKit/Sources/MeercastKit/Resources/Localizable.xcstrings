@@ -15,6 +15,7 @@
     "Quick Connect is not enabled on this server." : {},
     "Quick Connect timed out. Start a new code and try again." : {},
     "Quick Connect was authorized as %@, not %@." : {},
+    "Skip Credits" : {},
     "Skip Intro" : {},
     "Skip Recap" : {},
     "The Jellyfin server URL must start with http:// or https://." : {},

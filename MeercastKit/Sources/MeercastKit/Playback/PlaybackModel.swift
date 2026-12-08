@@ -30,6 +30,9 @@ public final class PlaybackModel {
     static let upNextRemainingSeconds = 30.0
     /// How long Up Next counts down into the credits before advancing.
     static let creditsCountdownSeconds = 10.0
+    /// An outro ending within this much of the item's end is its credits.
+    /// Detected ends land within 5 s of the end or at least 15 s before it.
+    static let creditsEndToleranceSeconds = 10.0
     /// This much playback proves a source's format works, so its failure is
     /// treated as a lost connection, not an unplayable file.
     static let provenPlaybackSeconds = 10.0
@@ -40,8 +43,8 @@ public final class PlaybackModel {
     /// The ranked item after `media`; shared by Up Next and natural-end
     /// autoplay.
     public private(set) var nextMedia: CurrentMedia?
-    /// The Up Next window: the credits when the item has an outro segment,
-    /// otherwise its final 30 seconds.
+    /// The Up Next window: the credits when an outro segment runs to the
+    /// item's end, otherwise its final 30 seconds.
     public private(set) var isNearEnd = false
     /// The Up Next window opened because the credits started.
     public private(set) var isInCredits = false
@@ -194,16 +197,26 @@ public final class PlaybackModel {
         }
 
         let remaining = duration.flatMap { $0.isFinite && $0 > 0 ? max(0, $0 - position) : nil }
-        let creditsStart = segments.first { $0.kind == .outro }?.startSeconds
+        // Credits are an outro that runs to the end. An outro with more of
+        // the item after it is skipped like an intro, never advanced from.
+        let credits = duration.flatMap { duration in
+            segments.first { $0.kind == .outro && $0.endSeconds >= duration - Self.creditsEndToleranceSeconds }
+        }
+        let creditsStart = credits?.startSeconds
         let isInCredits = creditsStart.map { position >= $0 } ?? false
         let isNearEnd = creditsStart == nil ? (remaining.map { $0 > 0 && $0 <= Self.upNextRemainingSeconds } ?? false) : isInCredits
         let skipPrompt =
             segments
-            .first { $0.kind != .outro && position >= $0.startSeconds && position < $0.endSeconds - 1 }
+            .first { $0 != credits && position >= $0.startSeconds && position < $0.endSeconds - 1 }
             .map {
-                SkipPrompt(
-                    title: $0.kind == .intro ? String(localized: "Skip Intro", bundle: .module) : String(localized: "Skip Recap", bundle: .module),
-                    targetSeconds: $0.endSeconds)
+                let title =
+                    switch $0.kind {
+                    case .intro: String(localized: "Skip Intro", bundle: .module)
+                    case .recap: String(localized: "Skip Recap", bundle: .module)
+                    case .outro: String(localized: "Skip Credits", bundle: .module)
+                    }
+
+                return SkipPrompt(title: title, targetSeconds: $0.endSeconds)
             }
 
         setIfChanged(\.isNearEnd, isNearEnd)

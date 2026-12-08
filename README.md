@@ -28,7 +28,7 @@ It is a native Swift app (SwiftUI, AVKit, Swift 6 strict concurrency) with no th
 - **Always something on.** No library, no menus: one programme at a time. Something you were in the middle of comes first, then the next episode of a show you're following, then a line-up that favours variety: shows that haven't aired recently and things you've never seen.
 - **Keeps playing.** When a programme ends, the next one starts. During the credits an Up Next countdown moves you along, or choose Watch Credits to stay.
 - **Series air in order.** Episodes play in season and episode order. Series that share an extra tag (for example a franchise) air as one run before the channel moves on.
-- **Skip Intro and Recap** using Jellyfin media segments (Jellyfin 10.10+).
+- **Skip Intro, Recap and Credits** using Jellyfin media segments (Jellyfin 10.10+).
 - **Native playback.** `AVPlayer` with its own Siri Remote controls, preferring direct play and falling back to HLS transcoding.
 - **Quick Connect sign-in** with multiple saved profiles per device and servers found on the local network.
 - **Built for the Siri Remote**, and respects Reduce Motion.
