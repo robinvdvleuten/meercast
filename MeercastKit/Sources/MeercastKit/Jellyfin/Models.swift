@@ -261,10 +261,14 @@ struct PlaybackInfoResponse: Decodable, Sendable {
     }
 }
 
-// Request bodies. Keys are PascalCased by `JellyfinAPI`'s encoder.
+// Request bodies with explicit PascalCase keys matching the Jellyfin OpenAPI schema.
 
 struct QuickConnectDto: Encodable {
     var secret: String
+
+    enum CodingKeys: String, CodingKey {
+        case secret = "Secret"
+    }
 }
 
 struct DeviceProfile: Encodable, Sendable {
@@ -274,11 +278,24 @@ struct DeviceProfile: Encodable, Sendable {
             var isRequired = true
             var property: String
             var value: String
+
+            enum CodingKeys: String, CodingKey {
+                case condition = "Condition"
+                case isRequired = "IsRequired"
+                case property = "Property"
+                case value = "Value"
+            }
         }
 
         var codec: String
         var conditions: [Condition]
         var type = "Video"
+
+        enum CodingKeys: String, CodingKey {
+            case codec = "Codec"
+            case conditions = "Conditions"
+            case type = "Type"
+        }
     }
 
     struct DirectPlayProfile: Encodable, Sendable {
@@ -286,11 +303,23 @@ struct DeviceProfile: Encodable, Sendable {
         var container: String
         var type: String
         var videoCodec: String
+
+        enum CodingKeys: String, CodingKey {
+            case audioCodec = "AudioCodec"
+            case container = "Container"
+            case type = "Type"
+            case videoCodec = "VideoCodec"
+        }
     }
 
     struct SubtitleProfile: Encodable, Sendable {
         var format: String
         var method: String
+
+        enum CodingKeys: String, CodingKey {
+            case format = "Format"
+            case method = "Method"
+        }
     }
 
     struct TranscodingProfile: Encodable, Sendable {
@@ -301,6 +330,16 @@ struct DeviceProfile: Encodable, Sendable {
         var `protocol`: String
         var type: String
         var videoCodec: String
+
+        enum CodingKeys: String, CodingKey {
+            case audioCodec = "AudioCodec"
+            case container = "Container"
+            case context = "Context"
+            case enableSubtitlesInManifest = "EnableSubtitlesInManifest"
+            case `protocol` = "Protocol"
+            case type = "Type"
+            case videoCodec = "VideoCodec"
+        }
     }
 
     var codecProfiles: [CodecProfile]
@@ -310,6 +349,16 @@ struct DeviceProfile: Encodable, Sendable {
     var name: String
     var subtitleProfiles: [SubtitleProfile]
     var transcodingProfiles: [TranscodingProfile]
+
+    enum CodingKeys: String, CodingKey {
+        case codecProfiles = "CodecProfiles"
+        case directPlayProfiles = "DirectPlayProfiles"
+        case maxStaticBitrate = "MaxStaticBitrate"
+        case maxStreamingBitrate = "MaxStreamingBitrate"
+        case name = "Name"
+        case subtitleProfiles = "SubtitleProfiles"
+        case transcodingProfiles = "TranscodingProfiles"
+    }
 }
 
 struct PlaybackInfoDto: Encodable {
@@ -324,6 +373,20 @@ struct PlaybackInfoDto: Encodable {
     var mediaSourceId: String?
     var subtitleStreamIndex: Int?
     var userId: String
+
+    enum CodingKeys: String, CodingKey {
+        case allowAudioStreamCopy = "AllowAudioStreamCopy"
+        case allowVideoStreamCopy = "AllowVideoStreamCopy"
+        case audioStreamIndex = "AudioStreamIndex"
+        case deviceProfile = "DeviceProfile"
+        case enableDirectPlay = "EnableDirectPlay"
+        case enableDirectStream = "EnableDirectStream"
+        case enableTranscoding = "EnableTranscoding"
+        case maxStreamingBitrate = "MaxStreamingBitrate"
+        case mediaSourceId = "MediaSourceId"
+        case subtitleStreamIndex = "SubtitleStreamIndex"
+        case userId = "UserId"
+    }
 }
 
 /// Shared shape of the playstate start/progress/stop bodies; fields a
@@ -339,4 +402,17 @@ struct PlaystateInfo: Encodable {
     var playSessionId: String?
     var positionTicks: Int64
     var subtitleStreamIndex: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case audioStreamIndex = "AudioStreamIndex"
+        case canSeek = "CanSeek"
+        case failed = "Failed"
+        case isPaused = "IsPaused"
+        case itemId = "ItemId"
+        case mediaSourceId = "MediaSourceId"
+        case playMethod = "PlayMethod"
+        case playSessionId = "PlaySessionId"
+        case positionTicks = "PositionTicks"
+        case subtitleStreamIndex = "SubtitleStreamIndex"
+    }
 }

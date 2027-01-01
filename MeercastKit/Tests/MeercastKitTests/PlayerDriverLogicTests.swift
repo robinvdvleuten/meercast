@@ -10,28 +10,29 @@ struct PlayerDriverLogicTests {
 
     @Test func prefersTheExactTitleOverAnEarlierLanguageMatch() {
         let candidates = [
-            SubtitleOptionCandidate(title: "English", languageTag: "eng"),
-            SubtitleOptionCandidate(title: "English - SDH", languageTag: "eng"),
+            MediaOptionCandidate(title: "English", languageTag: "eng"),
+            MediaOptionCandidate(title: "English - SDH", languageTag: "eng"),
         ]
 
-        #expect(subtitleOptionIndex(for: track(title: "English - SDH", language: "eng"), in: candidates) == 1)
+        #expect(mediaOptionIndex(for: track(title: "English - SDH", language: "eng"), in: candidates) == 1)
     }
 
-    @Test func fallsBackToTheFirstMatchingLanguage() {
+    @Test func fallsBackToTheFirstMatchingLanguageIncludingIsoCodeVariants() {
         let candidates = [
-            SubtitleOptionCandidate(title: "Deutsch", languageTag: "deu"),
-            SubtitleOptionCandidate(title: "English", languageTag: "eng"),
-            SubtitleOptionCandidate(title: "English - SDH", languageTag: "eng"),
+            MediaOptionCandidate(title: "Deutsch", languageTag: "de"),
+            MediaOptionCandidate(title: "English", languageTag: "en-US"),
+            MediaOptionCandidate(title: "English - SDH", languageTag: "en"),
         ]
 
-        #expect(subtitleOptionIndex(for: track(title: "English (Forced)", language: "eng"), in: candidates) == 1)
+        #expect(mediaOptionIndex(for: track(title: "English (Forced)", language: "eng"), in: candidates) == 1)
+        #expect(mediaOptionIndex(for: track(title: nil, language: "deu"), in: candidates) == 0)
     }
 
     @Test func choosesNothingWhenNeitherTitleNorLanguageMatches() {
-        let candidates = [SubtitleOptionCandidate(title: "Deutsch", languageTag: "deu")]
+        let candidates = [MediaOptionCandidate(title: "Deutsch", languageTag: "deu")]
 
-        #expect(subtitleOptionIndex(for: track(title: "English", language: "eng"), in: candidates) == nil)
-        #expect(subtitleOptionIndex(for: track(title: "English", language: "eng"), in: []) == nil)
+        #expect(mediaOptionIndex(for: track(title: "English", language: "eng"), in: candidates) == nil)
+        #expect(mediaOptionIndex(for: track(title: "English", language: "eng"), in: []) == nil)
     }
 
     @Test func forwardsNothingUntilTheItemIsToldToPlay() {

@@ -45,6 +45,9 @@ public final class ServerSetupModel {
     @ObservationIgnored private let pollInterval: Duration
     @ObservationIgnored private let pollTimeout: Duration
     @ObservationIgnored private let discover: @Sendable () async -> DiscoveryResult
+    @ObservationIgnored private let now: @Sendable () -> Date
+    @ObservationIgnored private let monotonicNow: @Sendable () -> ContinuousClock.Instant
+    @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var hasReconnectedSavedServer = false
 
@@ -52,12 +55,18 @@ public final class ServerSetupModel {
         sessions: SessionModel,
         pollInterval: Duration = .seconds(2),
         pollTimeout: Duration = .seconds(5 * 60),
-        discover: @escaping @Sendable () async -> DiscoveryResult = { await ServerDiscovery.discover() }
+        discover: @escaping @Sendable () async -> DiscoveryResult = { await ServerDiscovery.discover() },
+        now: @escaping @Sendable () -> Date = Date.init,
+        monotonicNow: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.sessions = sessions
         self.pollInterval = pollInterval
         self.pollTimeout = pollTimeout
         self.discover = discover
+        self.now = now
+        self.monotonicNow = monotonicNow
+        self.sleep = sleep
     }
 
     /// Looks for Jellyfin servers on the local network. The previous results
@@ -160,7 +169,7 @@ public final class ServerSetupModel {
             let quickConnect = try await connectedServer.api.startQuickConnect()
 
             self.quickConnect = quickConnect
-            quickConnectExpiresAt = .now + pollTimeout / .seconds(1)
+            quickConnectExpiresAt = now().addingTimeInterval(pollTimeout / .seconds(1))
             status = .quickConnectPending
             Log.info("quick_connect.started", ["userId": user.id])
             pollTask = Task { [weak self] in
@@ -217,16 +226,16 @@ public final class ServerSetupModel {
     /// One cancellable loop: cancellation (cancel, unmount, failure) ends it
     /// at the next sleep or after any await.
     private func pollQuickConnect(_ server: ConnectedServer, secret: String, expectedUser: PublicUser) async {
-        let deadline = ContinuousClock.now + pollTimeout
+        let deadline = monotonicNow() + pollTimeout
 
         while !Task.isCancelled {
             do {
-                try await Task.sleep(for: pollInterval)
+                try await sleep(pollInterval)
             } catch {
                 return
             }
 
-            if ContinuousClock.now >= deadline {
+            if monotonicNow() >= deadline {
                 Log.warn("quick_connect.timeout", ["userId": expectedUser.id])
                 fail(String(localized: "Quick Connect timed out. Start a new code and try again.", bundle: .module))
                 return

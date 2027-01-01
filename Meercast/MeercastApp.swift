@@ -11,9 +11,6 @@ struct MeercastApp: App {
     @State private var ident: LaunchIdent
 
     init() {
-        // AsyncImage and Jellyfin calls share `URLSession.shared`; install the
-        // larger artwork cache before anything creates that session.
-        URLCache.shared = URLCache(memoryCapacity: 64 * 1024 * 1024, diskCapacity: 512 * 1024 * 1024)
         _sessions = State(initialValue: SessionModel())
         _ident = State(initialValue: .current(.cold))
         AppAudioSession.configureForPlayback()

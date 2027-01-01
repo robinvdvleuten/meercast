@@ -1,17 +1,32 @@
 import AVFoundation
 import AVKit
-import ImageIO
 import MeercastKit
 import SwiftUI
 import UIKit
+
+/// Hosts `TVPlayerViewController` inside SwiftUI's `.fullScreenCover`.
+struct TVPlayerContainer: UIViewControllerRepresentable {
+    let playback: PlaybackModel
+    let driver: PlayerDriver
+    let onClose: () -> Void
+
+    func makeUIViewController(context: Context) -> TVPlayerViewController {
+        TVPlayerViewController(playback: playback, driver: driver, onClose: onClose)
+    }
+
+    func updateUIViewController(_ controller: TVPlayerViewController, context: Context) {}
+
+    static func dismantleUIViewController(_ controller: TVPlayerViewController, coordinator: ()) {
+        controller.teardown()
+    }
+}
 
 /// The Apple TV player: the driver's `AVPlayer` in an `AVPlayerLayer`, with
 /// Meercast's own focusable controls over it. `AVPlayerViewController`
 /// cannot host focusable views over the video, which the Up Next card is.
 /// It also does here what the system player did on its own: pausing when
 /// the app leaves the foreground, and asking the TV to match the video's
-/// frame rate and dynamic range. `onDismissed` runs once it is gone,
-/// whatever dismissed it.
+/// frame rate and dynamic range.
 ///
 /// Scrub input SwiftUI has no hook for is recognized here: a swipe on the
 /// touch surface, and holding left or right on the clickpad. Both only
@@ -26,7 +41,7 @@ final class TVPlayerViewController: UIViewController, UIGestureRecognizerDelegat
     private let controlsModel = PlayerControlsModel()
     /// Scrub preview sheets, kept for as long as this screen.
     private let trickplaySheets: TrickplaySheetCache<CGImage>
-    private let onDismissed: () -> Void
+    private let onClose: () -> Void
     private var controls: UIHostingController<TVPlayerControls>?
     private var isTransportFocused = false
     /// As last told by the controls: the Audio and Subtitles menu is open.
@@ -40,18 +55,17 @@ final class TVPlayerViewController: UIViewController, UIGestureRecognizerDelegat
     private var displayCriteriaItem: ObjectIdentifier?
     private var backgroundObserver: (any NSObjectProtocol)?
 
-    init(playback: PlaybackModel, driver: PlayerDriver, onDismissed: @escaping () -> Void) {
+    init(playback: PlaybackModel, driver: PlayerDriver, onClose: @escaping () -> Void) {
         self.playback = playback
         self.driver = driver
-        self.onDismissed = onDismissed
+        self.onClose = onClose
 
         let client = playback.session.client
 
         trickplaySheets = TrickplaySheetCache { sheet in
-            try await decodedTrickplaySheet(await client.trickplaySheet(sheet))
+            try await decodedCGImage(await client.trickplaySheet(sheet))
         }
         super.init(nibName: nil, bundle: nil)
-        modalPresentationStyle = .fullScreen
     }
 
     @available(*, unavailable)
@@ -133,23 +147,27 @@ final class TVPlayerViewController: UIViewController, UIGestureRecognizerDelegat
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
 
-        guard isBeingDismissed else {
-            return
+        if isBeingDismissed || isMovingFromParent || parent?.isBeingDismissed == true {
+            teardown()
         }
+    }
 
+    func teardown() {
         currentItemObservation = nil
         displayCriteriaTask?.cancel()
+        displayCriteriaTask = nil
         holdTask?.cancel()
+        holdTask = nil
         // A dismissal mid-scrub must not keep a sheet downloading and decoding.
         trickplaySheets.request(nil)
         displayManager?.preferredDisplayCriteria = nil
+        displayManager = nil
 
         if let backgroundObserver {
             NotificationCenter.default.removeObserver(backgroundObserver)
         }
 
         backgroundObserver = nil
-        onDismissed()
     }
 
     // MARK: Menu
@@ -176,7 +194,7 @@ final class TVPlayerViewController: UIViewController, UIGestureRecognizerDelegat
         let isFailed = if case .failed = playback.state { true } else { false }
 
         if controlsModel.menuPressed(isFailed: isFailed, at: .now) {
-            dismiss(animated: true)
+            onClose()
         }
     }
 
@@ -338,22 +356,6 @@ final class TVPlayerViewController: UIViewController, UIGestureRecognizerDelegat
     }
 }
 
-private struct UndecodableTrickplaySheet: Error {}
-
-/// Decodes a sheet's JPEG up front, so cropping one thumbnail out of it
-/// while scrubbing is cheap. A nonisolated async function, so the decode
-/// runs off the main actor.
-private func decodedTrickplaySheet(_ data: Data) async throws -> CGImage {
-    guard
-        let source = CGImageSourceCreateWithData(data as CFData, nil),
-        let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
-    else {
-        throw UndecodableTrickplaySheet()
-    }
-
-    return image
-}
-
 /// Everything over the video: loading and failure, Meercast's buttons,
 /// and the transport bar. Skip and Up Next show whether or not the bar
 /// does, and take focus when they appear while it is hidden, so one
@@ -463,7 +465,7 @@ struct TVPlayerControls: View {
 
                     Spacer(minLength: 0)
 
-                    PlayerActionsView(playback: playback, driver: driver, focus: $focus)
+                    PlayerActionsView(playback: playback, focus: $focus)
                         .layoutPriority(1)
                 }
 
@@ -473,7 +475,7 @@ struct TVPlayerControls: View {
             if showsTrackMenu, let source = playback.source {
                 HStack {
                     Menu {
-                        TrackMenuSections(source: source, driver: driver)
+                        TrackMenuSections(source: source, playback: playback)
                     } label: {
                         ActionLabel(title: "Audio and Subtitles", systemImage: "text.bubble")
                     }

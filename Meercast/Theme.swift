@@ -55,28 +55,42 @@ enum Theme {
     static let scrubPreviewCornerRadius: CGFloat = 12
 }
 
-/// Remote artwork that fades in once loaded. Responses go through the
-/// shared `URLCache` (sized in `MeercastApp`), and Jellyfin's tagged image
-/// URLs are strongly cacheable, so artwork is not refetched on every view.
+/// Remote artwork loaded and decoded off the main actor via `ImageLoader`.
+/// Already-cached images render immediately without a flash; uncached images
+/// fade in smoothly once decoded.
 struct ArtworkImage<Fallback: View>: View {
+    private enum Phase {
+        case loading
+        case loaded(CGImage)
+        case failed
+    }
+
     let url: URL
     let contentMode: ContentMode
     var fadeIn: Animation = .motionFade
     /// Shows a shimmering surface while loading instead of nothing.
     var shimmers = false
-    /// Runs when the image has loaded and starts fading in.
+    /// Runs when the image is ready to display.
     var onLoad: (() -> Void)?
     @ViewBuilder let fallback: Fallback
 
+    @Environment(\.imageLoader) private var imageLoader
+    @State private var loadedURL: URL?
+    @State private var phase: Phase = .loading
+
     var body: some View {
-        AsyncImage(url: url, transaction: Transaction(animation: fadeIn)) { phase in
-            switch phase {
-            case .success(let image):
-                image.resizable().aspectRatio(contentMode: contentMode).transition(.opacity)
-                    .onAppear { onLoad?() }
-            case .failure:
+        let displayed = displayedPhase
+
+        Group {
+            switch displayed {
+            case .loaded(let cgImage):
+                Image(decorative: cgImage, scale: 1)
+                    .resizable()
+                    .aspectRatio(contentMode: contentMode)
+                    .transition(.opacity)
+            case .failed:
                 fallback
-            default:
+            case .loading:
                 if shimmers {
                     Theme.surface.shimmer(isActive: true)
                 } else {
@@ -84,9 +98,48 @@ struct ArtworkImage<Fallback: View>: View {
                 }
             }
         }
-        // A new URL starts a fresh load instead of cross-fading over the
-        // previous image.
-        .id(url)
+        .task(id: url) {
+            if let cached = imageLoader.cachedImage(for: url) {
+                loadedURL = url
+                phase = .loaded(cached)
+                onLoad?()
+                return
+            }
+
+            loadedURL = url
+            phase = .loading
+
+            do {
+                let image = try await imageLoader.image(for: url)
+
+                guard !Task.isCancelled else {
+                    return
+                }
+
+                withAnimation(fadeIn) {
+                    phase = .loaded(image)
+                }
+                onLoad?()
+            } catch {
+                guard !Task.isCancelled else {
+                    return
+                }
+
+                phase = .failed
+            }
+        }
+    }
+
+    private var displayedPhase: Phase {
+        if loadedURL == url {
+            return phase
+        }
+
+        if let cached = imageLoader.cachedImage(for: url) {
+            return .loaded(cached)
+        }
+
+        return .loading
     }
 }
 

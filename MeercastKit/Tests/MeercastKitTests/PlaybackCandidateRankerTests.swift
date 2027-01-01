@@ -284,32 +284,32 @@ private func recentSeries(_ ids: String...) -> PlaybackQueueContext {
         #expect(Set(result).count == candidates.count)
     }
 
-    @Test func assignsTuplesThatFormATotalOrderOverRandomPools() {
+    @Test func assignsKeysThatFormATotalOrderOverRandomPools() {
         var random = Mulberry32(seed: 0x5EED)
 
         for _ in 0..<200 {
             let size = 3 + Int(random.next() * 23)
             let candidates = (0..<size).map { randomCandidate("item-\($0)", &random) }
             let recent = ["series-1", "series-2", "series-3"].filter { _ in random.next() < 0.5 }
-            let tuples = explainPlaybackRanking(candidates, context: PlaybackQueueContext(recentSeriesIds: recent)).map(\.tuple)
+            let keys = explainPlaybackRanking(candidates, context: PlaybackQueueContext(recentSeriesIds: recent)).compactMap(\.key)
 
-            for (index, x) in tuples.enumerated() {
-                for y in tuples {
-                    #expect(compareTuple(x, y) == -compareTuple(y, x))
+            for (index, x) in keys.enumerated() {
+                for y in keys {
+                    #expect(!(x < y && y < x))
 
-                    for z in tuples where compareTuple(x, y) <= 0 && compareTuple(y, z) <= 0 {
-                        #expect(compareTuple(x, z) <= 0)
+                    for z in keys where x <= y && y <= z {
+                        #expect(x <= z)
                     }
                 }
 
                 if index > 0 {
-                    #expect(compareTuple(tuples[index - 1], x) <= 0)
+                    #expect(keys[index - 1] <= x)
                 }
             }
         }
     }
 
-    @Test func explainsTheRankingWithNamedKeys() {
+    @Test func explainsTheRankingWithTypedKeys() throws {
         let explanations = explainPlaybackRanking(
             [
                 candidate("episode-i", airDate: "1999-05-19T00:00:00.000Z", tags: ["starwars"]),
@@ -323,15 +323,18 @@ private func recentSeries(_ ids: String...) -> PlaybackQueueContext {
 
         let head = explanations[0]
         let member = explanations[1]
+        let headKey = try #require(head.key)
+        let memberKey = try #require(member.key)
+        let recentKey = try #require(explanations[2].key)
 
         #expect(head.isUnitHead)
-        #expect(head.keys["recentSeries"] == -1)
-        #expect(head.keys["resume"] == 1)
-        #expect(head.keys["withinUnitIndex"] == 0)
+        #expect(headKey.head.recentSeries == .notRecent)
+        #expect(headKey.resume == .notResumable)
+        #expect(headKey.withinUnitIndex == 0)
         #expect(!member.isUnitHead)
-        #expect(member.keys["headOriginalIndex"] == head.keys["headOriginalIndex"])
-        #expect(member.keys["withinUnitIndex"] == 1)
-        #expect(explanations[2].keys["recentSeries"] == 1)
+        #expect(memberKey.head.originalIndex == headKey.head.originalIndex)
+        #expect(memberKey.withinUnitIndex == 1)
+        #expect(recentKey.head.recentSeries == .recent(1))
     }
 
     @Test func demotesRecentlyCompletedItemsMostRecentLast() {
@@ -396,18 +399,17 @@ private func recentSeries(_ ids: String...) -> PlaybackQueueContext {
 
         #expect(explanations.map(\.id) == ["eligible", "excluded-item"])
         #expect(explanations.map(\.excluded) == [false, true])
-        #expect(explanations[1].keys.isEmpty)
-        #expect(explanations[1].tuple.isEmpty)
+        #expect(explanations[1].key == nil)
         #expect(explanations[1].originalIndex == 0)
     }
 
-    @Test func explainsItemRecencyWithANamedKey() {
+    @Test func explainsItemRecencyWithATypedKey() {
         let explanations = explainPlaybackRanking(
             [candidate("just-watched"), candidate("fresh")], context: PlaybackQueueContext(recentItemIds: ["just-watched"]))
 
         #expect(explanations.map(\.id) == ["fresh", "just-watched"])
-        #expect(explanations[0].keys["recentItem"] == -1)
-        #expect(explanations[1].keys["recentItem"] == 1)
+        #expect(explanations[0].key?.head.recentItem == .notRecent)
+        #expect(explanations[1].key?.head.recentItem == .recent(1))
     }
 }
 

@@ -83,31 +83,121 @@ public struct PlaybackQueueContext: Equatable, Sendable {
     }
 }
 
-/// Ranks playback candidates best-first by computing one numeric key tuple
+// MARK: - Typed rank keys
+
+/// Ascending optional ordering where missing values sort last.
+public struct OptionalLast<Value: Comparable & Sendable>: Comparable, Sendable {
+    public var value: Value?
+
+    public init(_ value: Value?) {
+        self.value = value
+    }
+
+    public static func < (lhs: Self, rhs: Self) -> Bool {
+        switch (lhs.value, rhs.value) {
+        case (let left?, let right?): left < right
+        case (.some, .none): true
+        case (.none, .some), (.none, .none): false
+        }
+    }
+}
+
+/// Resumable items always sort ahead of non-resumable ones.
+public enum ResumeRank: Comparable, Sendable {
+    case resumable
+    case notResumable
+}
+
+/// Soft recency demotion: absent ids sort first, most-recent sorts last.
+public enum RecencyRank: Comparable, Sendable {
+    case notRecent
+    /// Larger values mean more recently played, so they sort later.
+    case recent(Int)
+}
+
+/// Continuation within a sequence unit: the most recently watched series
+/// sorts first, non-continuing series sort last.
+public enum ContinuationRank: Comparable, Sendable {
+    case continuing(Int)
+    case none
+}
+
+/// Never-played items sort before played items, then least-recently-played first.
+public enum PlayHistoryRank: Comparable, Sendable {
+    case neverPlayed
+    case played(Date)
+}
+
+/// Canonical ordering of episodes inside a series.
+public struct EpisodeOrderKey: Comparable, Sendable {
+    public var season: OptionalLast<Int>
+    public var episode: OptionalLast<Int>
+    public var airDate: OptionalLast<Date>
+
+    public init(season: Int?, episode: Int?, airDate: Date?) {
+        self.season = OptionalLast(season)
+        self.episode = OptionalLast(episode)
+        self.airDate = OptionalLast(airDate)
+    }
+
+    public static func < (lhs: Self, rhs: Self) -> Bool {
+        (lhs.season, lhs.episode, lhs.airDate) < (rhs.season, rhs.episode, rhs.airDate)
+    }
+}
+
+/// Orders members inside one sequence unit; the minimum member is the unit head.
+public struct WithinUnitRankKey: Comparable, Sendable {
+    public var playHistory: PlayHistoryRank
+    public var continuation: ContinuationRank
+    public var sequenceSeries: Int
+    public var episodeOrder: EpisodeOrderKey
+    public var originalIndex: Int
+
+    public static func < (lhs: Self, rhs: Self) -> Bool {
+        (lhs.playHistory, lhs.continuation, lhs.sequenceSeries, lhs.episodeOrder, lhs.originalIndex)
+            < (rhs.playHistory, rhs.continuation, rhs.sequenceSeries, rhs.episodeOrder, rhs.originalIndex)
+    }
+}
+
+/// Orders units against each other by their head's properties.
+public struct UnitHeadRankKey: Comparable, Sendable {
+    public var recentItem: RecencyRank
+    public var recentSeries: RecencyRank
+    public var playHistory: PlayHistoryRank
+    public var sequenceGroup: Int
+    public var sequenceSeries: Int
+    public var episodeOrder: EpisodeOrderKey
+    public var originalIndex: Int
+
+    public static func < (lhs: Self, rhs: Self) -> Bool {
+        if (lhs.recentItem, lhs.recentSeries, lhs.playHistory) != (rhs.recentItem, rhs.recentSeries, rhs.playHistory) {
+            return (lhs.recentItem, lhs.recentSeries, lhs.playHistory) < (rhs.recentItem, rhs.recentSeries, rhs.playHistory)
+        }
+
+        return (lhs.sequenceGroup, lhs.sequenceSeries, lhs.episodeOrder, lhs.originalIndex)
+            < (rhs.sequenceGroup, rhs.sequenceSeries, rhs.episodeOrder, rhs.originalIndex)
+    }
+}
+
+/// Complete, strongly-typed total order key for one eligible candidate.
+public struct CandidateRankKey: Comparable, Sendable {
+    public var resume: ResumeRank
+    public var head: UnitHeadRankKey
+    public var withinUnitIndex: Int
+    public var originalIndex: Int
+
+    public static func < (lhs: Self, rhs: Self) -> Bool {
+        (lhs.resume, lhs.head, lhs.withinUnitIndex, lhs.originalIndex)
+            < (rhs.resume, rhs.head, rhs.withinUnitIndex, rhs.originalIndex)
+    }
+}
+
+/// Ranks playback candidates best-first by computing one `CandidateRankKey`
 /// per candidate and sorting once, which is a total order by construction.
 ///
 /// Hard exclusions are dropped before any key is computed and never
 /// returned; an empty result means the exclusions exhausted the pool. Soft
 /// recency signals only demote.
-///
-/// Every candidate belongs to exactly one sequence unit: the group sharing
-/// its governing sequence tag, or a singleton of itself. Members are ordered
-/// within their unit (play history, then continuation of the actively
-/// watched series, then episode order) and the first member is the head,
-/// the item that would actually play. The final tuple is
-///
-///     [resume, ...head keys, within-unit index, original index]
-///
-/// which applies the policy in priority order:
-///
-/// 1. Resumable items first (real progress ticks and not marked played).
-/// 2. Units placed where their head ranks: recently completed items demoted
-///    first, then recently played series, never-played before played,
-///    least-recently-played first, then sequence grouping by tag, series
-///    start date, and episode order.
-/// 3. Unit members follow their head in within-unit order.
-/// 4. Original Jellyfin order as the final tiebreaker, which carries the
-///    server's randomized sample order through otherwise tied candidates.
 public func rankPlaybackCandidates(
     _ candidates: [PlaybackCandidate],
     context: PlaybackQueueContext = PlaybackQueueContext()
@@ -120,40 +210,26 @@ public struct PlaybackRankingExplanation: Equatable, Sendable {
     public var excluded: Bool
     public var id: String
     public var isUnitHead: Bool
-    /// Named sort keys. `resume`, `withinUnitIndex`, and `originalIndex`
-    /// describe the candidate itself; the stage-named keys in between
-    /// (through `headOriginalIndex`) belong to its unit head. Empty for
-    /// excluded candidates.
-    public var keys: [String: Double]
+    /// The typed rank key used to sort this candidate; `nil` when excluded.
+    public var key: CandidateRankKey?
     public var originalIndex: Int
     public var sequenceTag: String?
-    public var tuple: [Double]
 }
 
-/// Debug/test view of the ranking: the tuples the sort uses, labeled by
-/// stage name, in ranked order, followed by the hard-excluded candidates.
+/// Debug/test view of the ranking: the typed keys the sort uses, in ranked
+/// order, followed by the hard-excluded candidates.
 public func explainPlaybackRanking(
     _ candidates: [PlaybackCandidate],
     context: PlaybackQueueContext = PlaybackQueueContext()
 ) -> [PlaybackRankingExplanation] {
     let ranked = buildRankedEntries(candidates, context: context).map { ranked in
-        var keys: [String: Double] = ["resume": ranked.tuple[0]]
-
-        for (index, stage) in unitHeadStages.enumerated() {
-            keys[stage.name == "originalIndex" ? "headOriginalIndex" : stage.name] = ranked.tuple[index + 1]
-        }
-
-        keys["withinUnitIndex"] = Double(ranked.withinUnitIndex)
-        keys["originalIndex"] = Double(ranked.entry.index)
-
-        return PlaybackRankingExplanation(
+        PlaybackRankingExplanation(
             excluded: false,
             id: ranked.entry.candidate.id,
             isUnitHead: ranked.head.index == ranked.entry.index,
-            keys: keys,
+            key: ranked.key,
             originalIndex: ranked.entry.index,
-            sequenceTag: ranked.entry.sequenceTag,
-            tuple: ranked.tuple
+            sequenceTag: ranked.entry.sequenceTag
         )
     }
     let excluded = partitionPlaybackCandidates(candidates, context: context).excluded.map { excluded in
@@ -161,51 +237,21 @@ public func explainPlaybackRanking(
             excluded: true,
             id: excluded.candidate.id,
             isUnitHead: false,
-            keys: [:],
+            key: nil,
             originalIndex: excluded.originalIndex,
-            sequenceTag: nil,
-            tuple: []
+            sequenceTag: nil
         )
     }
 
     return ranked + excluded
 }
 
-// MARK: - Rank keys
-
-/// Every rank key is a number and every comparison is ascending, so these
-/// sentinels encode the missing-value policy: never-played items surface
-/// first, items missing ordering metadata sort last.
-enum RankKey {
-    static let neverPlayed = -Double.infinity
-    static let missingLast = Double(Int64.max)
-    /// Ids absent from a recent history sort first (soft demotion).
-    static let notRecent: Double = -1
-    /// Candidates that do not continue a recently played series sort last.
-    static let noContinuation = Double(Int64.max)
-
-    static func date(_ value: String?, fallback: Double = missingLast) -> Double {
-        JellyfinDate.timestamp(value) ?? fallback
-    }
-
-    static func number(_ value: Int?) -> Double {
-        value.map(Double.init) ?? missingLast
-    }
-}
-
-func compareTuple(_ left: [Double], _ right: [Double]) -> Int {
-    for (leftKey, rightKey) in zip(left, right) where leftKey != rightKey {
-        return leftKey < rightKey ? -1 : 1
-    }
-
-    return 0
-}
+// MARK: - Date parsing
 
 /// Jellyfin dates are ISO 8601, often with 7 fractional digits, which
-/// the ISO 8601 parsers cannot handle directly.
+/// Foundation's ISO 8601 parser cannot handle directly.
 enum JellyfinDate {
-    /// Milliseconds since 1970, or nil when missing or unparseable.
-    static func timestamp(_ value: String?) -> Double? {
+    static func parse(_ value: String?) -> Date? {
         guard var value, !value.isEmpty else {
             return nil
         }
@@ -221,31 +267,53 @@ enum JellyfinDate {
             value.replaceSubrange(fraction, with: "." + digits.padding(toLength: 3, withPad: "0", startingAt: 0))
         }
 
-        let date =
-            (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(value))
+        return (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(value))
             ?? (try? Date.ISO8601FormatStyle().parse(value))
-
-        return date.map { $0.timeIntervalSince1970 * 1000 }
     }
 }
 
 // MARK: - Decoration
 
-/// A candidate with its normalized rank keys, computed once per pass.
+/// A candidate with its normalized rank fields, computed once per pass.
 struct DecoratedCandidate {
-    var airDate: Double
     var candidate: PlaybackCandidate
-    var continuation: Double
-    var episode: Double
+    var continuation: ContinuationRank
+    var episodeOrder: EpisodeOrderKey
     var index: Int
-    var playHistory: Double
-    var recentItem: Double
-    var recentSeries: Double
-    var resume: Double
-    var season: Double
-    var sequenceGroup: Double
-    var sequenceSeries: Double
+    var playHistory: PlayHistoryRank
+    var recentItem: RecencyRank
+    var recentSeries: RecencyRank
+    var resume: ResumeRank
+    var sequenceGroup: Int
+    var sequenceSeries: Int
     var sequenceTag: String?
+
+    var withinUnitKey: WithinUnitRankKey {
+        WithinUnitRankKey(
+            playHistory: playHistory,
+            continuation: continuation,
+            sequenceSeries: sequenceSeries,
+            episodeOrder: episodeOrder,
+            originalIndex: index
+        )
+    }
+
+    var unitHeadKey: UnitHeadRankKey {
+        UnitHeadRankKey(
+            recentItem: recentItem,
+            recentSeries: recentSeries,
+            playHistory: playHistory,
+            sequenceGroup: sequenceGroup,
+            sequenceSeries: sequenceSeries,
+            episodeOrder: episodeOrder,
+            originalIndex: index
+        )
+    }
+}
+
+private enum SequenceSeriesKey: Hashable {
+    case series(tag: String, id: String)
+    case item(tag: String, id: String)
 }
 
 /// Splits candidates into eligible and hard-excluded before any rank keys
@@ -280,26 +348,26 @@ private func isResumable(_ candidate: PlaybackCandidate) -> Bool {
     (candidate.playbackPositionTicks ?? 0) > 0 && candidate.played != true
 }
 
-/// Soft demotion: ids not played recently rank `notRecent` (first); recent
-/// ids rank higher the more recently they played, so the most recent sorts
-/// last. Nothing is excluded, so playback keeps flowing in small libraries.
-private func recencyRank(_ id: String?, _ recentIds: [String]) -> Double {
+/// Soft demotion: ids not played recently sort first; recent ids sort
+/// most-recent-last. Nothing is excluded, so playback keeps flowing in small
+/// libraries.
+private func recencyRank(_ id: String?, _ recentIds: [String]) -> RecencyRank {
     guard let id, let index = recentIds.firstIndex(of: id) else {
-        return RankKey.notRecent
+        return .notRecent
     }
 
-    return Double(recentIds.count - index)
+    return .recent(recentIds.count - index)
 }
 
 /// Position of the candidate's series in the recent history (0 = most
 /// recent), so the actively watched series keeps playing before its
 /// sequence siblings.
-private func continuationRank(_ candidate: PlaybackCandidate, _ recentSeriesIds: [String]) -> Double {
+private func continuationRank(_ candidate: PlaybackCandidate, _ recentSeriesIds: [String]) -> ContinuationRank {
     guard let seriesId = candidate.seriesId, let index = recentSeriesIds.firstIndex(of: seriesId) else {
-        return RankKey.noContinuation
+        return .none
     }
 
-    return Double(index)
+    return .continuing(index)
 }
 
 /// Maps each sequence tag shared by more than one candidate to the earliest
@@ -330,48 +398,57 @@ private func governingSequenceTag(_ candidate: PlaybackCandidate, _ sharedTagFir
     }?.tag
 }
 
-private func sequenceSeriesKey(_ candidate: PlaybackCandidate, _ sequenceTag: String?) -> String? {
+private func sequenceSeriesKey(_ candidate: PlaybackCandidate, _ sequenceTag: String?) -> SequenceSeriesKey? {
     guard let sequenceTag else {
         return nil
     }
 
-    return candidate.seriesId.map { "\(sequenceTag)\0series\0\($0)" } ?? "\(sequenceTag)\0item\0\(candidate.id)"
+    return candidate.seriesId.map { .series(tag: sequenceTag, id: $0) } ?? .item(tag: sequenceTag, id: candidate.id)
 }
 
 /// Orders the series inside each sequence tag: tag position, then the
 /// series' earliest air date, then earliest index. This makes crossover
 /// sequences play their series in chronological order.
 private func sequenceSeriesRanks(
-    _ entries: [(airDate: Double, index: Int, sequenceKey: String?, sequenceTag: String?)],
+    _ entries: [(airDate: OptionalLast<Date>, index: Int, sequenceKey: SequenceSeriesKey?, sequenceTag: String?)],
     _ sharedTagFirstIndexes: [String: Int]
-) -> [String: Int] {
-    var groups: [String: (firstAirDate: Double, firstIndex: Int, tagGroup: Int)] = [:]
+) -> [SequenceSeriesKey: Int] {
+    struct GroupRank: Comparable {
+        var tagGroup: Int
+        var firstAirDate: OptionalLast<Date>
+        var firstIndex: Int
+
+        static func < (lhs: Self, rhs: Self) -> Bool {
+            (lhs.tagGroup, lhs.firstAirDate, lhs.firstIndex) < (rhs.tagGroup, rhs.firstAirDate, rhs.firstIndex)
+        }
+    }
+
+    var groups: [SequenceSeriesKey: GroupRank] = [:]
 
     for entry in entries {
         guard let key = entry.sequenceKey, let tag = entry.sequenceTag else {
             continue
         }
 
-        let current = groups[key]
+        let tagGroup = sharedTagFirstIndexes[tag] ?? entry.index
 
-        groups[key] = (
-            firstAirDate: min(current?.firstAirDate ?? .greatestFiniteMagnitude, entry.airDate),
-            firstIndex: min(current?.firstIndex ?? entry.index, entry.index),
-            tagGroup: sharedTagFirstIndexes[tag] ?? entry.index
-        )
+        if let current = groups[key] {
+            groups[key] = GroupRank(
+                tagGroup: tagGroup,
+                firstAirDate: min(current.firstAirDate, entry.airDate),
+                firstIndex: min(current.firstIndex, entry.index)
+            )
+        } else {
+            groups[key] = GroupRank(tagGroup: tagGroup, firstAirDate: entry.airDate, firstIndex: entry.index)
+        }
     }
 
-    let ordered = groups.sorted { left, right in
-        compareTuple(
-            [Double(left.value.tagGroup), left.value.firstAirDate, Double(left.value.firstIndex)],
-            [Double(right.value.tagGroup), right.value.firstAirDate, Double(right.value.firstIndex)]
-        ) < 0
-    }
+    let ordered = groups.sorted { $0.value < $1.value }
 
     return Dictionary(uniqueKeysWithValues: ordered.enumerated().map { ($0.element.key, $0.offset) })
 }
 
-/// Single decoration pass: every rank key is computed exactly once per
+/// Single decoration pass: every rank field is computed exactly once per
 /// candidate before sorting.
 func buildRankingEntries(_ candidates: [PlaybackCandidate], context: PlaybackQueueContext) -> [DecoratedCandidate] {
     let sharedTags = sharedTagFirstIndexes(candidates)
@@ -379,7 +456,7 @@ func buildRankingEntries(_ candidates: [PlaybackCandidate], context: PlaybackQue
         let sequenceTag = governingSequenceTag(candidate, sharedTags)
 
         return (
-            airDate: RankKey.date(candidate.airDate),
+            airDate: OptionalLast(JellyfinDate.parse(candidate.airDate)),
             index: index,
             sequenceKey: sequenceSeriesKey(candidate, sequenceTag),
             sequenceTag: sequenceTag
@@ -388,70 +465,27 @@ func buildRankingEntries(_ candidates: [PlaybackCandidate], context: PlaybackQue
     let seriesRanks = sequenceSeriesRanks(partials, sharedTags)
 
     return zip(candidates, partials).map { candidate, partial in
-        DecoratedCandidate(
-            airDate: partial.airDate,
+        let playHistory: PlayHistoryRank =
+            JellyfinDate.parse(candidate.lastPlayedDate).map(PlayHistoryRank.played) ?? .neverPlayed
+
+        return DecoratedCandidate(
             candidate: candidate,
             continuation: continuationRank(candidate, context.recentSeriesIds),
-            episode: RankKey.number(candidate.episodeIndex),
+            episodeOrder: EpisodeOrderKey(
+                season: candidate.seasonIndex,
+                episode: candidate.episodeIndex,
+                airDate: partial.airDate.value
+            ),
             index: partial.index,
-            playHistory: RankKey.date(candidate.lastPlayedDate, fallback: RankKey.neverPlayed),
+            playHistory: playHistory,
             recentItem: recencyRank(candidate.id, context.recentItemIds),
             recentSeries: recencyRank(candidate.seriesId, context.recentSeriesIds),
-            resume: isResumable(candidate) ? 0 : 1,
-            season: RankKey.number(candidate.seasonIndex),
-            sequenceGroup: Double(partial.sequenceTag.flatMap { sharedTags[$0] } ?? partial.index),
-            sequenceSeries: Double(partial.sequenceKey.flatMap { seriesRanks[$0] } ?? partial.index),
+            resume: isResumable(candidate) ? .resumable : .notResumable,
+            sequenceGroup: partial.sequenceTag.flatMap { sharedTags[$0] } ?? partial.index,
+            sequenceSeries: partial.sequenceKey.flatMap { seriesRanks[$0] } ?? partial.index,
             sequenceTag: partial.sequenceTag
         )
     }
-}
-
-// MARK: - Stages
-
-/// One ascending numeric key extracted from a decorated candidate. The
-/// ordered stage lists below define the ranking policy.
-struct RankStage: Sendable {
-    var name: String
-    var key: @Sendable (DecoratedCandidate) -> Double
-}
-
-private let playHistoryStage = RankStage(name: "playHistory") { $0.playHistory }
-private let sequenceSeriesStage = RankStage(name: "sequenceSeries") { $0.sequenceSeries }
-private let seasonStage = RankStage(name: "season") { $0.season }
-private let episodeStage = RankStage(name: "episode") { $0.episode }
-private let airDateStage = RankStage(name: "airDate") { $0.airDate }
-private let originalIndexStage = RankStage(name: "originalIndex") { Double($0.index) }
-
-/// Orders members inside one sequence unit: play history before
-/// continuation (resume the series you are actively watching), then episode
-/// order. The first member is the unit head.
-let withinUnitStages: [RankStage] = [
-    playHistoryStage,
-    RankStage(name: "continuation") { $0.continuation },
-    sequenceSeriesStage,
-    seasonStage,
-    episodeStage,
-    airDateStage,
-    originalIndexStage,
-]
-
-/// Orders units against each other by their head's keys: recent-item
-/// variety first, then recent-series variety, then play history, then
-/// sequence/episode order.
-let unitHeadStages: [RankStage] = [
-    RankStage(name: "recentItem") { $0.recentItem },
-    RankStage(name: "recentSeries") { $0.recentSeries },
-    playHistoryStage,
-    RankStage(name: "sequenceGroup") { $0.sequenceGroup },
-    sequenceSeriesStage,
-    seasonStage,
-    episodeStage,
-    airDateStage,
-    originalIndexStage,
-]
-
-func stageTuple(_ stages: [RankStage], _ entry: DecoratedCandidate) -> [Double] {
-    stages.map { $0.key(entry) }
 }
 
 // MARK: - Sequence units
@@ -478,9 +512,7 @@ func buildSequenceUnitPlacements(_ entries: [DecoratedCandidate]) -> [Int: Seque
     }
 
     for members in units.values {
-        let ordered = members.sorted {
-            compareTuple(stageTuple(withinUnitStages, $0), stageTuple(withinUnitStages, $1)) < 0
-        }
+        let ordered = members.sorted { $0.withinUnitKey < $1.withinUnitKey }
 
         for (withinUnitIndex, entry) in ordered.enumerated() {
             placements[entry.index] = SequenceUnitPlacement(head: ordered[0], withinUnitIndex: withinUnitIndex)
@@ -493,13 +525,11 @@ func buildSequenceUnitPlacements(_ entries: [DecoratedCandidate]) -> [Int: Seque
 struct RankedEntry {
     var entry: DecoratedCandidate
     var head: DecoratedCandidate
-    var tuple: [Double]
-    var withinUnitIndex: Int
+    var key: CandidateRankKey
 }
 
-/// Assembles `[resume(self), ...unitHeadStages(head), withinUnitIndex,
-/// index(self)]` for every eligible candidate and sorts by it. This is the
-/// single code path behind both ranking and explanation.
+/// Assembles `CandidateRankKey` for every eligible candidate and sorts once.
+/// This is the single code path behind both ranking and explanation.
 func buildRankedEntries(_ candidates: [PlaybackCandidate], context: PlaybackQueueContext) -> [RankedEntry] {
     let entries = buildRankingEntries(partitionPlaybackCandidates(candidates, context: context).eligible, context: context)
     let placements = buildSequenceUnitPlacements(entries)
@@ -512,10 +542,13 @@ func buildRankedEntries(_ candidates: [PlaybackCandidate], context: PlaybackQueu
             return RankedEntry(
                 entry: entry,
                 head: placement.head,
-                tuple: [entry.resume] + stageTuple(unitHeadStages, placement.head)
-                    + [Double(placement.withinUnitIndex), Double(entry.index)],
-                withinUnitIndex: placement.withinUnitIndex
+                key: CandidateRankKey(
+                    resume: entry.resume,
+                    head: placement.head.unitHeadKey,
+                    withinUnitIndex: placement.withinUnitIndex,
+                    originalIndex: entry.index
+                )
             )
         }
-        .sorted { compareTuple($0.tuple, $1.tuple) < 0 }
+        .sorted { $0.key < $1.key }
 }

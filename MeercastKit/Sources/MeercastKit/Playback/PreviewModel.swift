@@ -23,12 +23,14 @@ public final class PreviewModel {
     /// presses do not bounce back to earlier suggestions.
     @ObservationIgnored private var shuffleExcludedItemIds: [String] = []
     @ObservationIgnored private var shuffleExcludedSeriesIds: [String] = []
-    @ObservationIgnored private var lastLoadedAt = Date()
+    @ObservationIgnored private var lastLoadedAt: Date
     @ObservationIgnored private var isRefreshing = false
     private let staleAfter: TimeInterval
     /// Waits before looking again after a connection failure, which is common
     /// right after launch while the network or the server wakes up.
     private let connectionRetryDelays: [Duration]
+    private let now: @Sendable () -> Date
+    private let sleep: @Sendable (Duration) async throws -> Void
 
     public var isLoading: Bool {
         session.currentMedia == nil && loadError == nil
@@ -37,11 +39,16 @@ public final class PreviewModel {
     public init(
         session: ActiveSession,
         staleAfter: TimeInterval = 15 * 60,
-        connectionRetryDelays: [Duration] = [.seconds(2), .seconds(4)]
+        connectionRetryDelays: [Duration] = [.seconds(2), .seconds(4)],
+        now: @escaping @Sendable () -> Date = Date.init,
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.session = session
         self.staleAfter = staleAfter
         self.connectionRetryDelays = connectionRetryDelays
+        self.now = now
+        self.sleep = sleep
+        self.lastLoadedAt = now()
     }
 
     public func loadIfNeeded() async {
@@ -72,7 +79,7 @@ public final class PreviewModel {
             }
 
             session.currentMedia = media
-            lastLoadedAt = Date()
+            lastLoadedAt = now()
             Log.info("preview.media_lookup_succeeded", ["itemId": media.itemId, "seriesId": media.seriesId])
             warmUpPlayback()
         } catch {
@@ -89,7 +96,9 @@ public final class PreviewModel {
     /// replace a suggestion that may have gone stale (watched elsewhere, or a
     /// resume position that moved on). A failure keeps the suggestion on
     /// screen, unless the server rejected the token: then nothing can play.
-    public func refreshIfStale(now: Date = Date()) async {
+    public func refreshIfStale(now currentDate: Date? = nil) async {
+        let timestamp = currentDate ?? now()
+
         guard let current = session.currentMedia else {
             if loadError != nil {
                 await loadIfNeeded()
@@ -98,7 +107,7 @@ public final class PreviewModel {
             return
         }
 
-        guard !isShuffling, !isRefreshing, now.timeIntervalSince(lastLoadedAt) >= staleAfter else {
+        guard !isShuffling, !isRefreshing, timestamp.timeIntervalSince(lastLoadedAt) >= staleAfter else {
             return
         }
 
@@ -117,7 +126,7 @@ public final class PreviewModel {
             }
 
             session.currentMedia = media
-            lastLoadedAt = now
+            lastLoadedAt = timestamp
             loadError = nil
             shuffleExcludedItemIds = []
             shuffleExcludedSeriesIds = []
@@ -170,7 +179,7 @@ public final class PreviewModel {
                 }
 
                 Log.info("preview.media_lookup_retrying", ["error": error])
-                try await Task.sleep(for: delay)
+                try await sleep(delay)
             }
         }
     }

@@ -28,8 +28,10 @@ targets:
       - path: Meercast
         excludes:
           - Ident
-      # The launch ident, the 4K landscape video.
+      # The launch ident: 4K landscape video and its extracted audio sting.
       - path: Meercast/Ident/ident-landscape.mp4
+        buildPhase: resources
+      - path: Meercast/Ident/ident-sting.m4a
         buildPhase: resources
     dependencies:
       - package: MeercastKit

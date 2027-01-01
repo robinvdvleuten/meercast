@@ -2,17 +2,16 @@ import AVFoundation
 import MeercastKit
 import Observation
 
-/// Owns the one persistent `AVPlayer` for a playback session and connects it
-/// to `PlaybackModel`: swaps the item whenever the model's source changes
-/// (never recreating the player, so HLS transcodes do not overlap), seeks to
-/// the resume position before playing, applies the source's subtitle choice,
-/// and feeds player events back with the player's position, including failures
-/// at any point in an item's life. Its position, duration and play state
-/// are observable for the player screen's own controls.
+/// Owns the one persistent `AVPlayer` for a playback session and adapts it to
+/// `MeercastKit.PlayerEngine`: swaps items with `replaceCurrentItem` (never
+/// recreating the player, so HLS transcodes do not overlap), seeks to the
+/// resume position before playing, applies subtitle and native direct-play
+/// track selections, and emits `PlayerEngineEvent` back to `PlaybackModel`.
 @MainActor
 @Observable
-final class PlayerDriver {
+final class PlayerDriver: PlayerEngine {
     @ObservationIgnored let player = AVPlayer()
+    @ObservationIgnored var onEvent: (@MainActor (PlayerEngineEvent) -> Void)?
 
     /// The position at the last UI tick (`PlaybackModel.tickInterval`).
     private(set) var currentTime: Double = 0
@@ -24,7 +23,6 @@ final class PlayerDriver {
     /// across `replaceCurrentItem`.
     private(set) var isPlaying = false
 
-    @ObservationIgnored private weak var model: PlaybackModel?
     /// `loadedSource`'s item was told to play, after its resume seek.
     @ObservationIgnored private var hasStartedItem = false
     @ObservationIgnored private var timeObservers: [Any] = []
@@ -50,74 +48,12 @@ final class PlayerDriver {
         return seconds?.isFinite == true ? seconds : nil
     }
 
-    func attach(_ model: PlaybackModel) {
-        self.model = model
-
-        timeObservers = [
-            addTimeObserver(every: PlaybackModel.reportingInterval) { driver, position in
-                driver.model?.playerTimeUpdated(position: position)
-            },
-            addTimeObserver(every: PlaybackModel.tickInterval) { driver, position in
-                let duration = driver.itemDuration
-
-                driver.currentTime = position
-                driver.duration = duration
-                driver.model?.playerTick(position: position, duration: duration)
-            },
-        ]
-        observations.append(
-            player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
-                let status = player.timeControlStatus
-
-                Task { @MainActor in
-                    self?.timeControlStatusChanged(status)
-                }
-            }
-        )
-        // AirPlay receivers fetch the stream themselves, without the request
-        // headers direct sources need; the model moves to HLS.
-        observations.append(
-            player.observe(\.isExternalPlaybackActive, options: [.new]) { [weak self] player, _ in
-                let isActive = player.isExternalPlaybackActive
-
-                Task { @MainActor in
-                    guard let self else {
-                        return
-                    }
-
-                    self.model?.externalPlaybackChanged(isActive: isActive, position: self.position)
-                }
-            }
-        )
-        endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: nil, queue: .main) {
-            [weak self] notification in
-            let endedItem = (notification.object as AnyObject?).map(ObjectIdentifier.init)
-
-            MainActor.assumeIsolated {
-                guard let self, endedItem == self.player.currentItem.map(ObjectIdentifier.init) else {
-                    return
-                }
-
-                self.model?.playerDidPlayToEnd(position: self.position ?? 0)
-            }
-        }
-        failureObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: nil, queue: .main) {
-            [weak self] notification in
-            let failedItem = (notification.object as AnyObject?).map(ObjectIdentifier.init)
-            let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? any Error
-
-            MainActor.assumeIsolated {
-                guard let self, failedItem == self.player.currentItem.map(ObjectIdentifier.init) else {
-                    return
-                }
-
-                self.currentItemFailed(error)
-            }
-        }
+    init() {
+        player.allowsExternalPlayback = false
+        attachObservers()
     }
 
-    func detach() {
-        model?.stop(at: position)
+    func stop() {
         player.pause()
         player.replaceCurrentItem(with: nil)
 
@@ -135,28 +71,8 @@ final class PlayerDriver {
         failureObserver = nil
         observations = []
         itemObservation = nil
-        model = nil
-    }
-
-    func playUpNext() {
-        model?.playUpNext(at: position)
-    }
-
-    func retry() {
-        model?.retry()
-    }
-
-    func selectAudioTrack(_ index: Int) {
-        model?.selectAudioTrack(index, at: position)
-    }
-
-    func selectSubtitleTrack(_ index: Int?) {
-        model?.selectSubtitleTrack(index, at: position)
-    }
-
-    func skip(to seconds: Double) {
-        Log.info("video.skip_segment", ["targetSeconds": seconds])
-        seek(to: seconds)
+        loadedSource = nil
+        onEvent = nil
     }
 
     /// Does nothing until the driver has started the loaded item, so a press
@@ -196,10 +112,9 @@ final class PlayerDriver {
         seek(to: itemDuration.map { min(target, $0) } ?? target)
     }
 
-    /// Replaces the player's item with `source`. A `nil` source (the next
-    /// item is still resolving) keeps the current item on screen.
-    func load(_ source: PlaybackSource?) {
-        guard let source, source != loadedSource else {
+    /// Replaces the player's item with `source`.
+    func load(_ source: PlaybackSource) {
+        guard source != loadedSource else {
             return
         }
 
@@ -228,7 +143,95 @@ final class PlayerDriver {
         player.replaceCurrentItem(with: item)
     }
 
-    // MARK: Player events
+    /// Switches audio natively on a direct-play container when the asset
+    /// exposes a matching audible option.
+    func selectNativeAudioTrack(_ track: PlaybackTrack) async -> Bool {
+        guard let item = player.currentItem, let group = try? await item.asset.loadMediaSelectionGroup(for: .audible) else {
+            return false
+        }
+
+        guard let option = await Self.option(for: track, in: group), player.currentItem === item else {
+            return false
+        }
+
+        item.select(option, in: group)
+        return true
+    }
+
+    /// Switches subtitles natively on a direct-play container (`nil` turns
+    /// subtitles off) when the asset exposes a matching legible option.
+    func selectNativeSubtitleTrack(_ track: PlaybackTrack?) async -> Bool {
+        guard let item = player.currentItem, let group = try? await item.asset.loadMediaSelectionGroup(for: .legible) else {
+            return false
+        }
+
+        guard player.currentItem === item else {
+            return false
+        }
+
+        guard let track else {
+            item.select(nil, in: group)
+            return true
+        }
+
+        guard let option = await Self.option(for: track, in: group), player.currentItem === item else {
+            return false
+        }
+
+        item.select(option, in: group)
+        return true
+    }
+
+    // MARK: Observers
+
+    private func attachObservers() {
+        timeObservers = [
+            addTimeObserver(every: PlaybackModel.reportingInterval) { driver, position in
+                driver.onEvent?(.reportingTick(position: position))
+            },
+            addTimeObserver(every: PlaybackModel.tickInterval) { driver, position in
+                let duration = driver.itemDuration
+
+                driver.currentTime = position
+                driver.duration = duration
+                driver.onEvent?(.tick(position: position, duration: duration))
+            },
+        ]
+        observations.append(
+            player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
+                let status = player.timeControlStatus
+
+                Task { @MainActor in
+                    self?.timeControlStatusChanged(status)
+                }
+            }
+        )
+        endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: nil, queue: .main) {
+            [weak self] notification in
+            let endedItem = (notification.object as AnyObject?).map(ObjectIdentifier.init)
+
+            MainActor.assumeIsolated {
+                guard let self, endedItem == self.player.currentItem.map(ObjectIdentifier.init) else {
+                    return
+                }
+
+                self.onEvent?(.ended(position: self.position ?? 0))
+            }
+        }
+        failureObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: nil, queue: .main) {
+            [weak self] notification in
+            let failedItem = (notification.object as AnyObject?).map(ObjectIdentifier.init)
+            let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? any Error
+
+            MainActor.assumeIsolated {
+                guard let self, failedItem == self.player.currentItem.map(ObjectIdentifier.init) else {
+                    return
+                }
+
+                self.currentItemFailed(error)
+            }
+        }
+    }
 
     private func addTimeObserver(every interval: Duration, _ handler: @escaping @MainActor (PlayerDriver, Double) -> Void) -> Any {
         let time = CMTime(seconds: Double(interval.components.seconds), preferredTimescale: 1)
@@ -294,12 +297,12 @@ final class PlayerDriver {
         updateIsPlaying()
         itemObservation = nil
         Log.error("video.item_failed", ["error": error, "errorDomain": lastEvent?.errorDomain, "errorStatusCode": lastEvent?.errorStatusCode])
-        model?.playerFailed(error.map { errorMessage($0, fallback: fallback) } ?? fallback, position: position)
+        onEvent?(.failed(message: error.map { errorMessage($0, fallback: fallback) } ?? fallback, position: position))
     }
 
     /// HLS lists every text subtitle in its manifest and `AVPlayer` would pick
     /// one by the device's language; the source's choice overrides that.
-    /// Burned-in and direct sources have nothing to select.
+    /// Burned-in and direct sources have nothing to select up front.
     private func applySubtitleSelection(_ source: PlaybackSource) {
         subtitleTask?.cancel()
 
@@ -332,10 +335,10 @@ final class PlayerDriver {
         }
     }
 
-    /// The title metadata of each option is where Jellyfin's `DisplayTitle`
-    /// lands; the choice itself is `subtitleOptionIndex`.
+    /// Extracts each option's title metadata and language tag, delegating
+    /// matching to `mediaOptionIndex`.
     private static func option(for track: PlaybackTrack, in group: AVMediaSelectionGroup) async -> AVMediaSelectionOption? {
-        var candidates: [SubtitleOptionCandidate] = []
+        var candidates: [MediaOptionCandidate] = []
 
         for option in group.options {
             let titles = AVMetadataItem.metadataItems(from: option.commonMetadata, filteredByIdentifier: .commonIdentifierTitle)
@@ -345,10 +348,10 @@ final class PlayerDriver {
                 title = try? await item.load(.stringValue)
             }
 
-            candidates.append(SubtitleOptionCandidate(title: title, languageTag: option.extendedLanguageTag))
+            candidates.append(MediaOptionCandidate(title: title, languageTag: option.extendedLanguageTag))
         }
 
-        return subtitleOptionIndex(for: track, in: candidates).map { group.options[$0] }
+        return mediaOptionIndex(for: track, in: candidates).map { group.options[$0] }
     }
 
     private func startPlaying() {
@@ -381,6 +384,6 @@ final class PlayerDriver {
             return
         }
 
-        model?.playerPlayingChanged(isPlaying: isPlaying, position: position)
+        onEvent?(.playingChanged(isPlaying: isPlaying, position: position))
     }
 }

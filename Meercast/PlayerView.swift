@@ -1,15 +1,17 @@
 import MeercastKit
-import Observation
 import SwiftUI
 
 extension View {
     /// Presents the player for `media` while it is non-nil, modally and full
-    /// screen, closed with Menu. `onSignInRequired` runs after dismissal when
-    /// the server rejected the user's token during playback. Publishes
-    /// `PlayerIsUpKey` while the player is up.
+    /// screen via SwiftUI `.fullScreenCover`, closed with Menu.
+    /// `onSignInRequired` runs after dismissal when the server rejected the
+    /// user's token during playback. Publishes `PlayerIsUpKey` while up.
     func playerPresentation(media: Binding<CurrentMedia?>, session: ActiveSession, onSignInRequired: @escaping () -> Void) -> some View {
-        background(PlayerPresenter(media: media, session: session, onSignInRequired: onSignInRequired))
-            .preference(key: PlayerIsUpKey.self, value: media.wrappedValue != nil)
+        fullScreenCover(item: media) { initialMedia in
+            PlayerScreen(session: session, media: initialMedia, onSignInRequired: onSignInRequired)
+                .ignoresSafeArea()
+        }
+        .preference(key: PlayerIsUpKey.self, value: media.wrappedValue != nil)
     }
 }
 
@@ -23,102 +25,53 @@ struct PlayerIsUpKey: PreferenceKey {
     }
 }
 
-private struct PlayerPresenter: UIViewControllerRepresentable {
-    @Binding var media: CurrentMedia?
-    let session: ActiveSession
+/// Owns one playback session's `PlaybackModel` and `PlayerDriver` inside
+/// `.fullScreenCover`, prefetches Up Next artwork, and runs teardown once on
+/// dismissal.
+private struct PlayerScreen: View {
     let onSignInRequired: () -> Void
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator()
+    @State private var driver: PlayerDriver
+    @State private var playback: PlaybackModel
+    @State private var didFinish = false
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.imageLoader) private var imageLoader
+
+    init(session: ActiveSession, media: CurrentMedia, onSignInRequired: @escaping () -> Void) {
+        let driver = PlayerDriver()
+
+        self.onSignInRequired = onSignInRequired
+        _driver = State(initialValue: driver)
+        _playback = State(initialValue: PlaybackModel(session: session, media: media, engine: driver))
     }
 
-    func makeUIViewController(context: Context) -> UIViewController {
-        UIViewController()
-    }
-
-    func updateUIViewController(_ host: UIViewController, context: Context) {
-        guard let media, context.coordinator.playback == nil else {
-            return
+    var body: some View {
+        TVPlayerContainer(playback: playback, driver: driver) {
+            dismiss()
         }
-
-        let binding = $media
-        let coordinator = context.coordinator
-        let onSignInRequired = onSignInRequired
-
-        coordinator.playback = PlaybackPresentation(session: session, media: media) { requiresSignIn in
-            coordinator.playback = nil
-            binding.wrappedValue = nil
-
-            if requiresSignIn {
-                onSignInRequired()
+        .onAppear {
+            playback.start()
+        }
+        .onChange(of: playback.nextMedia) { _, next in
+            if let next {
+                imageLoader.prefetch([next.landscapeArtworkURL, next.logoURL].compactMap(\.self))
             }
         }
-
-        // Present once the update pass is over and the host is in a window.
-        DispatchQueue.main.async {
-            coordinator.playback?.present(from: host)
+        .onDisappear {
+            finish()
         }
     }
 
-    @MainActor
-    final class Coordinator {
-        var playback: PlaybackPresentation?
-    }
-}
-
-/// One playback session: the model, the driver with its single `AVPlayer`,
-/// and the player screen, `TVPlayerViewController`.
-@MainActor
-final class PlaybackPresentation {
-    private let playback: PlaybackModel
-    private let driver = PlayerDriver()
-    private let onDismiss: (_ requiresSignIn: Bool) -> Void
-    private var isFinished = false
-
-    init(session: ActiveSession, media: CurrentMedia, onDismiss: @escaping (_ requiresSignIn: Bool) -> Void) {
-        playback = PlaybackModel(session: session, media: media)
-        self.onDismiss = onDismiss
-    }
-
-    func present(from host: UIViewController) {
-        let controller = TVPlayerViewController(playback: playback, driver: driver) { [weak self] in
-            self?.finish()
-        }
-
-        driver.attach(playback)
-        playback.start()
-        track { [weak self] in
-            guard let self else {
-                return
-            }
-
-            driver.load(playback.source)
-        }
-
-        host.present(controller, animated: true)
-    }
-
-    /// Runs once, whichever way the player was dismissed.
     private func finish() {
-        guard !isFinished else {
+        guard !didFinish else {
             return
         }
 
-        isFinished = true
-        driver.detach()
-        onDismiss(playback.requiresSignIn)
-    }
+        didFinish = true
+        playback.stop()
 
-    /// Runs `apply` now and again whenever an observed value it reads changes.
-    private func track(_ apply: @escaping @MainActor @Sendable () -> Void) {
-        withObservationTracking(apply) { [weak self] in
-            Task { @MainActor in
-                guard let self, !self.isFinished else {
-                    return
-                }
-
-                self.track(apply)
-            }
+        if playback.requiresSignIn {
+            onSignInRequired()
         }
     }
 }
@@ -394,7 +347,6 @@ private struct CountdownRing<Content: View>: View {
 /// the system focus styles and each bound to `focus`.
 struct PlayerActionsView: View {
     let playback: PlaybackModel
-    let driver: PlayerDriver
     let focus: FocusState<PlayerFocus?>.Binding
 
     @Environment(\.motion) private var motion
@@ -403,13 +355,13 @@ struct PlayerActionsView: View {
         VStack(alignment: .trailing, spacing: 12) {
             if case .failed = playback.state {
                 overlayButton(ActionLabel(title: "Try Again", systemImage: "arrow.clockwise"), .retry) {
-                    driver.retry()
+                    playback.retry()
                 }
             }
 
             if let skipPrompt = playback.skipPrompt {
                 overlayButton(ActionLabel(verbatim: skipPrompt.title, systemImage: "forward.end.fill"), .skip) {
-                    driver.skip(to: skipPrompt.targetSeconds)
+                    playback.skipActiveSegment()
                 }
                 .transition(.opacity)
             }
@@ -420,7 +372,7 @@ struct PlayerActionsView: View {
                 UpNextTile(media: upNext, playback: playback) {
                     HStack(spacing: 10) {
                         Button {
-                            driver.playUpNext()
+                            playback.playUpNext()
                         } label: {
                             ActionLabel(title: "Play Now", systemImage: "play.fill")
                                 .frame(maxWidth: .infinity)
@@ -441,7 +393,7 @@ struct PlayerActionsView: View {
                 .transition(.motionMove(edge: .trailing, motion))
             } else if let upNext = playback.upNext {
                 Button {
-                    driver.playUpNext()
+                    playback.playUpNext()
                 } label: {
                     UpNextCompactCard(media: upNext, playback: playback)
                 }
@@ -487,14 +439,14 @@ enum PlayerFocus: Hashable {
 /// the current track checked.
 struct TrackMenuSections: View {
     let source: PlaybackSource
-    let driver: PlayerDriver
+    let playback: PlaybackModel
 
     var body: some View {
         if source.audioTracks.count > 1 {
             Section("Audio") {
                 ForEach(source.audioTracks, id: \.index) { track in
                     choice(track.title, isSelected: track.index == source.selectedAudioIndex) {
-                        driver.selectAudioTrack(track.index)
+                        playback.selectAudioTrack(track.index)
                     }
                 }
             }
@@ -503,12 +455,12 @@ struct TrackMenuSections: View {
         if !source.subtitleTracks.isEmpty {
             Section("Subtitles") {
                 choice(String(localized: "Off"), isSelected: source.selectedSubtitleIndex == nil) {
-                    driver.selectSubtitleTrack(nil)
+                    playback.selectSubtitleTrack(nil)
                 }
 
                 ForEach(source.subtitleTracks, id: \.index) { track in
                     choice(track.title, isSelected: track.index == source.selectedSubtitleIndex) {
-                        driver.selectSubtitleTrack(track.index)
+                        playback.selectSubtitleTrack(track.index)
                     }
                 }
             }

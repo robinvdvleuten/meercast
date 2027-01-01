@@ -368,16 +368,9 @@ struct SetupView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 40) {
-                    quickConnectCode(quickConnect)
-                    quickConnectSteps(name: name)
-                }
-
-                VStack(alignment: .leading, spacing: 24) {
-                    quickConnectCode(quickConnect)
-                    quickConnectSteps(name: name)
-                }
+            HStack(alignment: .top, spacing: 40) {
+                quickConnectCode(quickConnect)
+                quickConnectSteps(name: name)
             }
 
             HStack(spacing: 16) {

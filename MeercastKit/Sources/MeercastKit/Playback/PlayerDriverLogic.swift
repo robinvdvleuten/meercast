@@ -1,8 +1,9 @@
 import Foundation
 
-/// A legible option the player offers, reduced to what choosing one needs.
-public struct SubtitleOptionCandidate: Equatable, Sendable {
-    /// The option's title metadata; Jellyfin puts `DisplayTitle` here.
+/// An audible or legible player option reduced to what track matching needs.
+public struct MediaOptionCandidate: Equatable, Sendable {
+    /// The option's title metadata; Jellyfin puts `DisplayTitle` here in HLS
+    /// manifests, and MP4 tracks carry their track name here.
     public var title: String?
     public var languageTag: String?
 
@@ -12,13 +13,31 @@ public struct SubtitleOptionCandidate: Equatable, Sendable {
     }
 }
 
-/// The index of the player option that is `track`. Jellyfin puts `DisplayTitle`
-/// in the manifest's NAME, which AVFoundation exposes as the option's title;
-/// its `displayName` is reduced to the language. The language alone cannot tell
-/// two English tracks apart, so it is only the fallback.
-public func subtitleOptionIndex(for track: PlaybackTrack, in candidates: [SubtitleOptionCandidate]) -> Int? {
-    candidates.firstIndex { $0.title != nil && $0.title == track.displayTitle }
-        ?? candidates.firstIndex { $0.languageTag == track.language }
+/// The index of the player option that matches `track`. Exact title matches
+/// win because language alone cannot distinguish two tracks in the same
+/// language (such as commentary vs. stereo, or forced vs. full subtitles);
+/// language match (normalized for 2- and 3-letter ISO codes) is the fallback.
+public func mediaOptionIndex(for track: PlaybackTrack, in candidates: [MediaOptionCandidate]) -> Int? {
+    if let title = track.displayTitle, !title.isEmpty, let index = candidates.firstIndex(where: { $0.title == title }) {
+        return index
+    }
+
+    guard let trackLanguage = normalizedLanguageCode(track.language) else {
+        return nil
+    }
+
+    return candidates.firstIndex { normalizedLanguageCode($0.languageTag) == trackLanguage }
+}
+
+private func normalizedLanguageCode(_ tag: String?) -> String? {
+    guard let tag = tag?.trimmingCharacters(in: .whitespacesAndNewlines), !tag.isEmpty else {
+        return nil
+    }
+
+    let primary = tag.split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map(String.init) ?? tag
+    let locale = Locale(identifier: primary)
+
+    return locale.language.languageCode?.identifier.lowercased() ?? primary.lowercased()
 }
 
 /// Which play/pause changes reach the model. Nothing is forwarded until the

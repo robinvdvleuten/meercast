@@ -283,7 +283,7 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         }
 
         let session = try #require(fixture.sessions().session)
-        let preview = PreviewModel(session: session, connectionRetryDelays: [.milliseconds(1), .milliseconds(1)])
+        let preview = PreviewModel(session: session, connectionRetryDelays: [.seconds(2), .seconds(4)], sleep: { _ in })
 
         await preview.loadIfNeeded()
 
@@ -445,7 +445,8 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
             let streams: [[String: Any]] = [
                 ["Index": 1, "Type": "Audio", "DisplayTitle": "English", "IsDefault": true],
                 ["Index": 2, "Type": "Audio", "DisplayTitle": "Japanese"],
-                ["Index": 3, "Type": "Subtitle", "DisplayTitle": "Dutch"],
+                ["Index": 3, "Type": "Subtitle", "DisplayTitle": "Dutch", "IsTextSubtitleStream": true],
+                ["Index": 4, "Type": "Subtitle", "DisplayTitle": "External SRT", "IsExternal": true, "IsTextSubtitleStream": true],
             ]
             var source: [String: Any] = ["Id": "ms", "MediaStreams": streams]
 
@@ -457,22 +458,6 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
             }
 
             return .json(["MediaSources": [source], "PlaySessionId": session])
-        }
-    }
-
-    /// The next item: direct play when the request allows it, HLS otherwise.
-    private func routeNextNegotiation() {
-        mock.on("POST", "/Items/next/PlaybackInfo") { request in
-            var source: [String: Any] = ["Id": "ms-next"]
-
-            if request.json["EnableDirectPlay"] as? Bool == false {
-                source["TranscodingUrl"] = "/next.m3u8"
-            } else {
-                source["Container"] = "mp4"
-                source["SupportsDirectPlay"] = true
-            }
-
-            return .json(["MediaSources": [source], "PlaySessionId": "session-next"])
         }
     }
 
@@ -614,127 +599,96 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         #expect(reported("/Sessions/Playing/Stopped").first?["Failed"] as? Bool != true)
     }
 
-    @Test func movesADirectSourceToHlsWhenExternalPlaybackStarts() async throws {
+    @Test func switchesEmbeddedDirectPlayTracksInPlaceThroughTheEngineWithoutReloading() async throws {
         routeNegotiation()
 
-        let model = try start()
-        let direct = await nextSource(of: model, after: nil)
+        let engine = SpyPlayerEngine()
+        let session = try #require(sessions.session)
+        let media = CurrentMedia(itemId: "current", seriesId: "show", title: "Current")
 
-        #expect(direct?.playMethod == .directPlay)
+        session.currentMedia = media
 
-        model.externalPlaybackChanged(isActive: true, position: 75)
+        let model = PlaybackModel(session: session, media: media, engine: engine)
 
-        let hls = await nextSource(of: model, after: direct)
-        let request = try #require(negotiations().last)
+        model.start()
+        await eventually { model.source != nil }
+
+        #expect(engine.loadedSources.count == 1)
+
+        engine.currentTime = 44
+        model.selectAudioTrack(2)
+        await eventually { model.source?.selectedAudioIndex == 2 }
+
+        // Switched natively: stayed on direct play, no second PlaybackInfo request.
+        #expect(model.source?.playMethod == .directPlay)
+        #expect(negotiations().count == 1)
+        #expect(engine.nativeAudioSelections.map(\.index) == [2])
+
+        model.selectSubtitleTrack(3)
+        await eventually { model.source?.selectedSubtitleIndex == 3 }
+        #expect(model.source?.playMethod == .directPlay)
+        #expect(negotiations().count == 1)
+        #expect(engine.nativeSubtitleSelections.map { $0?.index } == [3])
+
+        // External subtitles cannot be selected natively and fall back to HLS.
+        let beforeExternal = model.source
+
+        model.selectSubtitleTrack(4)
+        let hls = await nextSource(of: model, after: beforeExternal)
 
         #expect(hls?.playMethod == .transcode)
-        #expect(hls?.media.resumePositionSeconds == 75)
-        #expect(hls?.selectedAudioIndex == 1)
-        #expect(request["EnableDirectPlay"] as? Bool == false)
-        #expect(request["MediaSourceId"] as? String == "ms")
-        #expect(request["AudioStreamIndex"] as? Int == 1)
-        await eventually { !reported("/Sessions/Playing/Stopped").isEmpty && reported("/Sessions/Playing").count == 2 }
-        // Moving to HLS is not a failure, and the old source stops at the position.
-        #expect(reported("/Sessions/Playing/Stopped").first?["Failed"] as? Bool != true)
-        #expect(reported("/Sessions/Playing/Stopped").first?["PositionTicks"] as? Int == 750_000_000)
-        #expect(reported("/Sessions/Playing").last?["PlayMethod"] as? String == "Transcode")
+        #expect(hls?.selectedSubtitleIndex == 4)
+        #expect(engine.loadedSources.count == 2)
+
+        model.stop()
+        #expect(engine.didStop)
     }
 
-    @Test func leavesAnHlsSourceAloneWhenExternalPlaybackStarts() async throws {
+    @Test func fallsBackToHlsWhenTheEngineCannotMatchANativeTrack() async throws {
         routeNegotiation()
 
-        let model = try start()
+        let engine = SpyPlayerEngine()
+
+        engine.allowsNativeTrackSelection = false
+
+        let session = try #require(sessions.session)
+        let media = CurrentMedia(itemId: "current", seriesId: "show", title: "Current")
+
+        session.currentMedia = media
+
+        let model = PlaybackModel(session: session, media: media, engine: engine)
+
+        model.start()
         let direct = await nextSource(of: model, after: nil)
 
-        model.selectAudioTrack(2, at: 10)
-
-        let hls = await nextSource(of: model, after: direct)
-        let negotiated = negotiations().count
-
-        model.externalPlaybackChanged(isActive: true, position: 20)
-        try await Task.sleep(for: .milliseconds(100))
-
-        #expect(model.source == hls)
-        #expect(negotiations().count == negotiated)
-    }
-
-    @Test func negotiatesLaterItemsWithoutDirectPlayWhileExternalPlaybackIsActive() async throws {
-        routeNegotiation()
-        routeNextNegotiation()
-
-        let model = try start()
-        let direct = await nextSource(of: model, after: nil)
-
-        await eventually { model.nextMedia != nil }
-        model.externalPlaybackChanged(isActive: true, position: 5)
-        _ = await nextSource(of: model, after: direct)
-        model.playUpNext(at: 6)
-        await eventually { model.media.itemId == "next" && model.source != nil }
-
-        let next = try #require(reported("/Items/next/PlaybackInfo").last)
-
-        #expect(next["EnableDirectPlay"] as? Bool == false)
-        #expect(next["EnableDirectStream"] as? Bool == false)
-    }
-
-    @Test func prefetchesTheNextSourceWithoutDirectPlayWhileExternalPlaybackIsActive() async throws {
-        routeNegotiation()
-        routeNextNegotiation()
-
-        let model = try start()
-        let direct = await nextSource(of: model, after: nil)
-
-        await eventually { model.nextMedia != nil }
-        model.externalPlaybackChanged(isActive: true, position: 5)
-        _ = await nextSource(of: model, after: direct)
-        model.playerTick(position: 970, duration: 1000)
-        await eventually { model.hasPrefetchedSource }
-
-        let prefetch = try #require(reported("/Items/next/PlaybackInfo").last)
-
-        #expect(prefetch["EnableDirectPlay"] as? Bool == false)
-    }
-
-    @Test func dropsAPrefetchedDirectSourceWhenExternalPlaybackStarts() async throws {
-        routeNegotiation()
-        routeNextNegotiation()
-
-        let model = try start()
-        let direct = await nextSource(of: model, after: nil)
-
-        await eventually { model.nextMedia != nil }
-        model.playerTick(position: 970, duration: 1000)
-        await eventually { model.hasPrefetchedSource }
-
-        // The prefetched source is direct play, which a receiver cannot fetch.
-        model.externalPlaybackChanged(isActive: true, position: 971)
-        _ = await nextSource(of: model, after: direct)
-
-        #expect(!model.hasPrefetchedSource)
-    }
-
-    @Test func negotiatesNormallyAgainOnceExternalPlaybackStops() async throws {
-        routeNegotiation()
-        routeNextNegotiation()
-
-        let model = try start()
-        let direct = await nextSource(of: model, after: nil)
-
-        await eventually { model.nextMedia != nil }
-        model.externalPlaybackChanged(isActive: true, position: 5)
+        model.selectAudioTrack(2, at: 30)
 
         let hls = await nextSource(of: model, after: direct)
 
-        model.externalPlaybackChanged(isActive: false, position: 8)
-        try await Task.sleep(for: .milliseconds(100))
+        #expect(hls?.playMethod == .transcode)
+        #expect(hls?.selectedAudioIndex == 2)
+    }
 
-        // The current item is left as it is.
-        #expect(model.source == hls)
+    @Test func drivesSkipSeeksAndEventsThroughTheAttachedEngine() async throws {
+        routeSegments()
 
-        model.playUpNext(at: 9)
-        await eventually { model.media.itemId == "next" && model.source != nil }
+        let engine = SpyPlayerEngine()
+        let session = try #require(sessions.session)
+        let media = CurrentMedia(itemId: "current", seriesId: "show", title: "Current")
 
-        #expect(reported("/Items/next/PlaybackInfo").last?["EnableDirectPlay"] as? Bool == true)
+        session.currentMedia = media
+
+        let model = PlaybackModel(session: session, media: media, engine: engine)
+
+        model.start()
+        await eventually { model.source != nil }
+        try await Task.sleep(for: .milliseconds(30))
+
+        engine.onEvent?(.tick(position: 15, duration: 100))
+        #expect(model.skipPrompt?.targetSeconds == 40)
+
+        model.skipActiveSegment()
+        #expect(engine.seekedPositions == [40])
     }
 
     @Test func switchesSubtitlesOnAndOffKeepingTheAudio() async throws {
@@ -1201,5 +1155,55 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         // The server has trickplay for the previous item only.
         #expect(trickplayLookups().last?.values("ids") == ["next"])
         #expect(model.trickplay == nil)
+    }
+}
+
+@MainActor
+private final class SpyPlayerEngine: PlayerEngine {
+    var currentTime: Double = 0
+    var duration: Double?
+    var isPlaying = true
+    var onEvent: (@MainActor (PlayerEngineEvent) -> Void)?
+
+    var loadedSources: [PlaybackSource] = []
+    var nativeAudioSelections: [PlaybackTrack] = []
+    var nativeSubtitleSelections: [PlaybackTrack?] = []
+    var seekedPositions: [Double] = []
+    var didStop = false
+    var allowsNativeTrackSelection = true
+
+    func load(_ source: PlaybackSource) {
+        loadedSources.append(source)
+    }
+
+    func selectNativeAudioTrack(_ track: PlaybackTrack) async -> Bool {
+        nativeAudioSelections.append(track)
+        return allowsNativeTrackSelection
+    }
+
+    func selectNativeSubtitleTrack(_ track: PlaybackTrack?) async -> Bool {
+        nativeSubtitleSelections.append(track)
+        return allowsNativeTrackSelection
+    }
+
+    func seek(to seconds: Double) {
+        seekedPositions.append(seconds)
+    }
+
+    func skip(by seconds: Double) {
+        currentTime += seconds
+    }
+
+    func togglePlayPause() {
+        isPlaying.toggle()
+    }
+
+    func pause() {
+        isPlaying = false
+    }
+
+    func stop() {
+        didStop = true
+        onEvent = nil
     }
 }

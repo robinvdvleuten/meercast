@@ -10,7 +10,7 @@ public final class ActiveSession {
     public let user: SessionUser
     /// The user's profile photo, when they have one.
     public let userImageURL: URL?
-    public let client: JellyfinClient
+    public let client: any JellyfinMediaClient
     public private(set) var queue: QueueContext
     /// Preview ranks the current item once; play consumes it and must not
     /// rerank it. Never persisted.
@@ -18,9 +18,15 @@ public final class ActiveSession {
 
     @ObservationIgnored private let persistQueue: (QueueContext) -> Void
 
-    init(user: SessionUser, client: JellyfinClient, queue: QueueContext, persistQueue: @escaping (QueueContext) -> Void) {
+    init(
+        user: SessionUser,
+        userImageURL: URL?,
+        client: any JellyfinMediaClient,
+        queue: QueueContext,
+        persistQueue: @escaping (QueueContext) -> Void = { _ in }
+    ) {
         self.user = user
-        self.userImageURL = client.api.userImageURL(userId: user.id, tag: user.imageTag)
+        self.userImageURL = userImageURL
         self.client = client
         self.queue = queue
         self.persistQueue = persistQueue
@@ -263,6 +269,7 @@ public final class SessionModel {
 
         return ActiveSession(
             user: userSession.user,
+            userImageURL: api.userImageURL(userId: userSession.user.id, tag: userSession.user.imageTag),
             client: JellyfinClient(api: api, userId: userId),
             queue: persistedQueues[userId] ?? QueueContext()
         ) { [weak self] queue in

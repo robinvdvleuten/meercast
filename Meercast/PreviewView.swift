@@ -338,24 +338,21 @@ struct PreviewView: View {
     /// Episodes add an "S1 · E2 · Episode" line under it.
     @ViewBuilder
     private func titleBlock(_ current: CurrentMedia) -> some View {
-        let headline = current.seriesName ?? current.title
-        let episodeLine = [current.episodeLabel, current.seriesName == nil ? nil : current.title].compactMap(\.self).joined(separator: " · ")
-
         VStack(alignment: .leading, spacing: 8) {
             if let logoURL = current.logoURL {
                 ArtworkImage(url: logoURL, contentMode: .fit) {
-                    titleText(headline)
+                    titleText(current.headline)
                 }
                 // A fixed-height box, so the layout does not shift when the
                 // logo finishes loading.
                 .frame(maxWidth: Theme.logoMaxWidth, alignment: .bottomLeading)
                 .frame(height: Theme.logoMaxHeight, alignment: .bottomLeading)
-                .accessibilityLabel(headline)
+                .accessibilityLabel(current.headline)
             } else {
-                titleText(headline)
+                titleText(current.headline)
             }
 
-            if !episodeLine.isEmpty {
+            if let episodeLine = current.episodeLine {
                 Text(episodeLine)
                     .font(Theme.episodeFont)
                     .foregroundStyle(.white)

@@ -39,7 +39,7 @@ extension JellyfinAPI {
         query.add("userId", userId)
         query.add("tag", tag)
 
-        return url("/UserImage", query: query.items)
+        return optionalURL("/UserImage", query: query.items)
     }
 
     public func startQuickConnect() async throws -> QuickConnectSession {

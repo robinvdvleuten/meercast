@@ -7,7 +7,7 @@ A violated rule is a defect to fix, not an observation: report it as a defect, n
 ## Architecture
 
 - Domain decisions live in `MeercastKit`. A view or `PlayerDriver` that decides what to play, rank, persist or retry is a defect; they render model state and dispatch actions. [docs/architecture.md](docs/architecture.md)
-- Only `MeercastKit` talks to Jellyfin, and all HTTP goes through `JellyfinAPI`. A `URLSession` call elsewhere is a defect. [docs/jellyfin-client.md](docs/jellyfin-client.md)
+- Only `MeercastKit` talks to Jellyfin APIs, and all API HTTP goes through `JellyfinAPI` (the app target's `ImageLoader` is the only artwork fetch session). A `URLSession` call elsewhere is a defect. [docs/jellyfin-client.md](docs/jellyfin-client.md)
 - Routing is derived from state in `RootView`. A router, redirect logic or navigation flag is a defect. [docs/architecture.md](docs/architecture.md)
 - The app targets tvOS only. A platform conditional (`#if os(...)`) or code for another platform is a defect; `#if canImport(UIKit)` in `MeercastKit`, for its macOS test build, is the exception. [AGENTS.md](AGENTS.md)
 - Colours come from `Color.accentColor` or the default tint, not literal values. [docs/architecture.md](docs/architecture.md)
@@ -32,8 +32,7 @@ A violated rule is a defect to fix, not an observation: report it as a defect, n
 - One persistent `AVPlayer` per playback screen, items swapped with `replaceCurrentItem`, never a second player or overlapping transcodes. [docs/playback-and-queue.md](docs/playback-and-queue.md)
 - Playstate reports are keyed by the current source: one stop per source, through the serial chain, and reporting failures never affect playback. [docs/playback-and-queue.md](docs/playback-and-queue.md)
 - A change to the device profile or failure recovery keeps the documented ordering and says how it was checked on screen, because a moving position does not prove video is playing. [docs/playback-and-queue.md](docs/playback-and-queue.md)
-- Picture in Picture, Now Playing updates and general background playback stay disabled. [docs/playback-and-queue.md](docs/playback-and-queue.md)
-- Behaviour that is unverified on hardware (AirPlay) is described as unverified, not as working. [docs/playback-and-queue.md](docs/playback-and-queue.md)
+- Picture in Picture, Now Playing updates, AirPlay external playback and general background playback stay disabled. [docs/playback-and-queue.md](docs/playback-and-queue.md)
 
 ## Sessions and persistence
 

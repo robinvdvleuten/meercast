@@ -112,15 +112,25 @@ public struct JellyfinAPI: Sendable {
         ].joined(separator: ", ")
     }
 
-    func url(_ path: String, query: [URLQueryItem] = []) -> URL {
+    func optionalURL(_ path: String, query: [URLQueryItem] = []) -> URL? {
         // Plain concatenation keeps a base path such as `/stable` intact.
-        var components = URLComponents(string: baseURL.absoluteString + path)!
+        guard var components = URLComponents(string: baseURL.absoluteString + path) else {
+            return nil
+        }
 
         if !query.isEmpty {
             components.queryItems = query
         }
 
-        return components.url!
+        return components.url
+    }
+
+    func url(_ path: String, query: [URLQueryItem] = []) throws -> URL {
+        guard let url = optionalURL(path, query: query) else {
+            throw MeercastError(localized: "Enter a valid Jellyfin server URL.")
+        }
+
+        return url
     }
 
     /// Resolves a server-relative URL (such as a transcoding URL) against
@@ -175,7 +185,7 @@ public struct JellyfinAPI: Sendable {
         accept: String = "application/json",
         cachePolicy: URLRequest.CachePolicy = .useProtocolCachePolicy
     ) async throws -> Data {
-        var request = URLRequest(url: url(path, query: query), cachePolicy: cachePolicy, timeoutInterval: Self.requestTimeout)
+        var request = URLRequest(url: try url(path, query: query), cachePolicy: cachePolicy, timeoutInterval: Self.requestTimeout)
 
         request.httpMethod = method
         request.setValue(authorizationHeader, forHTTPHeaderField: "Authorization")
@@ -199,33 +209,8 @@ public struct JellyfinAPI: Sendable {
         try JSONDecoder().decode(Response.self, from: data)
     }
 
-    /// Request bodies use camelCase Swift properties; Jellyfin expects
-    /// PascalCase. Bodies contain no dictionaries, so converting every key
-    /// is safe.
-    private static let encoder: JSONEncoder = {
-        let encoder = JSONEncoder()
-
-        encoder.keyEncodingStrategy = .custom { codingPath in
-            let key = codingPath.last!.stringValue
-
-            return PascalCaseKey(stringValue: key.prefix(1).uppercased() + key.dropFirst())
-        }
-
-        return encoder
-    }()
-}
-
-private struct PascalCaseKey: CodingKey {
-    var stringValue: String
-    var intValue: Int? { nil }
-
-    init(stringValue: String) {
-        self.stringValue = stringValue
-    }
-
-    init?(intValue: Int) {
-        nil
-    }
+    /// Request bodies declare explicit PascalCase `CodingKeys` in `Models.swift`.
+    private static let encoder = JSONEncoder()
 }
 
 /// `encodeURIComponent`-equivalent escaping for authorization header values.

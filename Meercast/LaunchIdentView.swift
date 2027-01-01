@@ -5,9 +5,9 @@ import UIKit
 
 /// The logo ident over the app at launch, cold or warm. The app underneath
 /// restores its session and loads its first screen, or refreshes it,
-/// meanwhile; `LaunchIdent` decides what
-/// shows, this view plays the video and reports what happened. Select,
-/// Play/Pause or Menu on the Siri Remote skip it.
+/// meanwhile; `LaunchIdent` decides what shows, this view plays the muted
+/// video alongside its `AVAudioPlayer` sting and reports what happened.
+/// Select, Play/Pause or Menu on the Siri Remote skip it.
 struct LaunchIdentOverlay: View {
     @Binding var ident: LaunchIdent
 
@@ -83,15 +83,17 @@ struct LaunchIdentOverlay: View {
     private func play() async {
         isFocused = true
 
-        guard let url = Bundle.main.url(forResource: "ident-landscape", withExtension: "mp4") else {
+        guard let videoURL = Bundle.main.url(forResource: "ident-landscape", withExtension: "mp4") else {
             Log.error("ident.resource_missing")
             end(.failed)
             return
         }
 
+        let stingURL = Bundle.main.url(forResource: "ident-sting", withExtension: "m4a")
+
         Log.info("ident.started", ["launch": ident.launch.rawValue])
 
-        for await event in player.play(url) {
+        for await event in player.play(videoURL: videoURL, stingURL: stingURL) {
             switch event {
             case .firstFrame:
                 Log.info("ident.first_frame")
@@ -120,10 +122,9 @@ struct LaunchIdentOverlay: View {
     }
 
     /// Applies `change`; when it ended the ident, fades the last frame out
-    /// over the app and stops the player (fading its sound out when it was
-    /// cut short), which hands the audio session back to playback and then
-    /// lets the app take input. Without a fade that happens in this same
-    /// update.
+    /// over the app and stops the player (fading the sting when cut short),
+    /// which hands the audio session back to playback and lets the app take
+    /// input.
     private func update(_ change: (inout LaunchIdent) -> Bool) {
         var next = ident
 
@@ -154,9 +155,11 @@ struct LaunchIdentOverlay: View {
     }
 }
 
-/// Plays one bundled video into a layer, with no controls, AirPlay route,
-/// Picture in Picture, Now Playing info or remote commands: a bare `AVPlayer`
-/// publishes none of them, and external playback is turned off.
+/// Plays the bundled ident video muted into an `AVPlayerLayer` alongside a
+/// separate `AVAudioPlayer` for the sound sting. Keeping the video player
+/// muted avoids `AVMutableAudioMix` volume-ramp races and lets `AVAudioPlayer`
+/// fade out natively (`setVolume(0, fadeDuration:)`) and release the audio
+/// session cleanly.
 @MainActor
 final class IdentPlayer {
     enum Event: Sendable {
@@ -167,26 +170,27 @@ final class IdentPlayer {
 
     fileprivate lazy var view = PlayerLayerView()
 
-    private var player: AVPlayer?
-    private var audioTrack: AVAssetTrack?
+    private var videoPlayer: AVPlayer?
+    private var audioPlayer: AVAudioPlayer?
     private var finishing: Task<Void, Never>?
     private var events: AsyncStream<Event>.Continuation?
     private var observations: [NSKeyValueObservation] = []
     private var notificationObservers: [any NSObjectProtocol] = []
     private var ownsAudioSession = false
 
-    /// Starts `url` and reports its first frame on screen, its end, or its
-    /// failure, until `stop()`.
-    func play(_ url: URL) -> AsyncStream<Event> {
+    /// Starts `videoURL` (muted) and `stingURL` (via `AVAudioPlayer`),
+    /// reporting first frame, end, or failure until `stop()`.
+    func play(videoURL: URL, stingURL: URL?) -> AsyncStream<Event> {
         let (stream, events) = AsyncStream.makeStream(of: Event.self)
-        let item = AVPlayerItem(url: url)
-        let player = AVPlayer(playerItem: item)
+        let item = AVPlayerItem(url: videoURL)
+        let videoPlayer = AVPlayer(playerItem: item)
 
-        player.allowsExternalPlayback = false
-        player.actionAtItemEnd = .pause
-        self.player = player
+        videoPlayer.isMuted = true
+        videoPlayer.allowsExternalPlayback = false
+        videoPlayer.actionAtItemEnd = .pause
+        self.videoPlayer = videoPlayer
         self.events = events
-        view.playerLayer.player = player
+        view.playerLayer.player = videoPlayer
 
         observations = [
             view.playerLayer.observe(\.isReadyForDisplay, options: [.new]) { layer, _ in
@@ -210,63 +214,44 @@ final class IdentPlayer {
             },
         ]
 
-        // Mixes with other apps' audio; active before the player starts, so
-        // the player never activates a session of another category.
-        ownsAudioSession = true
-        AppAudioSession.configureForIdent()
-        player.play()
+        if let stingURL {
+            do {
+                let sting = try AVAudioPlayer(contentsOf: stingURL)
 
-        Task { [weak self] in
-            let track = try? await item.asset.loadTracks(withMediaType: .audio).first
-            self?.audioTrack = track
+                sting.prepareToPlay()
+                ownsAudioSession = true
+                AppAudioSession.configureForIdent()
+                sting.play()
+                audioPlayer = sting
+            } catch {
+                Log.warn("ident.sting_failed", ["error": error])
+            }
         }
+
+        videoPlayer.play()
 
         return stream
     }
 
-    /// Holds the current frame on screen for the picture's fade out, and
-    /// gives the audio session back to playback. With `fadingAudio` the
-    /// sound first ramps down to silence over `Motion.crossFade` instead of
-    /// stopping mid-waveform, which clicks.
-    ///
-    /// `handedBack` runs once the session is set up for playback again: at
-    /// once without a fade (or when nothing played), after the ramp with
-    /// one. If the paused player still held the session it does not run;
-    /// `stop()` forces the hand-back, and the app takes input once the
-    /// ident is gone either way.
-    ///
-    /// A skip before the audio track has loaded (a few milliseconds) stops
-    /// without a ramp; the sting is digital silence for its first 0.395 s,
-    /// so that cannot click.
+    /// Holds the current video frame for the picture's fade-out and releases
+    /// the audio session back to playback. When `fadingAudio` is true, the
+    /// sting ramps down smoothly over `Motion.crossFade` using
+    /// `AVAudioPlayer.setVolume(_:fadeDuration:)` before stopping.
     func finish(fadingAudio: Bool, handedBack: @escaping @MainActor () -> Void) {
         guard finishing == nil else {
             return
         }
 
-        guard let player else {
+        videoPlayer?.pause()
+
+        guard fadingAudio, let audioPlayer, audioPlayer.isPlaying else {
+            audioPlayer?.stop()
+            releaseAudioSession()
             handedBack()
             return
         }
 
-        guard fadingAudio, let audioTrack, let item = player.currentItem else {
-            player.pause()
-
-            if releaseAudioSession() {
-                handedBack()
-            }
-
-            return
-        }
-
-        let ramp = AVMutableAudioMixInputParameters(track: audioTrack)
-        let duration = CMTime(seconds: Motion.crossFade, preferredTimescale: 600)
-
-        ramp.setVolumeRamp(fromStartVolume: 1, toEndVolume: 0, timeRange: CMTimeRange(start: item.currentTime(), duration: duration))
-
-        let mix = AVMutableAudioMix()
-        mix.inputParameters = [ramp]
-        item.audioMix = mix
-
+        audioPlayer.setVolume(0, fadeDuration: Motion.crossFade)
         finishing = Task { [weak self] in
             try? await Task.sleep(for: .seconds(Motion.crossFade))
 
@@ -274,16 +259,13 @@ final class IdentPlayer {
                 return
             }
 
-            self.player?.pause()
-
-            if releaseAudioSession() {
-                handedBack()
-            }
+            self.audioPlayer?.stop()
+            self.releaseAudioSession()
+            handedBack()
         }
     }
 
-    /// Tears the player down once a fading sound has finished, so leaving
-    /// for the background does not cut it off either.
+    /// Tears both players down once any audio fade finishes.
     func stop() {
         observations = []
         notificationObservers.forEach(NotificationCenter.default.removeObserver)
@@ -295,24 +277,20 @@ final class IdentPlayer {
 
         Task {
             await finishing?.value
-            player?.pause()
-            player?.replaceCurrentItem(with: nil)
+            audioPlayer?.stop()
+            audioPlayer = nil
+            videoPlayer?.pause()
+            videoPlayer?.replaceCurrentItem(with: nil)
             view.playerLayer.player = nil
-            player = nil
+            videoPlayer = nil
             releaseAudioSession(force: true)
         }
     }
 
-    /// The session goes back to playback once: on pause, or, if the paused
-    /// player still held it, on `stop()` once the player let go.
-    /// Returns whether the session is no longer the ident's.
-    @discardableResult
-    private func releaseAudioSession(force: Bool = false) -> Bool {
+    private func releaseAudioSession(force: Bool = false) {
         if ownsAudioSession, AppAudioSession.endIdent(force: force) {
             ownsAudioSession = false
         }
-
-        return !ownsAudioSession
     }
 }
 

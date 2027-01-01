@@ -202,6 +202,8 @@ private func routeItems(
 
         let queuePage = try #require(mock.requests("GET", "/Items").last)
 
+        #expect(queuePage.values("includeItemTypes") == ["Series", "Movie", "Video", "MusicVideo", "Trailer"])
+        #expect(queuePage.values("mediaTypes").isEmpty)
         #expect(queuePage.values("sortBy") == ["Random"])
         #expect(queuePage.values("fields").contains("Overview"))
         #expect(queuePage.values("enableImageTypes").contains("Logo"))
@@ -210,6 +212,46 @@ private func routeItems(
         #expect(queuePage.values("tags") == ["meercast"])
         #expect(queuePage.values("fields").contains("Tags"))
         #expect(queuePage.value("enableUserData") == "true")
+    }
+
+    @Test func resolvesATaggedSeriesUnitToItsNextEpisodeAndSkipsEmptySeries() async throws {
+        mock.on("GET", "/UserItems/Resume", json: items([]))
+        routeItems(
+            mock,
+            queue: [
+                item("empty-show", type: "Series"),
+                item("active-show", type: "Series"),
+            ]
+        )
+        mock.on("GET", "/Shows/empty-show/Episodes", json: items([]))
+        mock.on(
+            "GET", "/Shows/active-show/Episodes",
+            json: items([
+                item("e1", series: "active-show", season: 1, episode: 1, played: true),
+                item("e2", series: "active-show", season: 1, episode: 2),
+            ])
+        )
+
+        let current = try await mock.client().startupMedia(lastActiveItemId: nil, recentItemIds: [], recentSeriesIds: [])
+
+        #expect(current.itemId == "e2")
+        #expect(current.seriesId == "active-show")
+    }
+
+    @Test func fallsBackToDirectlyTaggedEpisodesWhenNoTopLevelUnitIsTagged() async throws {
+        mock.on("GET", "/UserItems/Resume", json: items([]))
+        mock.on("GET", "/Items") { request in
+            if request.values("includeItemTypes") == ["Episode"] {
+                return .json(items([item("solo-ep", series: "untagged-show", season: 1, episode: 1)]))
+            }
+
+            return .json(items([]))
+        }
+        mock.on("GET", "/Shows/untagged-show/Episodes", json: items([item("solo-ep", series: "untagged-show", season: 1, episode: 1)]))
+
+        let current = try await mock.client().startupMedia(lastActiveItemId: nil, recentItemIds: [], recentSeriesIds: [])
+
+        #expect(current.itemId == "solo-ep")
     }
 
     @Test func acceptsAValidLastActiveHintEvenWhenTheQueuePrefetchFails() async throws {
@@ -553,6 +595,24 @@ private func routeItems(
         let request = try #require(mock.requests("POST", "/Items/item-1/PlaybackInfo").first)
 
         #expect(request.json["MaxStreamingBitrate"] as? Int == 120_000_000)
+    }
+
+    @Test func detectsLocalNetworkHostsAndSkipsBitrateProbing() async throws {
+        for local in [
+            "localhost", "127.0.0.1", "10.0.0.5", "172.16.0.1", "172.31.255.254", "192.168.1.10", "169.254.1.2", "jellyfin.local", "nas", "::1", "fe80::1",
+            "fd00::1",
+        ] {
+            #expect(isLocalNetworkHost(local))
+        }
+
+        for remote in ["demo.jellyfin.org", "jellyfin.example.test", "172.32.0.1", "8.8.8.8", nil, ""] {
+            #expect(!isLocalNetworkHost(remote))
+        }
+
+        let localApi = try JellyfinAPI(
+            serverUrl: "http://jellyfin.local:8096", deviceId: "device-id", accessToken: "token", urlSession: MockJellyfin.urlSession)
+
+        #expect(await measuredPlaybackBitrate(localApi) == maxPlaybackBitrate)
     }
 
     @Test func boundsHowLongAnApiRequestMayWait() async throws {
