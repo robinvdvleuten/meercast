@@ -1,3 +1,11 @@
 # Releasing to TestFlight
 
-Run the `TestFlight` workflow (`.github/workflows/testflight.yml`) from the Actions tab; it is manual only and uploads the tvOS build. The build number is the workflow's run number plus 5 (App Store Connect rejects a number it has seen; the offset covers the builds uploaded by hand, 1 to 3, 6 and 7, and is raised by one for every further one), so `CURRENT_PROJECT_VERSION` in `project.yml` is only the local default; `MARKETING_VERSION` matches the App Store Connect version and is raised by hand. The archive is built with `CODE_SIGNING_ALLOWED=NO`, because signing it needs a development profile, which fails while the team has no registered Apple TV ("Your team has no devices"); `xcodebuild -exportArchive -allowProvisioningUpdates` then signs it for distribution with a cloud-managed certificate and uploads it (`.github/ExportOptions.plist`). It authenticates with an App Store Connect team API key (Admin role) from the repository secrets `APP_STORE_CONNECT_KEY` (the `.p8` contents), `APP_STORE_CONNECT_KEY_ID` and `APP_STORE_CONNECT_ISSUER_ID`. The same two commands work from a Mac signed in to team `2QECHVMRS3` in Xcode › Settings › Accounts, without the key flags.
+- **Trigger**: run `.github/workflows/testflight.yml` manually (`workflow_dispatch`) from the Actions tab to upload the tvOS build.
+- **Versions and build numbers**:
+  - `BUILD_NUMBER` is `GITHUB_RUN_NUMBER + 5` (App Store Connect rejects previously seen numbers; the offset covers manual uploads 1–3, 6, and 7 — raise it by 1 for any future manual upload).
+  - `CURRENT_PROJECT_VERSION` in `project.yml` is only the local default; `MARKETING_VERSION` matches App Store Connect and is bumped by hand.
+- **Archiving and signing**:
+  - Archives with `CODE_SIGNING_ALLOWED=NO` because signed tvOS archives require a development profile (unavailable while the team has no registered Apple TV).
+  - `xcodebuild -exportArchive -allowProvisioningUpdates` signs for distribution with a cloud-managed certificate and uploads using `.github/ExportOptions.plist`.
+  - CI authenticates via an App Store Connect team API key (Admin role) stored in secrets `APP_STORE_CONNECT_KEY` (`.p8` contents), `APP_STORE_CONNECT_KEY_ID`, and `APP_STORE_CONNECT_ISSUER_ID`.
+  - The same two `xcodebuild` commands work locally from a Mac signed in to team `2QECHVMRS3` in Xcode › Settings › Accounts without the key flags.
