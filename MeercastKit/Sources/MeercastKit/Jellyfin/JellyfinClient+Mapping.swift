@@ -1,7 +1,6 @@
 import Foundation
 
-/// Server-side resize hints; without them Jellyfin serves original files.
-/// Thumbnails fill the Up Next tile, at most 640pt wide on a 2x TV.
+/// Server-side resize hints; without them Jellyfin serves original full-resolution files.
 private let thumbnailImageQuery = [URLQueryItem(name: "maxWidth", value: "1280"), URLQueryItem(name: "quality", value: "80")]
 private let backdropImageQuery = [URLQueryItem(name: "maxWidth", value: "1920"), URLQueryItem(name: "quality", value: "80")]
 private let logoImageQuery = [URLQueryItem(name: "maxWidth", value: "1000"), URLQueryItem(name: "quality", value: "90")]
@@ -42,7 +41,6 @@ extension JellyfinClient {
         )
     }
 
-    /// The item's own logo, else the logo it inherits from its series.
     nonisolated func logoURL(_ item: JellyfinItem) -> URL? {
         if let id = item.id, let tag = item.imageTags?[ImageType.logo.rawValue] {
             return imageURL(itemId: id, type: .logo, tag: tag, query: logoImageQuery)
@@ -55,8 +53,6 @@ extension JellyfinClient {
         return nil
     }
 
-    /// The show backdrop. Episodes use only their parent's backdrop, never
-    /// their own still.
     nonisolated func backdropURL(_ item: JellyfinItem) -> URL? {
         if item.type != BaseItemKind.episode.rawValue, let id = item.id, let tag = item.backdropImageTags?.first {
             return imageURL(itemId: id, type: .backdrop, tag: tag, query: backdropImageQuery)
@@ -83,24 +79,31 @@ extension JellyfinClient {
         _ options: PlaybackOptions,
         playSessionId: String?
     ) -> PlaybackSource? {
-        var source: PlaybackSource?
+        var match: (source: PlaybackSource, info: MediaSourceInfo)?
 
         if options.allowsDirect {
-            source =
-                mediaSources.lazy.compactMap { self.directPlaySource(media, $0, playSessionId) }.first
-                ?? mediaSources.lazy.compactMap { self.directStreamSource(media, $0, playSessionId) }.first
+            match =
+                mediaSources.lazy.compactMap { info in self.directPlaySource(media, info, playSessionId).map { ($0, info) } }.first
+                ?? mediaSources.lazy.compactMap { info in self.directStreamSource(media, info, playSessionId).map { ($0, info) } }.first
         }
 
-        guard var source = source ?? mediaSources.lazy.compactMap({ self.transcodeSource(media, $0, playSessionId) }).first else {
+        guard
+            let (initialSource, mediaSource) = match
+                ?? mediaSources.lazy.compactMap({ info in self.transcodeSource(media, info, playSessionId).map { ($0, info) } }).first
+        else {
             return nil
         }
 
-        // The request's choice wins; Jellyfin's echo may be missing on servers
-        // that do not report it.
-        let mediaSource = mediaSources.first { $0.id == source.mediaSourceId }
+        var source = initialSource
 
-        source.selectedAudioIndex = options.audioStreamIndex ?? mediaSource?.defaultAudioStreamIndex ?? fileDefaultAudioIndex(source.audioTracks)
-        source.selectedSubtitleIndex = (options.subtitleStreamIndex ?? mediaSource?.defaultSubtitleStreamIndex).flatMap { $0 >= 0 ? $0 : nil }
+        // Request's explicit choice wins because some servers omit echoing it.
+        source.selectedAudioIndex = options.audioStreamIndex ?? mediaSource.defaultAudioStreamIndex ?? fileDefaultAudioIndex(source.audioTracks)
+        source.selectedSubtitleIndex =
+            switch options.subtitleSelection {
+            case .serverDefault: mediaSource.defaultSubtitleStreamIndex.flatMap { $0 >= 0 ? $0 : nil }
+            case .off: nil
+            case .index(let index): index >= 0 ? index : nil
+            }
 
         return source
     }
@@ -158,7 +161,7 @@ extension JellyfinClient {
         )
     }
 
-    /// Jellyfin's transcoding URL already carries its own api key.
+    // Jellyfin's transcoding URL already carries its own api key.
     private nonisolated func transcodeSource(_ media: CurrentMedia, _ mediaSource: MediaSourceInfo, _ playSessionId: String?) -> PlaybackSource? {
         guard let transcodingUrl = mediaSource.transcodingUrl, let url = api.absoluteURL(transcodingUrl) else {
             return nil
@@ -175,13 +178,15 @@ extension JellyfinClient {
         url: URL,
         headers: [String: String]
     ) -> PlaybackSource {
-        let streams = (mediaSource.mediaStreams ?? []).filter { $0.index != nil }
+        let streams = (mediaSource.mediaStreams ?? []).compactMap { stream in
+            stream.index.map { (stream, $0) }
+        }
 
         return PlaybackSource(
             media: media,
-            audioTracks: streams.filter { $0.type == MediaStreamType.audio.rawValue }.map { playbackTrack($0) },
-            subtitleTracks: streams.filter { $0.type == MediaStreamType.subtitle.rawValue }.map { stream in
-                var track = playbackTrack(stream)
+            audioTracks: streams.filter { $0.0.type == MediaStreamType.audio.rawValue }.map { playbackTrack($0.0, index: $0.1) },
+            subtitleTracks: streams.filter { $0.0.type == MediaStreamType.subtitle.rawValue }.map { stream, index in
+                var track = playbackTrack(stream, index: index)
 
                 track.deliveryMethod = stream.deliveryMethod
                 track.isExternal = stream.isExternal ?? false
@@ -213,9 +218,7 @@ extension JellyfinClient {
         )
     }
 
-    /// Reporting the tracks in use is how Jellyfin remembers the user's choice
-    /// (`RememberAudioSelections`, `RememberSubtitleSelections`), so the app
-    /// keeps no track preference of its own.
+    /// Jellyfin persists track preferences from playstate reports (`RememberAudioSelections`/`RememberSubtitleSelections`).
     nonisolated func activePlaystateInfo(_ source: PlaybackSource, _ positionSeconds: Double) -> PlaystateInfo {
         var info = playstateInfo(source, positionSeconds)
 
@@ -254,8 +257,9 @@ func playbackCandidate(_ item: JellyfinItem) -> PlaybackCandidate? {
     )
 }
 
+/// Jellyfin can leave residual position ticks on fully played items.
 func isPartiallyWatched(_ item: JellyfinItem) -> Bool {
-    (item.userData?.playbackPositionTicks ?? 0) > 0
+    (item.userData?.playbackPositionTicks ?? 0) > 0 && item.userData?.played != true
 }
 
 /// Series progress means actually watched: marked played or carrying a
@@ -263,7 +267,7 @@ func isPartiallyWatched(_ item: JellyfinItem) -> Bool {
 /// start, so an episode abandoned early (position reset, never played) must
 /// not count, or the series would skip past it forever.
 func hasPlaybackProgress(_ item: JellyfinItem) -> Bool {
-    isPartiallyWatched(item) || item.userData?.played == true
+    (item.userData?.playbackPositionTicks ?? 0) > 0 || item.userData?.played == true
 }
 
 func hasMeercastTag(_ item: JellyfinItem) -> Bool {
@@ -281,10 +285,10 @@ func normalizedContainer(_ container: String?) -> String? {
     return first?.isEmpty == false ? first : nil
 }
 
-func playbackTrack(_ stream: MediaStream) -> PlaybackTrack {
+func playbackTrack(_ stream: MediaStream, index: Int) -> PlaybackTrack {
     PlaybackTrack(
         displayTitle: stream.displayTitle,
-        index: stream.index ?? 0,
+        index: index,
         isDefault: stream.isDefault ?? false,
         language: stream.language
     )

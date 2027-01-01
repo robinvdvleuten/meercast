@@ -90,11 +90,14 @@ private func makeManifest(
 
 private struct SheetLoadError: Error {}
 
-/// Loads `"sheet-<index>"`, holding back the indexes in `held` until released.
 private final class SheetLoader: Sendable {
-    private let state = Mutex<(requested: [Int], held: Set<Int>, failing: Set<Int>)>(([], [], []))
+    private let state = Mutex<(requested: [Int], finished: Set<Int>, held: Set<Int>, failing: Set<Int>)>(([], [], [], []))
 
     var requested: [Int] { state.withLock { $0.requested } }
+
+    func isFinished(_ index: Int) -> Bool {
+        state.withLock { $0.finished.contains(index) }
+    }
 
     func hold(_ index: Int) {
         state.withLock { _ = $0.held.insert(index) }
@@ -116,6 +119,8 @@ private final class SheetLoader: Sendable {
 
     func load(_ sheet: TrickplaySheet) async throws -> String {
         state.withLock { $0.requested.append(sheet.index) }
+
+        defer { state.withLock { _ = $0.finished.insert(sheet.index) } }
 
         while state.withLock({ $0.held.contains(sheet.index) }) {
             try await Task.sleep(for: .milliseconds(5))
@@ -153,7 +158,7 @@ private final class SheetLoader: Sendable {
         #expect(loader.requested == [0])
     }
 
-    @Test func cancelsALoadTheScrubMovedAwayFrom() async throws {
+    @Test func cancelsALoadTheScrubMovedAwayFrom() async {
         let cache = cache()
 
         loader.hold(0)
@@ -163,13 +168,13 @@ private final class SheetLoader: Sendable {
         cache.request(sheet(1))
         await eventually { cache.sheet(sheet(1)) == "sheet-1" }
         loader.release(0)
-        try await Task.sleep(for: .milliseconds(30))
+        await eventually { loader.isFinished(0) }
 
         #expect(cache.sheet(sheet(0)) == nil)
         #expect(!cache.hasFailed(sheet(0)))
     }
 
-    @Test func cancelsLoadsWhenNoSheetIsNeeded() async throws {
+    @Test func cancelsLoadsWhenNoSheetIsNeeded() async {
         let cache = cache()
 
         loader.hold(0)
@@ -178,7 +183,7 @@ private final class SheetLoader: Sendable {
 
         cache.request(nil)
         loader.release(0)
-        try await Task.sleep(for: .milliseconds(30))
+        await eventually { loader.isFinished(0) }
 
         #expect(cache.sheet(sheet(0)) == nil)
     }

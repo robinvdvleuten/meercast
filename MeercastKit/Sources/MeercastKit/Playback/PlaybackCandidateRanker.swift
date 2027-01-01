@@ -1,19 +1,12 @@
 import Foundation
 
 public let recentSeriesHistoryLimit = 5
-/// Items churn once per playback (unlike series, of which only a few are
-/// active at once), so the item window is deeper. It stays well below the
-/// ranked queue sample size so soft demotion always leaves fresh candidates.
 public let recentItemHistoryLimit = 25
 
-/// Prepends `id` to a most-recent-first history, de-duplicating and capping
-/// at `limit`.
-public func pushRecent(_ history: [String], _ id: String?, limit: Int) -> [String] {
-    guard let id else {
-        return Array(history.prefix(limit))
-    }
+public func pushRecent(_ history: [String], _ id: String?, limit: Int? = nil) -> [String] {
+    let updated = id.map { id in [id] + history.filter { $0 != id } } ?? history
 
-    return Array(([id] + history.filter { $0 != id }).prefix(limit))
+    return limit.map { Array(updated.prefix($0)) } ?? updated
 }
 
 public func pushRecentSeries(_ history: [String], _ seriesId: String?) -> [String] {
@@ -59,15 +52,10 @@ public struct PlaybackCandidate: Equatable, Sendable {
     }
 }
 
-/// Every queue signal in one place.
 public struct PlaybackQueueContext: Equatable, Sendable {
-    /// Hard-excluded item ids: never ranked, never returned.
     public var excludeItemIds: [String]
-    /// Hard-excluded series ids: no candidate of that series is ranked.
     public var excludeSeriesIds: [String]
-    /// Recently completed item ids, most-recent-first: soft demotion only.
     public var recentItemIds: [String]
-    /// Recently completed series ids, most-recent-first: soft demotion only.
     public var recentSeriesIds: [String]
 
     public init(
@@ -85,7 +73,6 @@ public struct PlaybackQueueContext: Equatable, Sendable {
 
 // MARK: - Typed rank keys
 
-/// Ascending optional ordering where missing values sort last.
 public struct OptionalLast<Value: Comparable & Sendable>: Comparable, Sendable {
     public var value: Value?
 
@@ -102,33 +89,26 @@ public struct OptionalLast<Value: Comparable & Sendable>: Comparable, Sendable {
     }
 }
 
-/// Resumable items always sort ahead of non-resumable ones.
 public enum ResumeRank: Comparable, Sendable {
     case resumable
     case notResumable
 }
 
-/// Soft recency demotion: absent ids sort first, most-recent sorts last.
 public enum RecencyRank: Comparable, Sendable {
     case notRecent
-    /// Larger values mean more recently played, so they sort later.
     case recent(Int)
 }
 
-/// Continuation within a sequence unit: the most recently watched series
-/// sorts first, non-continuing series sort last.
 public enum ContinuationRank: Comparable, Sendable {
     case continuing(Int)
     case none
 }
 
-/// Never-played items sort before played items, then least-recently-played first.
 public enum PlayHistoryRank: Comparable, Sendable {
     case neverPlayed
     case played(Date)
 }
 
-/// Canonical ordering of episodes inside a series.
 public struct EpisodeOrderKey: Comparable, Sendable {
     public var season: OptionalLast<Int>
     public var episode: OptionalLast<Int>
@@ -145,7 +125,6 @@ public struct EpisodeOrderKey: Comparable, Sendable {
     }
 }
 
-/// Orders members inside one sequence unit; the minimum member is the unit head.
 public struct WithinUnitRankKey: Comparable, Sendable {
     public var playHistory: PlayHistoryRank
     public var continuation: ContinuationRank
@@ -159,7 +138,6 @@ public struct WithinUnitRankKey: Comparable, Sendable {
     }
 }
 
-/// Orders units against each other by their head's properties.
 public struct UnitHeadRankKey: Comparable, Sendable {
     public var recentItem: RecencyRank
     public var recentSeries: RecencyRank
@@ -179,7 +157,6 @@ public struct UnitHeadRankKey: Comparable, Sendable {
     }
 }
 
-/// Complete, strongly-typed total order key for one eligible candidate.
 public struct CandidateRankKey: Comparable, Sendable {
     public var resume: ResumeRank
     public var head: UnitHeadRankKey
@@ -192,37 +169,28 @@ public struct CandidateRankKey: Comparable, Sendable {
     }
 }
 
-/// Ranks playback candidates best-first by computing one `CandidateRankKey`
-/// per candidate and sorting once, which is a total order by construction.
-///
-/// Hard exclusions are dropped before any key is computed and never
-/// returned; an empty result means the exclusions exhausted the pool. Soft
-/// recency signals only demote.
 public func rankPlaybackCandidates(
     _ candidates: [PlaybackCandidate],
     context: PlaybackQueueContext = PlaybackQueueContext()
 ) -> [PlaybackCandidate] {
-    buildRankedEntries(candidates, context: context).map(\.entry.candidate)
+    buildRankedEntries(partitionPlaybackCandidates(candidates, context: context).eligible, context: context).map(\.entry.candidate)
 }
 
 public struct PlaybackRankingExplanation: Equatable, Sendable {
-    /// True when the candidate was hard-excluded and never ranked.
     public var excluded: Bool
     public var id: String
     public var isUnitHead: Bool
-    /// The typed rank key used to sort this candidate; `nil` when excluded.
     public var key: CandidateRankKey?
     public var originalIndex: Int
     public var sequenceTag: String?
 }
 
-/// Debug/test view of the ranking: the typed keys the sort uses, in ranked
-/// order, followed by the hard-excluded candidates.
 public func explainPlaybackRanking(
     _ candidates: [PlaybackCandidate],
     context: PlaybackQueueContext = PlaybackQueueContext()
 ) -> [PlaybackRankingExplanation] {
-    let ranked = buildRankedEntries(candidates, context: context).map { ranked in
+    let partitioned = partitionPlaybackCandidates(candidates, context: context)
+    let ranked = buildRankedEntries(partitioned.eligible, context: context).map { ranked in
         PlaybackRankingExplanation(
             excluded: false,
             id: ranked.entry.candidate.id,
@@ -232,7 +200,7 @@ public func explainPlaybackRanking(
             sequenceTag: ranked.entry.sequenceTag
         )
     }
-    let excluded = partitionPlaybackCandidates(candidates, context: context).excluded.map { excluded in
+    let excluded = partitioned.excluded.map { excluded in
         PlaybackRankingExplanation(
             excluded: true,
             id: excluded.candidate.id,
@@ -274,8 +242,7 @@ enum JellyfinDate {
 
 // MARK: - Decoration
 
-/// A candidate with its normalized rank fields, computed once per pass.
-struct DecoratedCandidate {
+private struct DecoratedCandidate {
     var candidate: PlaybackCandidate
     var continuation: ContinuationRank
     var episodeOrder: EpisodeOrderKey
@@ -316,10 +283,7 @@ private enum SequenceSeriesKey: Hashable {
     case item(tag: String, id: String)
 }
 
-/// Splits candidates into eligible and hard-excluded before any rank keys
-/// are computed, so excluded candidates cannot influence sequence grouping,
-/// tag-group order, or original-index tiebreaks.
-func partitionPlaybackCandidates(
+private func partitionPlaybackCandidates(
     _ candidates: [PlaybackCandidate],
     context: PlaybackQueueContext
 ) -> (eligible: [PlaybackCandidate], excluded: [(candidate: PlaybackCandidate, originalIndex: Int)]) {
@@ -348,9 +312,6 @@ private func isResumable(_ candidate: PlaybackCandidate) -> Bool {
     (candidate.playbackPositionTicks ?? 0) > 0 && candidate.played != true
 }
 
-/// Soft demotion: ids not played recently sort first; recent ids sort
-/// most-recent-last. Nothing is excluded, so playback keeps flowing in small
-/// libraries.
 private func recencyRank(_ id: String?, _ recentIds: [String]) -> RecencyRank {
     guard let id, let index = recentIds.firstIndex(of: id) else {
         return .notRecent
@@ -359,9 +320,6 @@ private func recencyRank(_ id: String?, _ recentIds: [String]) -> RecencyRank {
     return .recent(recentIds.count - index)
 }
 
-/// Position of the candidate's series in the recent history (0 = most
-/// recent), so the actively watched series keeps playing before its
-/// sequence siblings.
 private func continuationRank(_ candidate: PlaybackCandidate, _ recentSeriesIds: [String]) -> ContinuationRank {
     guard let seriesId = candidate.seriesId, let index = recentSeriesIds.firstIndex(of: seriesId) else {
         return .none
@@ -370,8 +328,6 @@ private func continuationRank(_ candidate: PlaybackCandidate, _ recentSeriesIds:
     return .continuing(index)
 }
 
-/// Maps each sequence tag shared by more than one candidate to the earliest
-/// index where it occurs. Tags on a single candidate impose no ordering.
 private func sharedTagFirstIndexes(_ candidates: [PlaybackCandidate]) -> [String: Int] {
     var counts: [String: Int] = [:]
     var firstIndexes: [String: Int] = [:]
@@ -386,8 +342,6 @@ private func sharedTagFirstIndexes(_ candidates: [PlaybackCandidate]) -> [String
     return firstIndexes.filter { (counts[$0.key] ?? 0) > 1 }
 }
 
-/// The governing tag of a multi-tag candidate is the one whose group appears
-/// earliest, ties broken alphabetically for deterministic keys.
 private func governingSequenceTag(_ candidate: PlaybackCandidate, _ sharedTagFirstIndexes: [String: Int]) -> String? {
     let shared: [(tag: String, index: Int)] = candidate.sequenceTags.compactMap { tag in
         sharedTagFirstIndexes[tag].map { (tag: tag, index: $0) }
@@ -406,9 +360,6 @@ private func sequenceSeriesKey(_ candidate: PlaybackCandidate, _ sequenceTag: St
     return candidate.seriesId.map { .series(tag: sequenceTag, id: $0) } ?? .item(tag: sequenceTag, id: candidate.id)
 }
 
-/// Orders the series inside each sequence tag: tag position, then the
-/// series' earliest air date, then earliest index. This makes crossover
-/// sequences play their series in chronological order.
 private func sequenceSeriesRanks(
     _ entries: [(airDate: OptionalLast<Date>, index: Int, sequenceKey: SequenceSeriesKey?, sequenceTag: String?)],
     _ sharedTagFirstIndexes: [String: Int]
@@ -448,9 +399,7 @@ private func sequenceSeriesRanks(
     return Dictionary(uniqueKeysWithValues: ordered.enumerated().map { ($0.element.key, $0.offset) })
 }
 
-/// Single decoration pass: every rank field is computed exactly once per
-/// candidate before sorting.
-func buildRankingEntries(_ candidates: [PlaybackCandidate], context: PlaybackQueueContext) -> [DecoratedCandidate] {
+private func buildRankingEntries(_ candidates: [PlaybackCandidate], context: PlaybackQueueContext) -> [DecoratedCandidate] {
     let sharedTags = sharedTagFirstIndexes(candidates)
     let partials = candidates.enumerated().map { index, candidate in
         let sequenceTag = governingSequenceTag(candidate, sharedTags)
@@ -490,16 +439,12 @@ func buildRankingEntries(_ candidates: [PlaybackCandidate], context: PlaybackQue
 
 // MARK: - Sequence units
 
-struct SequenceUnitPlacement {
+private struct SequenceUnitPlacement {
     var head: DecoratedCandidate
     var withinUnitIndex: Int
 }
 
-/// Every candidate belongs to exactly one sequence unit: all candidates
-/// sharing its governing tag, or a singleton of itself. A unit competes
-/// against outsiders through its head and its members keep their
-/// within-unit order behind it. Keyed by candidate index.
-func buildSequenceUnitPlacements(_ entries: [DecoratedCandidate]) -> [Int: SequenceUnitPlacement] {
+private func buildSequenceUnitPlacements(_ entries: [DecoratedCandidate]) -> [Int: SequenceUnitPlacement] {
     var units: [String: [DecoratedCandidate]] = [:]
     var placements: [Int: SequenceUnitPlacement] = [:]
 
@@ -522,16 +467,14 @@ func buildSequenceUnitPlacements(_ entries: [DecoratedCandidate]) -> [Int: Seque
     return placements
 }
 
-struct RankedEntry {
+private struct RankedEntry {
     var entry: DecoratedCandidate
     var head: DecoratedCandidate
     var key: CandidateRankKey
 }
 
-/// Assembles `CandidateRankKey` for every eligible candidate and sorts once.
-/// This is the single code path behind both ranking and explanation.
-func buildRankedEntries(_ candidates: [PlaybackCandidate], context: PlaybackQueueContext) -> [RankedEntry] {
-    let entries = buildRankingEntries(partitionPlaybackCandidates(candidates, context: context).eligible, context: context)
+private func buildRankedEntries(_ eligible: [PlaybackCandidate], context: PlaybackQueueContext) -> [RankedEntry] {
+    let entries = buildRankingEntries(eligible, context: context)
     let placements = buildSequenceUnitPlacements(entries)
 
     return

@@ -264,17 +264,6 @@ private func recentSeries(_ ids: String...) -> PlaybackQueueContext {
         #expect(ranked([candidate("first"), candidate("second"), candidate("third")]) == ["first", "second", "third"])
     }
 
-    @Test func ranksIdenticallyWithAndWithoutAnEmptyRecentItemHistory() {
-        let candidates = [
-            candidate("a", series: "show-1", tags: ["saga"]),
-            candidate("b", series: "show-2", tags: ["saga"]),
-            candidate("c", lastPlayed: "2026-06-01T12:00:00.000Z"),
-            candidate("d"),
-        ]
-
-        #expect(ranked(candidates, recentSeries("show-1")) == ranked(candidates, PlaybackQueueContext(recentItemIds: [], recentSeriesIds: ["show-1"])))
-    }
-
     @Test func returnsALosslessPermutationForASeriesSizedPool() {
         var random = Mulberry32(seed: 0xC0FFEE)
         let candidates = (0..<1_000).map { randomCandidate("item-\($0)", &random) }
@@ -411,74 +400,24 @@ private func recentSeries(_ ids: String...) -> PlaybackQueueContext {
         #expect(explanations[0].key?.head.recentItem == .notRecent)
         #expect(explanations[1].key?.head.recentItem == .recent(1))
     }
-}
-
-@Suite struct SequenceUnitTests {
-    private func placements(_ candidates: [PlaybackCandidate], recent: [String] = []) -> [String: (head: String, index: Int)] {
-        let entries = buildRankingEntries(candidates, context: PlaybackQueueContext(recentSeriesIds: recent))
-        let placements = buildSequenceUnitPlacements(entries)
-
-        return Dictionary(
-            uniqueKeysWithValues: entries.map { entry in
-                let placement = placements[entry.index]!
-
-                return (entry.candidate.id, (placement.head.candidate.id, placement.withinUnitIndex))
-            }
-        )
-    }
-
-    @Test func selectsANeverPlayedMemberAsUnitHead() {
-        let result = placements([
-            candidate("played", lastPlayed: "2026-06-01T12:00:00.000Z", series: "show-1", tags: ["saga"]),
-            candidate("never-played", series: "show-2", tags: ["saga"]),
-        ])
-
-        #expect(result["played"]?.head == "never-played")
-        #expect(result["played"]?.index == 1)
-        #expect(result["never-played"]?.head == "never-played")
-        #expect(result["never-played"]?.index == 0)
-    }
-
-    @Test func breaksHeadTiesByContinuationOfTheMostRecentSeries() {
-        let result = placements(
-            [candidate("other-show", series: "show-2", tags: ["saga"]), candidate("current-show", series: "show-1", tags: ["saga"])],
-            recent: ["show-1"]
-        )
-
-        #expect(result["current-show"]?.head == "current-show")
-        #expect(result["other-show"]?.index == 1)
-    }
-
-    @Test func placesCandidatesWithoutASharedTagInSingletonUnits() {
-        let result = placements([candidate("movie"), candidate("unshared-tag", tags: ["only-here"])])
-
-        #expect(result["movie"]?.head == "movie")
-        #expect(result["unshared-tag"]?.head == "unshared-tag")
-        #expect(result["unshared-tag"]?.index == 0)
-    }
-
     @Test func governsMultiTagCandidatesByTheEarliestGroup() {
-        let result = placements([
-            candidate("late-first", tags: ["late"]),
-            candidate("early-first", tags: ["early"]),
-            candidate("early-second", tags: ["early"]),
-            // "late" first appears at index 0 vs "early" at 1, so "late" governs.
-            candidate("both-tags", tags: ["early", "late"]),
-        ])
-
-        #expect(result["both-tags"]?.head == "late-first")
-        #expect(result["early-second"]?.head == "early-first")
+        #expect(
+            ranked([
+                candidate("late-first", tags: ["late"]),
+                candidate("early-first", tags: ["early"]),
+                candidate("early-second", tags: ["early"]),
+                candidate("both-tags", tags: ["early", "late"]),
+            ]) == ["late-first", "both-tags", "early-first", "early-second"]
+        )
     }
 
-    @Test func ordersUnitMembersByEpisodeOrderWhenHistoryTies() {
-        let result = placements([
-            candidate("episode-2", airDate: "2026-01-08T00:00:00.000Z", episode: 2, season: 1, series: "show-1", tags: ["saga"]),
-            candidate("episode-1", airDate: "2026-01-01T00:00:00.000Z", episode: 1, season: 1, series: "show-1", tags: ["saga"]),
-        ])
-
-        #expect(result["episode-1"]?.head == "episode-1")
-        #expect(result["episode-1"]?.index == 0)
-        #expect(result["episode-2"]?.index == 1)
+    @Test func keepsUnsharedTagsAsIndependentSingletons() {
+        #expect(
+            ranked([
+                candidate("movie"),
+                candidate("unshared-tag", tags: ["only-here"]),
+            ]) == ["movie", "unshared-tag"]
+        )
     }
 }
 

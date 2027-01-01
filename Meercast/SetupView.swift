@@ -1,8 +1,6 @@
 import MeercastKit
 import SwiftUI
 
-/// Onboarding in steps: pick a server (typed, recent, or found on the
-/// network), pick a profile, and approve this device with Quick Connect.
 struct SetupView: View {
     private enum Focus: Hashable {
         case connect
@@ -59,14 +57,9 @@ struct SetupView: View {
             .padding(.horizontal, 24)
             .padding(.vertical, 40)
             .frame(maxWidth: .infinity)
-            // Each step settles into the next: the server collapses into its
-            // summary, the profiles give way to Quick Connect, and the chosen
-            // profile's photo moves into the panel.
             .animation(motion.layoutChange, value: setup.status)
         }
         .background(Theme.background)
-        // Also where focus goes when the focused profile disappears (for the
-        // Quick Connect panel, say), so it never falls to Change Server.
         .defaultFocus($focus, preferredFocus)
         .task {
             await setup.reconnectSavedServerIfNeeded()
@@ -83,12 +76,8 @@ struct SetupView: View {
             draftServerUrl = serverUrl
         }
         .onChange(of: setup.status) { _, status in
-            switch status {
-            case .serverReady: focus = .user(setup.connectedServer?.users.first?.id)
-            case .quickConnectPending: focus = .cancel
-            case .failed: focus = setup.connectedServer == nil ? .connect : .retry
-            case .editingServer: focus = .connect
-            case .loadingServer, .authenticated: break
+            if status != .loadingServer, status != .authenticated {
+                focus = preferredFocus
             }
         }
     }
@@ -142,7 +131,6 @@ struct SetupView: View {
                     }
                     .primaryActionStyle()
                     .controlSize(.large)
-                    .disabled(!setup.canEditServer)
                     .focused($focus, equals: .connect)
                 }
             }
@@ -150,8 +138,6 @@ struct SetupView: View {
             if setup.canEditServer {
                 recentServers
 
-                // Without the multicast entitlement the search cannot even be
-                // sent; offering it would only ever say "nothing found".
                 if setup.isDiscoveryAvailable {
                     discoveredServers
                 }
@@ -178,10 +164,7 @@ struct SetupView: View {
     }
 
     private var discoveredServers: some View {
-        let recentUrls = Set(sessions.recentServers.map { $0.url.lowercased() })
-        let servers = setup.discoveredServers.filter { server in
-            !recentUrls.contains((try? normalizeServerUrl(server.address))?.lowercased() ?? server.address)
-        }
+        let servers = setup.availableDiscoveredServers
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
@@ -222,12 +205,9 @@ struct SetupView: View {
                 .entrance(index: index)
             }
         }
-        // Discovery fills the list in later; stagger the servers when the
-        // first ones arrive, not when the empty list appears.
         .entranceGroup(isReady: !servers.isEmpty)
     }
 
-    /// The chosen server, collapsed once it is connected.
     private func serverSummary(_ server: ServerSetupModel.ConnectedServer) -> some View {
         HStack(spacing: 16) {
             Image(systemName: "server.rack")
@@ -261,7 +241,6 @@ struct SetupView: View {
 
     // MARK: Profiles
 
-    /// "Who's watching?": one profile per public user, with their photo.
     private func users(_ server: ServerSetupModel.ConnectedServer) -> some View {
         VStack(alignment: .leading, spacing: 18) {
             Text("Who's watching?")
@@ -295,16 +274,13 @@ struct SetupView: View {
         } label: {
             ProfileTile(name: user.name, imageURL: imageURL, isSaved: isSaved, isSelected: isSelected, userId: user.id, namespace: artwork)
         }
-        .profileButtonStyle()
-        .disabled(setup.status != .serverReady)
+        .buttonStyle(.borderless)
         .focused($focus, equals: .user(user.id))
         .accessibilityLabel("Select \(user.name ?? String(localized: "Jellyfin user"))")
         .accessibilityHint(isSaved ? "Saved session" : "Requires Quick Connect once")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    /// A profile: photo, name, and whether it needs Quick Connect. The tile
-    /// lifts with a white ring while focused.
     private struct ProfileTile: View {
         let name: String?
         let imageURL: URL?
@@ -350,7 +326,7 @@ struct SetupView: View {
     // MARK: Quick Connect
 
     private func quickConnectPanel(_ quickConnect: QuickConnectSession) -> some View {
-        let name = setup.selectedUser?.name ?? "the selected user"
+        let name = setup.selectedUser?.name ?? String(localized: "the selected user")
 
         return VStack(alignment: .leading, spacing: 24) {
             HStack(spacing: 16) {
@@ -429,15 +405,12 @@ struct SetupView: View {
         Task { await setup.connect(to: serverUrl) }
     }
 
-    /// After a failed sign-in, reconnects to the same server for a fresh
-    /// profile list.
     private func retry() {
         connect(to: setup.serverUrl)
     }
 }
 
-/// The server URL field and its live hint. The draft is read only here, so
-/// typing redraws the field and hint, not the whole setup screen.
+/// Keeps `draft` scoped to this subview so typing only redraws the field and hint.
 private struct ServerAddressField: View {
     @Binding var draft: String
     let isEnabled: Bool
@@ -470,20 +443,18 @@ private struct ServerAddressField: View {
         } else {
             switch Result(catching: { try normalizeServerUrl(trimmed) }) {
             case .success(let url):
-                let addedScheme = !trimmed.contains("://")
+                let addedScheme = !hasServerUrlScheme(trimmed)
 
                 Text(addedScheme ? "Connects to \(url). Type http:// first if your server doesn't use HTTPS." : "Connects to \(url).")
                     .foregroundStyle(.secondary)
             case .failure(let error):
-                Text(errorMessage(error, fallback: String(localized: "Enter a valid Jellyfin server URL.")))
+                Text(errorMessage(error))
                     .foregroundStyle(Theme.danger)
             }
         }
     }
 }
 
-/// A server to connect to with one press: a recent one or one found on the
-/// local network.
 private struct ServerChoice: View {
     let name: String?
     let address: String
@@ -546,7 +517,6 @@ private struct QuickConnectStep: View {
     }
 }
 
-/// "Code expires in 4:32", ticking every second.
 private struct QuickConnectCountdown: View {
     let expiresAt: Date
 

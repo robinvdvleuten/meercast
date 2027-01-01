@@ -17,8 +17,26 @@ import Testing
         mock.on("POST", "/Sessions/Logout") { _ in .noContent }
     }
 
-    private func setup(_ sessions: SessionModel, timeout: Duration = .seconds(60)) -> ServerSetupModel {
-        ServerSetupModel(sessions: sessions, pollInterval: .milliseconds(10), pollTimeout: timeout)
+    private func setup(
+        _ sessions: SessionModel,
+        timeout: Duration = .seconds(60),
+        now: Date = Date(timeIntervalSinceReferenceDate: 1_000)
+    ) -> ServerSetupModel {
+        let clock = Mutex(ContinuousClock.now)
+
+        return ServerSetupModel(
+            sessions: sessions,
+            pollInterval: .seconds(2),
+            pollTimeout: timeout,
+            now: { now },
+            monotonicNow: { clock.withLock { $0 } },
+            sleep: { duration in
+                try Task.checkCancellation()
+                clock.withLock { $0 += duration }
+                await Task.yield()
+                try Task.checkCancellation()
+            }
+        )
     }
 
     /// Authorizes the Quick Connect request on the second poll.
@@ -97,29 +115,79 @@ import Testing
         #expect(mock.requests("POST", "/Users/AuthenticateWithQuickConnect").first?.json["Secret"] as? String == "secret")
     }
 
-    @Test func cancelsPollingAndReturnsToTheUserList() async throws {
+    @Test func cancelsPollingAndReturnsToTheUserList() async {
+        mock.on("GET", "/QuickConnect/Connect", json: ["Authenticated": false])
+
+        let sleepCalls = Mutex(0)
+        let sleepCancelled = Mutex(false)
+        let model = ServerSetupModel(
+            sessions: fixture.sessions(),
+            pollInterval: .seconds(2),
+            pollTimeout: .seconds(60),
+            sleep: { _ in
+                let call = sleepCalls.withLock { count in
+                    count += 1
+                    return count
+                }
+
+                if call == 1 {
+                    return
+                }
+
+                do {
+                    try await Task.sleep(for: .seconds(60))
+                } catch {
+                    sleepCancelled.withLock { $0 = true }
+                    throw error
+                }
+            }
+        )
+
+        await model.connect(to: mock.serverUrl)
+        await model.select(PublicUser(id: "user-1", name: "Robin"))
+        await eventually { sleepCalls.withLock { $0 } >= 2 }
+
+        let pollsBeforeCancel = mock.requests("GET", "/QuickConnect/Connect").count
+
+        model.cancelQuickConnect()
+        await eventually { sleepCancelled.withLock { $0 } }
+
+        #expect(model.status == .serverReady)
+        #expect(model.quickConnect == nil)
+        #expect(mock.requests("GET", "/QuickConnect/Connect").count == pollsBeforeCancel)
+    }
+
+    @Test func ignoresRepeatProfilePressesWhileQuickConnectStarts() async {
+        let gate = DispatchSemaphore(value: 0)
+        let entered = Mutex(false)
+
+        mock.on("POST", "/QuickConnect/Initiate") { _ in
+            entered.withLock { $0 = true }
+            gate.wait()
+            return .json(["Code": "123456", "Secret": "secret"])
+        }
         mock.on("GET", "/QuickConnect/Connect", json: ["Authenticated": false])
 
         let model = setup(fixture.sessions())
 
         await model.connect(to: mock.serverUrl)
+
+        let first = Task { await model.select(PublicUser(id: "user-1", name: "Robin")) }
+
+        await eventually { entered.withLock { $0 } }
+
         await model.select(PublicUser(id: "user-1", name: "Robin"))
-        await eventually { !mock.requests("GET", "/QuickConnect/Connect").isEmpty }
-        model.cancelQuickConnect()
+        gate.signal()
+        await first.value
 
-        let polls = mock.requests("GET", "/QuickConnect/Connect").count
-
-        try await Task.sleep(for: .milliseconds(60))
-
-        #expect(model.status == .serverReady)
-        #expect(model.quickConnect == nil)
-        #expect(mock.requests("GET", "/QuickConnect/Connect").count <= polls + 1)
+        #expect(mock.requests("POST", "/QuickConnect/Initiate").count == 1)
+        model.stopPolling()
     }
 
     @Test func timesOutAfterThePollingWindow() async {
         mock.on("GET", "/QuickConnect/Connect", json: ["Authenticated": false])
 
-        let model = setup(fixture.sessions(), timeout: .milliseconds(50))
+        let model = setup(fixture.sessions(), timeout: .seconds(6))
 
         await model.connect(to: mock.serverUrl)
         await model.select(PublicUser(id: "user-1", name: "Robin"))
@@ -255,18 +323,44 @@ import Testing
     @Test func exposesWhenTheQuickConnectCodeExpires() async {
         mock.on("GET", "/QuickConnect/Connect", json: ["Authenticated": false])
 
-        let model = setup(fixture.sessions(), timeout: .seconds(300))
+        let fixedNow = Date(timeIntervalSinceReferenceDate: 10_000)
+        let model = setup(fixture.sessions(), timeout: .seconds(300), now: fixedNow)
 
         await model.connect(to: mock.serverUrl)
         await model.select(PublicUser(id: "user-1", name: "Robin"))
 
-        let remaining = model.quickConnectExpiresAt?.timeIntervalSinceNow ?? 0
-
-        #expect(remaining > 295 && remaining <= 300)
+        #expect(model.quickConnectExpiresAt == fixedNow.addingTimeInterval(300))
 
         model.cancelQuickConnect()
 
         #expect(model.quickConnectExpiresAt == nil)
+    }
+
+    @Test func excludesRecentServersFromAvailableDiscoveredServers() async {
+        let sessions = fixture.sessions()
+
+        sessions.rememberServer(url: "http://192.0.2.10:8096", name: "Living room")
+
+        let duplicate = DiscoveredServer(id: "server-1", name: "Living room", address: "http://192.0.2.10:8096/")
+        let fresh = DiscoveredServer(id: "server-2", name: "Office", address: "http://192.0.2.11:8096")
+        let model = ServerSetupModel(sessions: sessions) { DiscoveryResult(servers: [duplicate, fresh]) }
+
+        await model.discoverServers()
+
+        #expect(model.availableDiscoveredServers == [fresh])
+    }
+
+    @Test func persistsTheNormalizedServerUrlWhenAuthenticating() async {
+        authorize(as: ["Id": "user-1", "Name": "Robin"])
+
+        let sessions = fixture.sessions()
+        let model = setup(sessions)
+
+        await model.connect(to: "  \(mock.serverUrl)/ ")
+        await model.select(PublicUser(id: "user-1", name: "Robin"))
+        await eventually { model.status == .authenticated }
+
+        #expect(sessions.savedServerUrl == mock.serverUrl)
     }
 
     @Test func publishesDiscoveredServers() async {

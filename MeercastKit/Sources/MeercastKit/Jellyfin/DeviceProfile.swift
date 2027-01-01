@@ -2,6 +2,8 @@ import CoreMedia
 import Foundation
 import VideoToolbox
 
+let progressiveDirectPlayContainers = ["mp4", "m4v", "mov"]
+
 /// What `AVPlayer` plays. Apple's HLS only carries HEVC in fMP4, so that comes
 /// first: Jellyfin remuxes H.264 and HEVC into it rather than re-encoding, and
 /// encodes to H.264 when it has to. TS stays as the fallback for media Jellyfin

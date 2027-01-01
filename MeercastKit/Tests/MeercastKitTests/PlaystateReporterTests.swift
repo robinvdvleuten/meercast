@@ -7,33 +7,35 @@ import Testing
 @MainActor
 @Suite
 struct PlaystateReporterTests {
-    private final class RecordingClient: JellyfinMediaClient, Sendable {
-        let userId = "user-1"
+    private final class RecordingClient: PlaystateReporting, Sendable {
         private let events = Mutex<[String]>([])
+        private let startGate = Mutex<CheckedContinuation<Void, Never>?>(nil)
+        private let holdStart: Bool
         private let failStart: Bool
 
-        init(failStart: Bool = false) {
+        init(holdStart: Bool = false, failStart: Bool = false) {
+            self.holdStart = holdStart
             self.failStart = failStart
         }
 
         var recorded: [String] { events.withLock { $0 } }
 
-        func startupMedia(lastActiveItemId: String?, recentItemIds: [String], recentSeriesIds: [String]) async throws -> CurrentMedia {
-            CurrentMedia(itemId: "unused", title: "Unused")
-        }
+        var isWaitingOnStart: Bool { startGate.withLock { $0 != nil } }
 
-        func rankedNextMedia(after current: CurrentMedia, context: PlaybackQueueContext) async throws -> CurrentMedia? { nil }
-        func playbackSource(for media: CurrentMedia, options: PlaybackOptions) async throws -> PlaybackSource {
-            PlaybackSource(
-                media: media, audioTracks: [], subtitleTracks: [], headers: [:], playMethod: .directPlay, url: URL(string: "https://example.test/v.mp4")!)
+        func releaseStart() {
+            startGate.withLock { continuation in
+                continuation?.resume()
+                continuation = nil
+            }
         }
-        func prepareForPlayback() async {}
-        func discardCachedSeriesEpisodes() async {}
-        func mediaSegments(itemId: String) async throws -> [MediaSegment] { [] }
-        func trickplayManifest(itemId: String, mediaSourceId: String, preferredWidth: Int) async throws -> TrickplayManifest? { nil }
-        func trickplaySheet(_ sheet: TrickplaySheet) async throws -> Data { Data() }
 
         func reportPlaybackStarted(_ source: PlaybackSource, positionSeconds: Double) async throws {
+            if holdStart {
+                await withCheckedContinuation { continuation in
+                    startGate.withLock { $0 = continuation }
+                }
+            }
+
             events.withLock { $0.append("start:\(source.media.itemId)@\(Int(positionSeconds))") }
 
             if failStart {
@@ -65,11 +67,13 @@ struct PlaystateReporterTests {
     }
 
     @Test func serializesStartProgressAndAtMostOnceStop() async {
-        let client = RecordingClient()
+        let client = RecordingClient(holdStart: true)
         let reporter = PlaystateReporter(client: client)
         var source = sampleSource()
 
         reporter.start(source)
+        await eventually { client.isWaitingOnStart }
+
         reporter.updatePosition(25)
         source.selectedAudioIndex = 2
         reporter.updateSource(source)
@@ -80,7 +84,10 @@ struct PlaystateReporterTests {
 
         #expect(firstStop?.position == 25)
         #expect(secondStop == nil)
+        // Progress and stop must wait for the in-flight start report.
+        #expect(client.recorded.isEmpty)
 
+        client.releaseStart()
         await eventually { client.recorded.count == 3 }
         #expect(client.recorded == ["start:a@10", "progress:a@25:paused=false:audio=2", "stop:a@25:failed=false"])
     }

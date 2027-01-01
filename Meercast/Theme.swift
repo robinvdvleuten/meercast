@@ -2,7 +2,7 @@ import MeercastKit
 import SwiftUI
 
 enum Theme {
-    static let background = Color(red: 8 / 255, green: 8 / 255, blue: 10 / 255)
+    static let background = Color("LaunchBackground")
     static let surface = Color(red: 23 / 255, green: 23 / 255, blue: 27 / 255)
     static let border = Color(red: 44 / 255, green: 44 / 255, blue: 52 / 255)
     static let danger = Color(red: 1, green: 107 / 255, blue: 107 / 255)
@@ -55,9 +55,6 @@ enum Theme {
     static let scrubPreviewCornerRadius: CGFloat = 12
 }
 
-/// Remote artwork loaded and decoded off the main actor via `ImageLoader`.
-/// Already-cached images render immediately without a flash; uncached images
-/// fade in smoothly once decoded.
 struct ArtworkImage<Fallback: View>: View {
     private enum Phase {
         case loading
@@ -68,9 +65,7 @@ struct ArtworkImage<Fallback: View>: View {
     let url: URL
     let contentMode: ContentMode
     var fadeIn: Animation = .motionFade
-    /// Shows a shimmering surface while loading instead of nothing.
     var shimmers = false
-    /// Runs when the image is ready to display.
     var onLoad: (() -> Void)?
     @ViewBuilder let fallback: Fallback
 
@@ -118,8 +113,9 @@ struct ArtworkImage<Fallback: View>: View {
 
                 withAnimation(fadeIn) {
                     phase = .loaded(image)
+                } completion: {
+                    onLoad?()
                 }
-                onLoad?()
             } catch {
                 guard !Task.isCancelled else {
                     return
@@ -143,7 +139,6 @@ struct ArtworkImage<Fallback: View>: View {
     }
 }
 
-/// The folded M logo in its brand colours, scaling with the text beside it.
 struct BrandMark: View {
     @ScaledMetric private var height: CGFloat
 
@@ -159,7 +154,6 @@ struct BrandMark: View {
     }
 }
 
-/// A user's profile photo, falling back to coloured initials.
 struct UserAvatar: View {
     let name: String?
     let imageURL: URL?
@@ -187,6 +181,47 @@ extension ArtworkImage where Fallback == Color {
     }
 }
 
+struct BackdropImage: View {
+    let url: URL?
+
+    @State private var backdrops = BackdropLayers<URL>()
+
+    var body: some View {
+        ZStack {
+            ForEach(backdrops.layers, id: \.self) { url in
+                ArtworkImage(url: url, contentMode: .fill, fadeIn: .motionCrossFade, onLoad: { backdrops.didSettle(url) }) {
+                    Theme.background
+                }
+            }
+        }
+        .onChange(of: url, initial: true) { _, url in
+            backdrops.request(url)
+        }
+    }
+}
+
+struct TitleArtwork<Fallback: View>: View {
+    let logoURL: URL?
+    let headline: String
+    let maxWidth: CGFloat
+    let height: CGFloat
+    @ViewBuilder let fallback: Fallback
+
+    var body: some View {
+        if let logoURL {
+            ArtworkImage(url: logoURL, contentMode: .fit) {
+                fallback
+            }
+            // Fixed-height box prevents layout shift when the logo finishes loading.
+            .frame(maxWidth: maxWidth, alignment: .bottomLeading)
+            .frame(height: height, alignment: .bottomLeading)
+            .accessibilityLabel(headline)
+        } else {
+            fallback
+        }
+    }
+}
+
 private let avatarColors: [Color] = [
     Color(red: 0x0A / 255, green: 0x84 / 255, blue: 0xFF / 255),
     Color(red: 0xFF / 255, green: 0x37 / 255, blue: 0x5F / 255),
@@ -198,16 +233,14 @@ private let avatarColors: [Color] = [
     Color(red: 0x5E / 255, green: 0x5C / 255, blue: 0xE6 / 255),
 ]
 
-/// Deterministic avatar colour derived from a user's name.
-func avatarColor(_ name: String?) -> Color {
+private func avatarColor(_ name: String?) -> Color {
     let key = name.flatMap { $0.isEmpty ? nil : $0 } ?? "?"
     let hash = key.utf16.reduce(Int32(0)) { hash, unit in hash &* 31 &+ Int32(unit) }
 
     return avatarColors[Int(hash.magnitude) % avatarColors.count]
 }
 
-/// Up to two uppercase initials for a display name.
-func avatarInitials(_ name: String?) -> String {
+private func avatarInitials(_ name: String?) -> String {
     let parts = (name ?? "").split(whereSeparator: \.isWhitespace)
 
     guard let first = parts.first?.first else {
@@ -220,8 +253,6 @@ func avatarInitials(_ name: String?) -> String {
 }
 
 extension View {
-    /// The one dominant action, filled with the coral accent: a tinted
-    /// bordered button that turns white while focused.
     func primaryActionStyle() -> some View {
         buttonStyle(.bordered).tint(.accentColor)
     }
@@ -229,21 +260,10 @@ extension View {
     func secondaryActionStyle() -> some View {
         buttonStyle(.bordered)
     }
-
-    /// For labels that draw their own focus effect (`ProfileTile`), so the
-    /// system adds no platter. It still lifts and glazes the first image in
-    /// the label; labels with images that must keep their look use
-    /// `SelfFocusedButtonStyle`.
-    func profileButtonStyle() -> some View {
-        buttonStyle(.borderless)
-    }
 }
 
-/// The label as it is, with no focus effect of the system's: no platter, and
-/// none of the lift and Liquid Glass `.borderless` gives the first image in
-/// a label (which turned the Up Next card's coral ring white). The
-/// label shows focus itself through `\.isFocused` (`TransportBar`,
-/// `UpNextCompactCard`).
+/// Suppresses the system focus platter and the Liquid Glass glazing `.borderless`
+/// applies to the first image in a label; labels draw focus via `\.isFocused`.
 struct SelfFocusedButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -251,9 +271,8 @@ struct SelfFocusedButtonStyle: ButtonStyle {
     }
 }
 
-/// An action label over artwork or video. The system colours unfocused
-/// bordered labels with the accent, which is hard to read over artwork; keep them
-/// white and switch to dark once the focused platter turns white.
+/// Keeps unfocused bordered labels white over artwork/video (tvOS otherwise tints
+/// them with accentColor) and switches to black on the focused white platter.
 struct ActionLabel: View {
     private let title: Text
     private let systemImage: String?
@@ -265,7 +284,6 @@ struct ActionLabel: View {
         self.systemImage = systemImage
     }
 
-    /// For a title that is already localized, such as a skip prompt's.
     init(verbatim title: String, systemImage: String? = nil) {
         self.title = Text(verbatim: title)
         self.systemImage = systemImage
@@ -287,7 +305,6 @@ struct ActionLabel: View {
     }
 }
 
-/// Year, runtime, official rating, and community rating, in the caller's font.
 struct MediaMetadataLine: View {
     let media: CurrentMedia
 
@@ -316,9 +333,6 @@ struct MediaMetadataLine: View {
     }
 }
 
-/// A resumable item's progress bar and "12 min left". The bar fills to its
-/// value when it appears and when the value changes; with Reduce Motion it
-/// shows the value at once.
 struct ResumeProgressRow: View {
     let progress: Double
     let remainingLabel: String
@@ -332,12 +346,8 @@ struct ResumeProgressRow: View {
                 .progressViewStyle(.linear)
                 .frame(width: Theme.progressWidth)
                 .onChange(of: progress, initial: true) { _, progress in
-                    if motion.reduceMotion {
+                    withAnimation(motion.progressFill) {
                         shownProgress = progress
-                    } else {
-                        withAnimation(.motionFill) {
-                            shownProgress = progress
-                        }
                     }
                 }
 

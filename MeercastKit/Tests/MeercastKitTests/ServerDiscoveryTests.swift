@@ -32,7 +32,7 @@ import Testing
 
     @Test func findingNothingStaysAvailable() async throws {
         let responder = try UDPResponder(answers: [])
-        let result = await ServerDiscovery.discover(hosts: [inet_addr("127.0.0.1")], port: responder.port, duration: .milliseconds(300), maxServers: 15)
+        let result = await ServerDiscovery.discover(hosts: [inet_addr("127.0.0.1")], port: responder.port, duration: .milliseconds(100), maxServers: 15)
 
         #expect(result.isAvailable)
         #expect(result.servers.isEmpty)
@@ -46,7 +46,7 @@ import Testing
             #"{"Address":"http://192.0.2.11:8096","Id":"server-2","Name":"Office"}"#,
         ])
 
-        let result = await ServerDiscovery.discover(hosts: [inet_addr("127.0.0.1")], port: responder.port, duration: .seconds(1), maxServers: 15)
+        let result = await ServerDiscovery.discover(hosts: [inet_addr("127.0.0.1")], port: responder.port, duration: .seconds(1), maxServers: 2)
 
         #expect(result.isAvailable)
         #expect(result.servers.map(\.id) == ["server-1", "server-2"])

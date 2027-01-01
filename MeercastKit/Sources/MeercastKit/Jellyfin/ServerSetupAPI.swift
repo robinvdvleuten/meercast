@@ -1,8 +1,13 @@
 import Foundation
 
-public struct ServerDetails: Equatable, Sendable {
+public struct ServerDetails: Decodable, Equatable, Sendable {
     public var serverName: String?
     public var version: String?
+
+    enum CodingKeys: String, CodingKey {
+        case serverName = "ServerName"
+        case version = "Version"
+    }
 }
 
 public struct QuickConnectSession: Equatable, Sendable {
@@ -10,25 +15,25 @@ public struct QuickConnectSession: Equatable, Sendable {
     public var secret: String
 }
 
-public struct QuickConnectAuthResult: Sendable {
+public struct QuickConnectAuthResult: Decodable, Sendable {
     public var accessToken: String?
     public var user: PublicUser?
+
+    enum CodingKeys: String, CodingKey {
+        case accessToken = "AccessToken"
+        case user = "User"
+    }
 }
 
-/// Unauthenticated setup calls: public discovery and the Quick Connect
-/// device-login flow.
 extension JellyfinAPI {
     public func serverDetails() async throws -> ServerDetails {
-        let info: ServerInfo = try await get("/System/Info/Public")
-
-        return ServerDetails(serverName: info.serverName, version: info.version)
+        try await get("/System/Info/Public")
     }
 
     public func publicUsers() async throws -> [PublicUser] {
         try await get("/Users/Public")
     }
 
-    /// The user's profile photo, or `nil` when they have none.
     public func userImageURL(userId: String?, tag: String?) -> URL? {
         guard let userId, let tag else {
             return nil
@@ -58,7 +63,6 @@ extension JellyfinAPI {
         return QuickConnectSession(code: code, secret: secret)
     }
 
-    /// Whether the Quick Connect request has been authorized yet.
     public func isQuickConnectAuthorized(secret: String) async throws -> Bool {
         let result: QuickConnectResult = try await get(
             "/QuickConnect/Connect",
@@ -69,18 +73,12 @@ extension JellyfinAPI {
     }
 
     public func authenticateQuickConnect(secret: String) async throws -> QuickConnectAuthResult {
-        let result: AuthenticationResult = try await post(
+        try await post(
             "/Users/AuthenticateWithQuickConnect",
             body: QuickConnectDto(secret: secret)
         )
-
-        return QuickConnectAuthResult(accessToken: result.accessToken, user: result.user)
     }
 
-    /// Revokes an access token server-side (`/Sessions/Logout`). Quick
-    /// Connect authentication never stores the token on this api, so it is
-    /// applied just for the revocation call. Best-effort: failures are
-    /// logged, never thrown.
     public func revokeAccessToken(_ accessToken: String?) async {
         guard let accessToken, !accessToken.isEmpty else {
             return

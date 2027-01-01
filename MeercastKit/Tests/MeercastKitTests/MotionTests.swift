@@ -17,15 +17,10 @@ struct MotionTests {
         #expect(full.entranceDelay(index: -1) == 0)
     }
 
-    @Test func entersEverythingTogetherWithReduceMotion() {
+    @Test func disablesStaggerRiseAndFocusLiftWithReduceMotion() {
         #expect((0...10).allSatisfy { reduced.entranceDelay(index: $0) == 0 })
-        #expect(reduced.entranceOffset == 0)
-        #expect(full.entranceOffset > 0)
-    }
-
-    @Test func dropsMovementWithReduceMotion() {
-        #expect(full.shimmers && full.matchesGeometry && full.animatesLayout && full.playsLaunchIdent)
-        #expect(!reduced.shimmers && !reduced.matchesGeometry && !reduced.animatesLayout && !reduced.playsLaunchIdent)
+        #expect(reduced.entranceOffset == 0 && full.entranceOffset > 0)
         #expect(reduced.focusScale == 1 && full.focusScale > 1)
+        #expect(reduced.compactFocusScale == 1 && full.compactFocusScale > 1)
     }
 }

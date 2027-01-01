@@ -1,11 +1,17 @@
 import Foundation
 
-/// Serializes Jellyfin playstate reports for one playback session so a stop
-/// never overtakes its start, guarantees at-most-once stop per source, and
-/// swallows/logs reporting errors so they never affect playback.
+protocol PlaystateReporting: Sendable {
+    func reportPlaybackStarted(_ source: PlaybackSource, positionSeconds: Double) async throws
+    func reportPlaybackProgress(_ source: PlaybackSource, positionSeconds: Double, isPaused: Bool) async throws
+    func reportPlaybackStopped(_ source: PlaybackSource, positionSeconds: Double, failed: Bool) async throws
+}
+
+/// Serializes Jellyfin playstate reports so a stop never overtakes its start,
+/// guarantees at-most-once stop per source, and logs failures without
+/// affecting playback.
 @MainActor
 final class PlaystateReporter {
-    private let client: any JellyfinMediaClient
+    private let client: any PlaystateReporting
     private var active: (source: PlaybackSource, position: Double)?
     private var chain: Task<Void, Never>?
 
@@ -13,7 +19,7 @@ final class PlaystateReporter {
     var activeSource: PlaybackSource? { active?.source }
     var currentPosition: Double? { active?.position }
 
-    init(client: any JellyfinMediaClient) {
+    init(client: any PlaystateReporting) {
         self.client = client
     }
 
@@ -51,8 +57,6 @@ final class PlaystateReporter {
         }
     }
 
-    /// Ends the active report once and returns the stopped `(source, position)`
-    /// pair, or `nil` if no report was active.
     @discardableResult
     func stop(failed: Bool = false) -> (source: PlaybackSource, position: Double)? {
         guard let stopped = active else {
@@ -68,7 +72,7 @@ final class PlaystateReporter {
         return stopped
     }
 
-    private func enqueue(_ failureEvent: String, _ send: @escaping @Sendable (any JellyfinMediaClient) async throws -> Void) {
+    private func enqueue(_ failureEvent: String, _ send: @escaping @Sendable (any PlaystateReporting) async throws -> Void) {
         let previous = chain
         let client = client
 

@@ -5,7 +5,7 @@ import Synchronization
 
 /// A fake Jellyfin server at the HTTP boundary. Each instance owns a unique
 /// host, so suites can run in parallel through one shared `URLSession`.
-/// Unrouted requests fail with status 599 and are recorded in `unhandled`.
+/// Unrouted requests fail with status 599.
 final class MockJellyfin: Sendable {
     struct Request: Sendable {
         var method: String
@@ -57,13 +57,14 @@ final class MockJellyfin: Sendable {
 
     private static let registry = Mutex<[String: MockJellyfin]>([:])
 
-    let host = "jellyfin-\(UUID().uuidString.lowercased()).test"
-    private let state = Mutex<(routes: [String: Handler], requests: [Request], unhandled: [String])>(([:], [], []))
+    let host: String
+    private let state = Mutex<(routes: [String: Handler], requests: [Request])>(([:], []))
 
     var serverUrl: String { "https://\(host)" }
 
-    init() {
-        Self.registry.withLock { $0[host] = self }
+    init(host: String? = nil) {
+        self.host = host ?? "jellyfin-\(UUID().uuidString.lowercased()).test"
+        Self.registry.withLock { $0[self.host] = self }
     }
 
     deinit {
@@ -89,7 +90,6 @@ final class MockJellyfin: Sendable {
     }
 
     var requests: [Request] { state.withLock { $0.requests } }
-    var unhandled: [String] { state.withLock { $0.unhandled } }
 
     func requests(_ method: String, _ path: String) -> [Request] {
         requests.filter { $0.method == method && $0.path == path }
@@ -121,10 +121,6 @@ final class MockJellyfin: Sendable {
         let key = "\(request.method) \(request.path)"
         let handler = state.withLock { state in
             state.requests.append(request)
-
-            if state.routes[key] == nil {
-                state.unhandled.append(key)
-            }
 
             return state.routes[key]
         }

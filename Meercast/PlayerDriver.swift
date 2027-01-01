@@ -2,28 +2,16 @@ import AVFoundation
 import MeercastKit
 import Observation
 
-/// Owns the one persistent `AVPlayer` for a playback session and adapts it to
-/// `MeercastKit.PlayerEngine`: swaps items with `replaceCurrentItem` (never
-/// recreating the player, so HLS transcodes do not overlap), seeks to the
-/// resume position before playing, applies subtitle and native direct-play
-/// track selections, and emits `PlayerEngineEvent` back to `PlaybackModel`.
 @MainActor
 @Observable
 final class PlayerDriver: PlayerEngine {
     @ObservationIgnored let player = AVPlayer()
     @ObservationIgnored var onEvent: (@MainActor (PlayerEngineEvent) -> Void)?
 
-    /// The position at the last UI tick (`PlaybackModel.tickInterval`).
     private(set) var currentTime: Double = 0
-    /// The current item's duration at the last UI tick, once known.
     private(set) var duration: Double?
-    /// The driver has started the loaded item (after its resume seek) and
-    /// the player is playing or waiting to play it, rather than paused.
-    /// False while an item loads, even though the player keeps its rate
-    /// across `replaceCurrentItem`.
     private(set) var isPlaying = false
 
-    /// `loadedSource`'s item was told to play, after its resume seek.
     @ObservationIgnored private var hasStartedItem = false
     @ObservationIgnored private var timeObservers: [Any] = []
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
@@ -32,8 +20,6 @@ final class PlayerDriver: PlayerEngine {
     @ObservationIgnored private var failureObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var subtitleTask: Task<Void, Never>?
     @ObservationIgnored private var loadedSource: PlaybackSource?
-    /// Quiet until `loadedSource`'s item is told to play, so buffering flips
-    /// and the previous item's end-of-play pause are not reported against it.
     @ObservationIgnored private var playStateForwarding = PlayStateForwarding()
 
     private var position: Double? {
@@ -75,9 +61,6 @@ final class PlayerDriver: PlayerEngine {
         onEvent = nil
     }
 
-    /// Does nothing until the driver has started the loaded item, so a press
-    /// while it loads or seeks to its resume position cannot start it early
-    /// or play it without its play state being reported.
     func togglePlayPause() {
         guard hasStartedItem else {
             return
@@ -94,14 +77,11 @@ final class PlayerDriver: PlayerEngine {
         player.pause()
     }
 
-    /// Moves `currentTime` straight away, so a bar drawn from it does not
-    /// jump back until the next tick.
     func seek(to seconds: Double) {
         currentTime = seconds
         player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
-    /// Moves `seconds` forward (or back, when negative), within the item.
     func skip(by seconds: Double) {
         guard let position else {
             return
@@ -112,7 +92,6 @@ final class PlayerDriver: PlayerEngine {
         seek(to: itemDuration.map { min(target, $0) } ?? target)
     }
 
-    /// Replaces the player's item with `source`.
     func load(_ source: PlaybackSource) {
         guard source != loadedSource else {
             return
@@ -125,13 +104,10 @@ final class PlayerDriver: PlayerEngine {
         currentTime = source.media.resumePositionSeconds
         duration = nil
 
-        // Direct sources authenticate through request headers; tokens never
-        // go into the URL.
         let asset = AVURLAsset(url: source.url, options: ["AVURLAssetHTTPHeaderFieldsKey": source.headers])
         let item = AVPlayerItem(asset: asset)
 
         Log.info("video.source_replace_started", ["itemId": source.media.itemId, "playSessionId": source.playSessionId])
-        // Kept for the item's whole life: an item that was ready can still fail.
         itemObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             let status = item.status
             let error = item.error
@@ -143,25 +119,16 @@ final class PlayerDriver: PlayerEngine {
         player.replaceCurrentItem(with: item)
     }
 
-    /// Switches audio natively on a direct-play container when the asset
-    /// exposes a matching audible option.
     func selectNativeAudioTrack(_ track: PlaybackTrack) async -> Bool {
-        guard let item = player.currentItem, let group = try? await item.asset.loadMediaSelectionGroup(for: .audible) else {
-            return false
-        }
-
-        guard let option = await Self.option(for: track, in: group), player.currentItem === item else {
-            return false
-        }
-
-        item.select(option, in: group)
-        return true
+        await selectNativeOption(for: track, characteristic: .audible)
     }
 
-    /// Switches subtitles natively on a direct-play container (`nil` turns
-    /// subtitles off) when the asset exposes a matching legible option.
     func selectNativeSubtitleTrack(_ track: PlaybackTrack?) async -> Bool {
-        guard let item = player.currentItem, let group = try? await item.asset.loadMediaSelectionGroup(for: .legible) else {
+        await selectNativeOption(for: track, characteristic: .legible)
+    }
+
+    private func selectNativeOption(for track: PlaybackTrack?, characteristic: AVMediaCharacteristic) async -> Bool {
+        guard let item = player.currentItem, let group = try? await item.asset.loadMediaSelectionGroup(for: characteristic) else {
             return false
         }
 
@@ -234,7 +201,7 @@ final class PlayerDriver: PlayerEngine {
     }
 
     private func addTimeObserver(every interval: Duration, _ handler: @escaping @MainActor (PlayerDriver, Double) -> Void) -> Any {
-        let time = CMTime(seconds: Double(interval.components.seconds), preferredTimescale: 1)
+        let time = CMTime(seconds: interval / .seconds(1), preferredTimescale: 600)
 
         return player.addPeriodicTimeObserver(forInterval: time, queue: .main) { [weak self] time in
             MainActor.assumeIsolated {
@@ -280,9 +247,6 @@ final class PlayerDriver: PlayerEngine {
         }
     }
 
-    /// Reports the current item's failure once: the status change and the
-    /// notification can both fire. Forgetting the source lets the model hand
-    /// back an identical one for a retry.
     private func currentItemFailed(_ error: (any Error)?) {
         guard loadedSource != nil else {
             return
@@ -300,14 +264,11 @@ final class PlayerDriver: PlayerEngine {
         onEvent?(.failed(message: error.map { errorMessage($0, fallback: fallback) } ?? fallback, position: position))
     }
 
-    /// HLS lists every text subtitle in its manifest and `AVPlayer` would pick
-    /// one by the device's language; the source's choice overrides that.
-    /// Burned-in and direct sources have nothing to select up front.
+    /// Overrides `AVPlayer`'s automatic device-language subtitle pick on HLS manifests.
     private func applySubtitleSelection(_ source: PlaybackSource) {
         subtitleTask?.cancel()
 
-        guard source.playMethod == .transcode, source.selectedSubtitle?.deliveryMethod != SubtitleDeliveryMethod.encode.rawValue, let item = player.currentItem
-        else {
+        guard source.requiresManifestSubtitleSelection, let item = player.currentItem else {
             return
         }
 
@@ -327,7 +288,7 @@ final class PlayerDriver: PlayerEngine {
                 }
             }
 
-            guard !Task.isCancelled else {
+            guard !Task.isCancelled, self?.player.currentItem === item else {
                 return
             }
 
@@ -335,8 +296,6 @@ final class PlayerDriver: PlayerEngine {
         }
     }
 
-    /// Extracts each option's title metadata and language tag, delegating
-    /// matching to `mediaOptionIndex`.
     private static func option(for track: PlaybackTrack, in group: AVMediaSelectionGroup) async -> AVMediaSelectionOption? {
         var candidates: [MediaOptionCandidate] = []
 

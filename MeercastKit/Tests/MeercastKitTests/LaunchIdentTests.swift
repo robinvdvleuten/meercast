@@ -44,8 +44,6 @@ struct LaunchIdentTests {
 
             #expect(ended)
             #expect(ident.phase == .fadingOut && ident.endReason == reason)
-            // The app takes input as soon as the fade starts; the last frame
-            // stays on the layer while it fades.
             #expect(!ident.coversApp && ident.showsVideo && ident.isVisible)
 
             ident.didFadeOut()

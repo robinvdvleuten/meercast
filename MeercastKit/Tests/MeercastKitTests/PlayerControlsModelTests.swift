@@ -1,3 +1,5 @@
+import Observation
+import Synchronization
 import Testing
 
 @testable import MeercastKit
@@ -73,6 +75,26 @@ struct PlayerControlsModelTests {
         controls.playingChanged(true, at: at(3_000))
 
         #expect(controls.hideDeadline == at(5_000))
+    }
+
+    @Test func pausingWhileHiddenNotifiesVisibilityObservers() {
+        let controls = playing()
+
+        controls.hideIfDue(at: at(5_000))
+        #expect(!controls.isVisible(isFailed: false))
+
+        let notified = Mutex(false)
+
+        withObservationTracking {
+            _ = controls.isVisible(isFailed: false)
+        } onChange: {
+            notified.withLock { $0 = true }
+        }
+
+        controls.playingChanged(false, at: at(6_000))
+
+        #expect(notified.withLock { $0 })
+        #expect(controls.isVisible(isFailed: false))
     }
 
     @Test func resumingDoesNotShowHiddenControls() {

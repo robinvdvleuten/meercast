@@ -1,42 +1,43 @@
 import MeercastKit
 import SwiftUI
 
-// SwiftUI animations and modifiers built from `Motion` and `MotionPolicy` in
-// MeercastKit. Views use these instead of literal durations, and Reduce
-// Motion is resolved here rather than in every view.
-
 extension EnvironmentValues {
-    /// The motion this screen may use, following Reduce Motion.
     var motion: MotionPolicy {
         MotionPolicy(reduceMotion: accessibilityReduceMotion)
     }
 }
 
 extension Animation {
-    /// Focus lifts, presses and small state changes.
+    static let motionFocusSnap = Animation.easeOut(duration: Motion.focusSnap)
     static let motionQuick = Animation.spring(duration: Motion.quick, bounce: Motion.springBounce)
-    /// Entrances and step changes.
+    static let motionControlFade = Animation.easeInOut(duration: Motion.quick)
     static let motionStandard = Animation.spring(duration: Motion.standard, bounce: Motion.springBounce)
-    /// Artwork and text fading in.
     static let motionFade = Animation.easeOut(duration: Motion.standard)
-    /// One backdrop dissolving into the next.
     static let motionCrossFade = Animation.easeInOut(duration: Motion.crossFade)
-    /// A progress bar filling to its value.
     static let motionFill = Animation.easeOut(duration: Motion.progressFill)
 }
 
 extension MotionPolicy {
-    /// The animation for a state change that moves views around, or none
-    /// with Reduce Motion.
     var layoutChange: Animation? {
         animatesLayout ? .motionStandard : nil
+    }
+
+    var progressFill: Animation? {
+        reduceMotion ? nil : .motionFill
+    }
+
+    var countdownArc: Animation? {
+        reduceMotion ? nil : .linear(duration: PlaybackModel.tickInterval / .seconds(1))
     }
 }
 
 extension View {
-    /// Rolls changing digits, or cross-fades them with Reduce Motion.
     func numericTextTransition(countsDown: Bool = false) -> some View {
         modifier(NumericTextTransition(countsDown: countsDown))
+    }
+
+    func interpolateTextTransition() -> some View {
+        modifier(InterpolateTextTransition())
     }
 }
 
@@ -50,74 +51,42 @@ private struct NumericTextTransition: ViewModifier {
     }
 }
 
-extension AnyTransition {
-    /// Slides in from `edge` while fading, or only fades with Reduce Motion.
-    static func motionMove(edge: Edge, _ motion: MotionPolicy) -> AnyTransition {
-        motion.reduceMotion ? .opacity : .move(edge: edge).combined(with: .opacity)
+private struct InterpolateTextTransition: ViewModifier {
+    @Environment(\.motion) private var motion
+
+    func body(content: Content) -> some View {
+        content.contentTransition(motion.reduceMotion ? .opacity : .interpolate)
     }
 }
 
-// MARK: Backdrop
-
-/// A full-bleed backdrop that dissolves into the next one. The last backdrop
-/// that finished fading in stays underneath until a newer one has loaded and
-/// faded in over it; which ones are kept is `BackdropLayers`.
-struct BackdropImage: View {
-    let url: URL?
-
-    @State private var backdrops = BackdropLayers<URL>()
-
-    var body: some View {
-        ZStack {
-            ForEach(backdrops.layers, id: \.self) { url in
-                ArtworkImage(url: url, contentMode: .fill, fadeIn: .motionCrossFade, onLoad: { settle(url) }) {
-                    Theme.background
-                }
-            }
-        }
-        .onChange(of: url, initial: true) { _, url in
-            backdrops.request(url)
-        }
+extension AnyTransition {
+    static var motionSwap: AnyTransition {
+        .asymmetric(
+            insertion: .opacity.animation(.easeOut(duration: Motion.swapIn).delay(Motion.swapOut)),
+            removal: .opacity.animation(.easeIn(duration: Motion.swapOut))
+        )
     }
 
-    /// Settles `url` once its dissolve is over, so the backdrop underneath is
-    /// not removed while it still shows through.
-    private func settle(_ url: URL) {
-        Task {
-            try? await Task.sleep(for: .seconds(Motion.crossFade))
-            backdrops.didSettle(url)
-        }
+    static func motionMove(edge: Edge, _ motion: MotionPolicy) -> AnyTransition {
+        motion.reduceMotion ? .opacity : .move(edge: edge).combined(with: .opacity)
     }
 }
 
 // MARK: Entrances and loading
 
 extension EnvironmentValues {
-    /// Whether the enclosing `entranceGroup` has appeared. Views outside a
-    /// group are already in place.
-    @Entry var hasEntered = true
+    @Entry fileprivate var hasEntered = true
 }
 
 extension View {
-    /// Marks the container whose `entrance(index:)` children enter together,
-    /// staggered, the first time it appears with `isReady` true (pass whether
-    /// the list has items, so a list that fills in later still staggers). A
-    /// child created later (a lazy grid cell scrolled back into view, an item
-    /// added afterwards) finds the group entered and shows in place, so
-    /// nothing replays on scroll.
     func entranceGroup(isReady: Bool = true) -> some View {
         modifier(EntranceGroup(isReady: isReady))
     }
 
-    /// Fades this view in and lets it rise `Motion.entranceOffset` into
-    /// place when its `entranceGroup` first appears, `index` steps after the
-    /// first. With Reduce Motion everything fades in together.
     func entrance(index: Int) -> some View {
         modifier(Entrance(index: index))
     }
 
-    /// Sweeps a soft highlight across this view's shapes while `isActive`,
-    /// for placeholders. Static with Reduce Motion.
     func shimmer(isActive: Bool) -> some View {
         modifier(Shimmer(isActive: isActive))
     }
@@ -151,9 +120,6 @@ private struct Entrance: ViewModifier {
     @Environment(\.motion) private var motion
 
     func body(content: Content) -> some View {
-        // Opacity and offset only, so the layout is final from the first
-        // frame; the opacity never reaches 0, so a button can take focus in
-        // the update that shows it.
         content
             .opacity(hasEntered ? 1 : Motion.entranceStartOpacity)
             .offset(y: hasEntered ? 0 : motion.entranceOffset)
@@ -167,8 +133,6 @@ private struct Shimmer: ViewModifier {
     @Environment(\.motion) private var motion
 
     func body(content: Content) -> some View {
-        // Only the highlight is masked to the content's shapes; the content
-        // itself draws unchanged, and nothing is added while inactive.
         content
             .overlay {
                 if isActive, motion.shimmers {
@@ -197,10 +161,6 @@ private struct Shimmer: ViewModifier {
 // MARK: Screen transitions
 
 extension View {
-    /// Moves this artwork from where it was to where it is when a state
-    /// change replaces one view showing `id` with another, as SwiftUI's
-    /// `matchedGeometryEffect` does. A nil `id`, or Reduce Motion, leaves the
-    /// views to their own transitions.
     func matchedArtwork(id: AnyHashable?, in namespace: Namespace.ID) -> some View {
         modifier(MatchedArtwork(id: id, namespace: namespace))
     }

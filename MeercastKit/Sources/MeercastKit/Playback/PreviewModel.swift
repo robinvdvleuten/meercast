@@ -1,33 +1,21 @@
 import Foundation
 import Observation
 
-/// Preview: rank the startup item once into `currentMedia`, and let the
-/// user Shuffle away from a bad suggestion, and pick a fresh one when the app
-/// returns after a while. Preview never creates a player, preflights a stream,
-/// reports playstate, or persists queue context. It does warm the connection
-/// measurement playback starts with, so Play does not wait for it.
 @MainActor
 @Observable
 public final class PreviewModel {
     public let session: ActiveSession
     public private(set) var loadError: String?
     public private(set) var isShuffling = false
-    /// The server no longer accepts this user's token; only signing in
-    /// again helps.
     public private(set) var requiresSignIn = false
-    /// The library has nothing tagged `meercast` yet; trying again only helps
-    /// once the user has tagged something in Jellyfin.
     public private(set) var isLibraryEmpty = false
 
-    /// Items and series skipped by Shuffle during this preview, so repeated
-    /// presses do not bounce back to earlier suggestions.
     @ObservationIgnored private var shuffleExcludedItemIds: [String] = []
     @ObservationIgnored private var shuffleExcludedSeriesIds: [String] = []
     @ObservationIgnored private var lastLoadedAt: Date
+    @ObservationIgnored private var isLoadingMedia = false
     @ObservationIgnored private var isRefreshing = false
     private let staleAfter: TimeInterval
-    /// Waits before looking again after a connection failure, which is common
-    /// right after launch while the network or the server wakes up.
     private let connectionRetryDelays: [Duration]
     private let now: @Sendable () -> Date
     private let sleep: @Sendable (Duration) async throws -> Void
@@ -52,9 +40,12 @@ public final class PreviewModel {
     }
 
     public func loadIfNeeded() async {
-        guard session.currentMedia == nil else {
+        guard session.currentMedia == nil, !isLoadingMedia else {
             return
         }
+
+        isLoadingMedia = true
+        defer { isLoadingMedia = false }
 
         let queue = session.queue
 
@@ -92,12 +83,8 @@ public final class PreviewModel {
         }
     }
 
-    /// The app returned to the foreground: try a failed lookup again, and
-    /// replace a suggestion that may have gone stale (watched elsewhere, or a
-    /// resume position that moved on). A failure keeps the suggestion on
-    /// screen, unless the server rejected the token: then nothing can play.
-    public func refreshIfStale(now currentDate: Date? = nil) async {
-        let timestamp = currentDate ?? now()
+    public func refreshIfStale() async {
+        let timestamp = now()
 
         guard let current = session.currentMedia else {
             if loadError != nil {
@@ -139,26 +126,20 @@ public final class PreviewModel {
 
             Log.error("preview.refresh_failed", ["error": error, "itemId": current.itemId])
 
-            if (error as? JellyfinHTTPError)?.status == 401 {
-                session.currentMedia = nil
+            if error.isUnauthorized {
                 fail(error, fallback: String(localized: "Unable to load the meercast video.", bundle: .module))
             }
         }
     }
 
-    /// Fire and forget: the measurement is shared and its result is only used
-    /// when playback starts.
     private func warmUpPlayback() {
         let client = session.client
 
         Task { await client.prepareForPlayback() }
     }
 
-    /// Playback was dismissed after the server rejected the token: show the
-    /// sign-in state, as if the lookup here had been rejected.
     public func playbackRequiresSignIn() {
         Log.info("preview.playback_requires_sign_in", ["userId": session.user.id])
-        session.currentMedia = nil
         fail(JellyfinHTTPError(status: 401), fallback: String(localized: "Unable to load the meercast video.", bundle: .module))
     }
 
@@ -184,9 +165,6 @@ public final class PreviewModel {
         }
     }
 
-    /// Replaces the preview media with the ranked next candidate. When the
-    /// exclusion history exhausts the library, it wraps: exclusions reset to
-    /// just the current item/series and the lookup retries once.
     public func shuffle() async {
         guard !isShuffling, let current = session.currentMedia else {
             return
@@ -196,8 +174,8 @@ public final class PreviewModel {
         loadError = nil
         defer { isShuffling = false }
 
-        var excludedItemIds = prependUnique(current.itemId, shuffleExcludedItemIds)
-        var excludedSeriesIds = current.seriesId.map { prependUnique($0, shuffleExcludedSeriesIds) } ?? shuffleExcludedSeriesIds
+        var excludedItemIds = pushRecent(shuffleExcludedItemIds, current.itemId)
+        var excludedSeriesIds = pushRecent(shuffleExcludedSeriesIds, current.seriesId)
 
         Log.info(
             "preview.shuffle_pressed",
@@ -236,8 +214,12 @@ public final class PreviewModel {
     }
 
     private func fail(_ error: any Error, fallback: String) {
+        if error.isUnauthorized {
+            session.currentMedia = nil
+        }
+
         loadError = errorMessage(error, fallback: fallback)
-        requiresSignIn = (error as? JellyfinHTTPError)?.status == 401
+        requiresSignIn = error.isUnauthorized
         isLibraryEmpty = error is NoTaggedMediaError
     }
 
@@ -262,8 +244,4 @@ private func isConnectionFailure(_ error: any Error) -> Bool {
     }
 
     return [.cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .networkConnectionLost, .notConnectedToInternet].contains(error.code)
-}
-
-private func prependUnique(_ value: String, _ values: [String]) -> [String] {
-    [value] + values.filter { $0 != value }
 }

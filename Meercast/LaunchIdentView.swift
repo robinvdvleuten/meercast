@@ -3,11 +3,22 @@ import MeercastKit
 import SwiftUI
 import UIKit
 
-/// The logo ident over the app at launch, cold or warm. The app underneath
-/// restores its session and loads its first screen, or refreshes it,
-/// meanwhile; `LaunchIdent` decides what shows, this view plays the muted
-/// video alongside its `AVAudioPlayer` sting and reports what happened.
-/// Select, Play/Pause or Menu on the Siri Remote skip it.
+@MainActor
+extension LaunchIdent {
+    static var isAssistiveTechnologyRunning: Bool {
+        UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
+    }
+
+    static func current(_ launch: Launch) -> LaunchIdent {
+        LaunchIdent(
+            motion: MotionPolicy(reduceMotion: UIAccessibility.isReduceMotionEnabled),
+            decodesHEVC: deviceDecodesHEVC(),
+            assistiveTechnologyRunning: isAssistiveTechnologyRunning,
+            launch: launch
+        )
+    }
+}
+
 struct LaunchIdentOverlay: View {
     @Binding var ident: LaunchIdent
 
@@ -16,17 +27,10 @@ struct LaunchIdentOverlay: View {
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        // One full-screen button: Select skips. It keeps focus until the app
-        // takes input (a press while it fades out does nothing, and Menu
-        // still cannot leave the app), then gives focus up to the screen's
-        // default focus.
         Button {
             end(.skipped)
         } label: {
             ZStack {
-                // The launch screen, the video's first and last frames and
-                // the app share this colour, so aspect-fit letterboxing and
-                // the moment before the first frame are invisible.
                 Theme.background
                 IdentVideoLayer(player: player)
                     .opacity(ident.showsVideo ? 1 : 0)
@@ -36,16 +40,17 @@ struct LaunchIdentOverlay: View {
             }
             .task {
                 try? await Task.sleep(for: .seconds(LaunchIdent.Deadline.firstFrame.delay))
-                deadlinePassed(.firstFrame)
+
+                if !Task.isCancelled {
+                    deadlinePassed(.firstFrame)
+                }
             }
             .ignoresSafeArea()
         }
-        .buttonStyle(IdentButtonStyle())
+        .buttonStyle(SelfFocusedButtonStyle())
         .disabled(ident.allowsInput)
         .opacity(ident.phase == .fadingOut ? 0 : 1)
         .accessibilityHidden(true)
-        // Holds focus while it covers the app, so the remote's buttons reach
-        // it; Menu skips it instead of leaving the app.
         .focused($isFocused)
         .focusEffectDisabled()
         .onPlayPauseCommand {
@@ -60,15 +65,16 @@ struct LaunchIdentOverlay: View {
             }
 
             try? await Task.sleep(for: .seconds(LaunchIdent.Deadline.end.delay))
-            deadlinePassed(.end)
+
+            if !Task.isCancelled {
+                deadlinePassed(.end)
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background {
                 end(.backgrounded)
             }
         }
-        // The ident is hidden from VoiceOver and Switch Control, which would
-        // find nothing to navigate until it ends; turning either on ends it.
         .onReceive(NotificationCenter.default.publisher(for: UIAccessibility.voiceOverStatusDidChangeNotification)) { _ in
             endForAssistiveTechnology()
         }
@@ -108,7 +114,7 @@ struct LaunchIdentOverlay: View {
     }
 
     private func endForAssistiveTechnology() {
-        if UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning {
+        if LaunchIdent.isAssistiveTechnologyRunning {
             end(.assistiveTechnology)
         }
     }
@@ -121,10 +127,6 @@ struct LaunchIdentOverlay: View {
         update { $0.end(reason) }
     }
 
-    /// Applies `change`; when it ended the ident, fades the last frame out
-    /// over the app and stops the player (fading the sting when cut short),
-    /// which hands the audio session back to playback and lets the app take
-    /// input.
     private func update(_ change: (inout LaunchIdent) -> Bool) {
         var next = ident
 
@@ -155,11 +157,8 @@ struct LaunchIdentOverlay: View {
     }
 }
 
-/// Plays the bundled ident video muted into an `AVPlayerLayer` alongside a
-/// separate `AVAudioPlayer` for the sound sting. Keeping the video player
-/// muted avoids `AVMutableAudioMix` volume-ramp races and lets `AVAudioPlayer`
-/// fade out natively (`setVolume(0, fadeDuration:)`) and release the audio
-/// session cleanly.
+/// Plays the muted ident video beside a separate `AVAudioPlayer` sting so
+/// cut-short fades avoid `AVMutableAudioMix` volume-ramp races.
 @MainActor
 final class IdentPlayer {
     enum Event: Sendable {
@@ -178,8 +177,6 @@ final class IdentPlayer {
     private var notificationObservers: [any NSObjectProtocol] = []
     private var ownsAudioSession = false
 
-    /// Starts `videoURL` (muted) and `stingURL` (via `AVAudioPlayer`),
-    /// reporting first frame, end, or failure until `stop()`.
     func play(videoURL: URL, stingURL: URL?) -> AsyncStream<Event> {
         let (stream, events) = AsyncStream.makeStream(of: Event.self)
         let item = AVPlayerItem(url: videoURL)
@@ -233,10 +230,6 @@ final class IdentPlayer {
         return stream
     }
 
-    /// Holds the current video frame for the picture's fade-out and releases
-    /// the audio session back to playback. When `fadingAudio` is true, the
-    /// sting ramps down smoothly over `Motion.crossFade` using
-    /// `AVAudioPlayer.setVolume(_:fadeDuration:)` before stopping.
     func finish(fadingAudio: Bool, handedBack: @escaping @MainActor () -> Void) {
         guard finishing == nil else {
             return
@@ -265,7 +258,6 @@ final class IdentPlayer {
         }
     }
 
-    /// Tears both players down once any audio fade finishes.
     func stop() {
         observations = []
         notificationObservers.forEach(NotificationCenter.default.removeObserver)
@@ -294,14 +286,6 @@ final class IdentPlayer {
     }
 }
 
-/// The ident as it is: no press highlight and no focus lift.
-private struct IdentButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .contentShape(Rectangle())
-    }
-}
-
 private struct IdentVideoLayer: UIViewRepresentable {
     let player: IdentPlayer
 
@@ -310,24 +294,4 @@ private struct IdentVideoLayer: UIViewRepresentable {
     }
 
     func updateUIView(_ view: PlayerLayerView, context: Context) {}
-}
-
-final class PlayerLayerView: UIView {
-    override static var layerClass: AnyClass { AVPlayerLayer.self }
-
-    // Swift cannot express `layerClass` to the type system.
-    // swift-format-ignore: NeverForceUnwrap
-    var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        backgroundColor = .clear
-        isUserInteractionEnabled = false
-        playerLayer.videoGravity = .resizeAspect
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) is not supported")
-    }
 }

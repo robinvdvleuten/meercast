@@ -1,10 +1,6 @@
 import Foundation
 
-/// Pure evaluator for playback timeline prompts: skippable segments
-/// (Intro/Recap/non-terminal Outro), the Up Next window (credits or final 30 s),
-/// its countdown, and when the credits countdown finishes.
 public enum PlaybackTimeline {
-    /// A prompt to jump past an intro, recap, or non-terminal credits segment.
     public struct SkipPrompt: Equatable, Sendable {
         public var title: String
         public var targetSeconds: Double
@@ -15,7 +11,6 @@ public enum PlaybackTimeline {
         }
     }
 
-    /// Evaluated timeline state at one playback position.
     public struct Snapshot: Equatable, Sendable {
         public var isNearEnd: Bool
         public var isInCredits: Bool
@@ -35,10 +30,8 @@ public enum PlaybackTimeline {
     }
 
     public static let upNextRemainingSeconds = 30.0
-    /// How long Up Next counts down into the credits before advancing.
     public static let creditsCountdownSeconds = 10.0
-    /// An outro ending within this much of the item's end is its credits.
-    /// Detected ends land within 5 s of the end or at least 15 s before it.
+    /// Detected Jellyfin outro ends land within 5 s of the end or at least 15 s before it.
     public static let creditsEndToleranceSeconds = 10.0
 
     public static func evaluate(
@@ -54,8 +47,6 @@ public enum PlaybackTimeline {
         }
 
         let remaining = duration.flatMap { $0.isFinite && $0 > 0 ? max(0, $0 - position) : nil }
-        // Credits are an outro that runs to the end. An outro with more of
-        // the item after it is skipped like an intro, never advanced from.
         let credits = duration.flatMap { duration in
             segments.first { $0.kind == .outro && $0.endSeconds >= duration - creditsEndToleranceSeconds }
         }

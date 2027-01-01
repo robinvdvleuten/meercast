@@ -4,9 +4,12 @@ import Foundation
     import UIKit
 #endif
 
-/// Validates a user-entered server URL. A scheme-less host defaults to
-/// `https://`, like most Jellyfin clients; anything that is not an http(s)
-/// URL with a host is rejected before any network call.
+public func hasServerUrlScheme(_ serverUrl: String) -> Bool {
+    let trimmed = serverUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+
+    return trimmed.range(of: "^[a-z][a-z0-9+.-]*://", options: [.regularExpression, .caseInsensitive]) != nil
+}
+
 public func normalizeServerUrl(_ serverUrl: String) throws -> String {
     var trimmedUrl = serverUrl.trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -18,38 +21,37 @@ public func normalizeServerUrl(_ serverUrl: String) throws -> String {
         throw MeercastError(localized: "Enter a Jellyfin server URL.")
     }
 
-    let hasScheme = trimmedUrl.range(of: "^[a-z][a-z0-9+.-]*://", options: [.regularExpression, .caseInsensitive]) != nil
-    let normalizedUrl = hasScheme ? trimmedUrl : "https://\(trimmedUrl)"
+    let normalizedUrl = hasServerUrlScheme(trimmedUrl) ? trimmedUrl : "https://\(trimmedUrl)"
 
     guard
-        let url = URL(string: normalizedUrl, encodingInvalidCharacters: false),
-        let host = url.host(), !host.isEmpty
+        var components = URLComponents(string: normalizedUrl),
+        let scheme = components.scheme?.lowercased(),
+        let host = components.host, !host.isEmpty
     else {
         throw MeercastError(localized: "Enter a valid Jellyfin server URL.")
     }
 
-    guard ["http", "https"].contains(url.scheme?.lowercased()) else {
+    guard ["http", "https"].contains(scheme) else {
         throw MeercastError(localized: "The Jellyfin server URL must start with http:// or https://.")
     }
 
-    return normalizedUrl
+    components.scheme = scheme
+    components.host = host.lowercased()
+
+    guard let url = components.url else {
+        throw MeercastError(localized: "Enter a valid Jellyfin server URL.")
+    }
+
+    return url.absoluteString
 }
 
-/// The HTTP transport for one Jellyfin server: base URL, the stable app
-/// device identity, and an optional access token. Immutable; derive a
-/// token-bearing copy with `withAccessToken(_:)`.
 public struct JellyfinAPI: Sendable {
     public static let clientName = "Meercast"
-    /// The `Device` sent when the caller does not describe the device.
     public static let defaultDeviceName = clientName
-    /// How long an API request may sit idle before failing, so an unreachable
-    /// server is reported quickly. Media streams go through `AVPlayer` and do
-    /// not use this.
     static let requestTimeout: TimeInterval = 15
 
     public let baseURL: URL
     public let deviceId: String
-    /// What the server's device list shows for this install.
     public let deviceName: String
     let accessToken: String?
     let urlSession: URLSession
@@ -80,11 +82,7 @@ public struct JellyfinAPI: Sendable {
         self.urlSession = urlSession
     }
 
-    /// "Meercast on Apple TV", so the server's device list tells installs
-    /// apart from other clients. The model, not the name
-    /// the user gave the device: that needs an entitlement. `UIDevice` is main
-    /// actor isolated, so resolve this once and pass the string on. macOS only
-    /// exists for tests and keeps the client name.
+    /// Uses the device model rather than the user-assigned name, which requires an entitlement.
     @MainActor
     public static func currentDeviceName() -> String {
         #if canImport(UIKit)
@@ -98,8 +96,6 @@ public struct JellyfinAPI: Sendable {
         JellyfinAPI(baseURL: baseURL, deviceId: deviceId, deviceName: deviceName, accessToken: accessToken, urlSession: urlSession)
     }
 
-    /// The `MediaBrowser` authorization header Jellyfin expects on every
-    /// request, including unauthenticated ones (it identifies the device).
     var authorizationHeader: String {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
 
@@ -133,8 +129,6 @@ public struct JellyfinAPI: Sendable {
         return url
     }
 
-    /// Resolves a server-relative URL (such as a transcoding URL) against
-    /// the base URL, keeping any base path.
     func absoluteURL(_ relativeOrAbsolute: String) -> URL? {
         if let url = URL(string: relativeOrAbsolute), url.scheme != nil {
             return url
@@ -161,8 +155,6 @@ public struct JellyfinAPI: Sendable {
         _ = try await send("POST", path, query: query, body: body)
     }
 
-    /// Downloads `size` bytes of throwaway data, never from a cache, to
-    /// measure the connection to the server.
     func bitrateTestData(size: Int) async throws -> Data {
         var query = Query()
 
@@ -171,8 +163,6 @@ public struct JellyfinAPI: Sendable {
         return try await send("GET", "/Playback/BitrateTest", query: query.items, body: nil, cachePolicy: .reloadIgnoringLocalCacheData)
     }
 
-    /// An image the API serves (such as a trickplay sheet), as raw bytes,
-    /// authenticated like every other call.
     func imageData(_ path: String, query: [URLQueryItem] = []) async throws -> Data {
         try await send("GET", path, query: query, body: nil, accept: "image/*")
     }
@@ -209,11 +199,9 @@ public struct JellyfinAPI: Sendable {
         try JSONDecoder().decode(Response.self, from: data)
     }
 
-    /// Request bodies declare explicit PascalCase `CodingKeys` in `Models.swift`.
     private static let encoder = JSONEncoder()
 }
 
-/// `encodeURIComponent`-equivalent escaping for authorization header values.
 private func encodeComponent(_ value: String) -> String {
     var allowed = CharacterSet.alphanumerics
 

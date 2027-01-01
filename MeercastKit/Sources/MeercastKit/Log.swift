@@ -1,39 +1,45 @@
 import Foundation
 import os
 
-/// A user-facing failure whose message is safe to show as-is.
-public struct MeercastError: LocalizedError, Equatable, Sendable {
+protocol LogDescribableError: Error {
+    var logDescription: String { get }
+}
+
+public struct MeercastError: LocalizedError, Equatable, Sendable, LogDescribableError {
     public let message: String
-    /// The same message in English, which is what logs carry.
     let logMessage: String
 
-    /// A message that is already resolved; it is logged as it is shown.
-    public init(_ message: String) {
+    init(_ message: String) {
         self.message = message
         logMessage = message
     }
 
-    /// A message from the Kit's catalog, shown in the device's language and
-    /// logged in English: catalog keys are the English text.
     init(localized resource: LocalizedStringResource) {
         message = String(localized: String.LocalizationValue(resource.key), bundle: .module)
         logMessage = resource.key
     }
 
     public var errorDescription: String? { message }
+    var logDescription: String { logMessage }
 }
 
-/// The library has no video tagged `meercast`: not a failure to fix by trying
-/// again, but a first-launch state that needs the user to tag something.
-public struct NoTaggedMediaError: Error, Equatable, Sendable {}
+public struct NoTaggedMediaError: Error, Equatable, Sendable, LogDescribableError {
+    var logDescription: String { "No tagged media" }
+}
 
-/// A non-2xx response from the Jellyfin server.
-public struct JellyfinHTTPError: Error, Equatable, Sendable {
+public struct JellyfinHTTPError: Error, Equatable, Sendable, LogDescribableError {
     public let status: Int
+
+    public var isUnauthorized: Bool { status == 401 }
+    var logDescription: String { "HTTP \(status)" }
 }
 
-/// Turns any error into a message that is safe to show. Logs describe errors
-/// with `Log.describe`, which stays in English.
+extension Error {
+    var isUnauthorized: Bool {
+        (self as? JellyfinHTTPError)?.isUnauthorized == true
+    }
+}
+
 public func errorMessage(_ error: any Error, fallback: String? = nil) -> String {
     switch error {
     case let error as JellyfinHTTPError:
@@ -49,9 +55,8 @@ public func errorMessage(_ error: any Error, fallback: String? = nil) -> String 
     case let error as MeercastError:
         error.message
     case let error as URLError where error.code == .appTransportSecurityRequiresSecureConnection:
-        // `NSAllowsLocalNetworking` lets plain http through only for IP
-        // addresses, `.local` names and single-word hostnames; the system's
-        // own text for the rest does not say that.
+        // `NSAllowsLocalNetworking` only allows plain HTTP for IPs, `.local`
+        // names, and single-label hostnames; the OS error text does not explain this.
         String(
             localized: "This server address needs https. Plain http only works for IP addresses, .local names and single-word hostnames.",
             bundle: .module)
@@ -62,16 +67,11 @@ public func errorMessage(_ error: any Error, fallback: String? = nil) -> String 
     }
 }
 
-/// Console-only structured logging. Details are redacted before they are
-/// written: token/secret/payload/url-like keys are dropped entirely and
-/// id-like keys are shortened, so no credential or full Jellyfin id leaks.
 public enum Log {
     public typealias Details = KeyValuePairs<String, Any?>
 
     private static let logger = Logger(subsystem: "com.meercast", category: "app")
 
-    /// Info logs fire on per-tick playback paths; keep them out of release
-    /// builds.
     public static func info(_ event: String, _ details: Details = [:]) {
         #if DEBUG
             let line = format(event, details)
@@ -118,21 +118,10 @@ public enum Log {
         }
     }
 
-    /// What a log line says about an error, always in English whatever the
-    /// device's language: the failure's kind and code (an HTTP status, a
-    /// Keychain status, a decoding path, an `NSError` domain and code such as
-    /// a `URLError`'s), never its payload or the localized text shown to the
-    /// user.
     static func describe(_ error: any Error) -> String {
         switch error {
-        case let error as JellyfinHTTPError:
-            return "HTTP \(error.status)"
-        case let error as MeercastError:
-            return error.logMessage
-        case is NoTaggedMediaError:
-            return "No tagged media"
-        case let error as KeychainError:
-            return error.description
+        case let error as any LogDescribableError:
+            return error.logDescription
         case let error as DecodingError:
             return describe(error)
         case is CancellationError:
@@ -160,7 +149,7 @@ public enum Log {
         }
     }
 
-    public static func redactId(_ id: String?) -> String? {
+    static func redactId(_ id: String?) -> String? {
         guard let id, !id.isEmpty else {
             return nil
         }

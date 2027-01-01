@@ -1,11 +1,6 @@
 import Foundation
 import Observation
 
-/// Playback orchestration, independent of AVFoundation: resolve the source for
-/// the current item, look up the ranked next item and skippable segments,
-/// delegate playstate reporting to `PlaystateReporter`, evaluate timeline
-/// prompts through `PlaybackTimeline`, persist queue context, and drive a
-/// `PlayerEngine`.
 @MainActor
 @Observable
 public final class PlaybackModel {
@@ -13,48 +8,32 @@ public final class PlaybackModel {
         case loading
         case failed(String)
         case ready(PlaybackSource)
+
+        public var isFailed: Bool {
+            if case .failed = self { true } else { false }
+        }
     }
 
     public typealias SkipPrompt = PlaybackTimeline.SkipPrompt
 
-    /// Jellyfin progress cadence; the engine sends time updates this often.
-    public static let reportingInterval: Duration = .seconds(10)
-    /// UI cadence for skip prompts and the Up Next countdown.
-    public static let tickInterval: Duration = .seconds(1)
-    /// This much playback proves a source's format works, so its failure is
-    /// treated as a lost connection, not an unplayable file.
+    public nonisolated static let reportingInterval: Duration = .seconds(10)
+    public nonisolated static let tickInterval: Duration = .seconds(1)
     static let provenPlaybackSeconds = 10.0
 
     public let session: ActiveSession
     public private(set) var media: CurrentMedia
     public private(set) var state = State.loading
-    /// The ranked item after `media`; shared by Up Next and natural-end
-    /// autoplay.
     public private(set) var nextMedia: CurrentMedia?
-    /// The Up Next window: the credits when an outro segment runs to the
-    /// item's end, otherwise its final 30 seconds.
     public private(set) var isNearEnd = false
-    /// The Up Next window opened because the credits started.
     public private(set) var isInCredits = false
-    /// Whole seconds until the next item starts on its own; `nil` while
-    /// nothing is counting down.
     public private(set) var upNextCountdown: Int?
-    /// How much of the Up Next countdown is left, from 1 down to 0.
     public private(set) var upNextCountdownProgress: Double?
     public private(set) var skipPrompt: SkipPrompt?
-    /// The server rejected the user's token while looking up a source; only
-    /// signing in again helps, which preview offers once playback is dismissed
-    /// (`PreviewModel.playbackRequiresSignIn()`). Cleared by Try Again.
     public private(set) var requiresSignIn = false
-    /// Where the current source's scrub thumbnails are; `nil` while loading
-    /// and when the server has none (before Jellyfin 10.9, or not generated).
     public private(set) var trickplay: TrickplayManifest?
 
-    /// All per-item mutable bookkeeping grouped in one struct so switching
-    /// items resets everything cleanly in a single replacement.
     private struct ItemScope {
         var segments: [MediaSegment] = []
-        var creditsDismissed = false
         var options = PlaybackOptions()
         var trickplayMediaSourceId: String?
         var pendingNaturalEnd = false
@@ -80,33 +59,33 @@ public final class PlaybackModel {
         }
     }
 
+    private var creditsDismissed = false
     @ObservationIgnored private var itemScope = ItemScope()
     @ObservationIgnored private let reporter: PlaystateReporter
-    @ObservationIgnored private var engine: (any PlayerEngine)?
+    @ObservationIgnored private let engine: any PlayerEngine
     @ObservationIgnored private var isScrubbing = false
-    /// Up-next source resolved near the end, consumed when it starts.
     @ObservationIgnored private var prefetchedSource: PlaybackSource?
     var hasPrefetchedSource: Bool { prefetchedSource != nil }
-    /// The persisted `lastActive` payload only changes with the item, so
-    /// repeat pauses of one item skip storage entirely.
     @ObservationIgnored private var lastActiveWrittenItemId: String?
+
+    public var isFailed: Bool { state.isFailed }
 
     public var source: PlaybackSource? {
         if case .ready(let source) = state { source } else { nil }
     }
 
     public var upNext: CurrentMedia? {
-        isNearEnd && !itemScope.creditsDismissed ? nextMedia : nil
+        isNearEnd && !creditsDismissed ? nextMedia : nil
     }
 
-    private var client: any JellyfinMediaClient { session.client }
+    private var client: JellyfinClient { session.client }
 
-    public init(session: ActiveSession, media: CurrentMedia, engine: (any PlayerEngine)? = nil) {
+    public init(session: ActiveSession, media: CurrentMedia, engine: any PlayerEngine) {
         self.session = session
         self.media = media
         self.engine = engine
         self.reporter = PlaystateReporter(client: session.client)
-        engine?.onEvent = { [weak self] event in
+        engine.onEvent = { [weak self] event in
             self?.handleEngineEvent(event)
         }
     }
@@ -115,36 +94,31 @@ public final class PlaybackModel {
         load(media)
     }
 
-    /// Leaving playback: report stop at `position`, persist `lastActive`,
-    /// carry the position back to preview so it offers Resume, and stop the
-    /// engine.
-    public func stop(at position: Double? = nil) {
-        let resolvedPosition = position ?? engine?.currentTime
-
-        reporter.updatePosition(resolvedPosition)
+    public func stop() {
+        reporter.updatePosition(engine.currentTime)
 
         if let activeSource = reporter.activeSource,
             let stoppedPosition = reporter.currentPosition,
             stoppedPosition > 0,
-            session.currentMedia?.itemId == activeSource.media.itemId
+            activeSource.media.itemId == media.itemId
         {
-            session.currentMedia?.resumePositionSeconds = stoppedPosition
+            carryPosition(stoppedPosition)
         }
 
         endReport(endedNaturally: false)
         itemScope.cancelAllTasks()
-        engine?.stop()
+        engine.stop()
     }
 
-    /// Up Next pressed. During the credits the item counts as finished;
-    /// earlier it is an interruption that keeps `lastActive`.
-    public func playUpNext(at position: Double? = nil) {
+    /// During the credits Up Next counts as finishing the item; earlier it is
+    /// an interruption that keeps `lastActive`.
+    public func playUpNext() {
         guard let nextMedia else {
             return
         }
 
         Log.info("play.up_next_pressed", ["itemId": nextMedia.itemId, "sourceItemId": media.itemId, "isInCredits": isInCredits])
-        reporter.updatePosition(position ?? engine?.currentTime)
+        reporter.updatePosition(engine.currentTime)
 
         if isInCredits {
             finishItem()
@@ -153,30 +127,22 @@ public final class PlaybackModel {
         }
     }
 
-    /// Skips past the currently active intro, recap, or non-terminal credits
-    /// segment.
     public func skipActiveSegment() {
         guard let target = skipPrompt?.targetSeconds else {
             return
         }
 
         Log.info("video.skip_segment", ["targetSeconds": target])
-        engine?.seek(to: target)
+        engine.seek(to: target)
     }
 
-    /// Keep watching the credits: hide Up Next and stop the countdown. The
-    /// natural end still autoplays the next item.
     public func watchCredits() {
         Log.info("play.watch_credits_pressed", ["itemId": media.itemId])
-        itemScope.creditsDismissed = true
+        creditsDismissed = true
         upNextCountdown = nil
         upNextCountdownProgress = nil
     }
 
-    /// The player screen started or ended a scrub that has not seeked yet.
-    /// While it lasts, the Up Next countdown is hidden and the credits do not
-    /// advance; once it ends, the next tick counts from the real position
-    /// again. The natural end still advances: nothing is left to play.
     public func scrubbingChanged(_ isScrubbing: Bool) {
         self.isScrubbing = isScrubbing
 
@@ -203,8 +169,7 @@ public final class PlaybackModel {
         }
     }
 
-    /// Progress reporting, at `reportingInterval`.
-    public func playerTimeUpdated(position: Double) {
+    private func playerTimeUpdated(position: Double) {
         guard reporter.isActive else {
             return
         }
@@ -213,9 +178,7 @@ public final class PlaybackModel {
         reporter.progress(isPaused: false)
     }
 
-    /// UI state, at `tickInterval`: skip prompts, the Up Next window, its
-    /// countdown, and advancing once the credits countdown runs out.
-    public func playerTick(position: Double, duration: Double?) {
+    private func playerTick(position: Double, duration: Double?) {
         guard reporter.isActive, position.isFinite else {
             return
         }
@@ -225,7 +188,7 @@ public final class PlaybackModel {
             duration: duration,
             segments: itemScope.segments,
             hasNextMedia: nextMedia != nil,
-            isCreditsDismissed: itemScope.creditsDismissed,
+            isCreditsDismissed: creditsDismissed,
             isScrubbing: isScrubbing
         )
 
@@ -245,7 +208,7 @@ public final class PlaybackModel {
         setIfChanged(\.upNextCountdownProgress, snapshot.upNextCountdownProgress)
     }
 
-    public func playerPlayingChanged(isPlaying: Bool, position: Double) {
+    private func playerPlayingChanged(isPlaying: Bool, position: Double) {
         guard let activeSource = reporter.activeSource else {
             return
         }
@@ -258,7 +221,7 @@ public final class PlaybackModel {
         }
     }
 
-    public func playerDidPlayToEnd(position: Double) {
+    private func playerDidPlayToEnd(position: Double) {
         guard reporter.isActive else {
             return
         }
@@ -267,15 +230,12 @@ public final class PlaybackModel {
         finishItem()
     }
 
-    /// The item counts as watched (natural end, or skipping the credits):
-    /// update the queue history and advance to the next item.
     private func finishItem() {
         endReport(endedNaturally: true)
 
         let completed = media
 
         Log.info("play.natural_end_queue_update", ["itemId": completed.itemId, "seriesId": completed.seriesId])
-        // A rewatch after a natural end must persist lastActive again.
         lastActiveWrittenItemId = nil
         session.updateQueue { queue in
             queue.lastActiveItemId = nil
@@ -292,13 +252,10 @@ public final class PlaybackModel {
         }
     }
 
-    /// The player gave up on the current source. Picks up from where it
-    /// stopped, in this order: a source that had been playing is requested
-    /// again (the connection dropped). Otherwise the file is the likely cause,
-    /// so a direct source falls back to HLS, then HLS stops copying audio
-    /// (cheap for the server), then video too. Only when that fails as well
-    /// does the user see `message`, with `retry()` as the way forward.
-    public func playerFailed(_ message: String, position: Double?) {
+    /// A source that played for `provenPlaybackSeconds` is retried as-is (the
+    /// connection dropped). Otherwise climb per item: direct -> HLS -> no audio
+    /// copy (cheap for the server) -> no video copy -> show `message`.
+    private func playerFailed(_ message: String, position: Double?) {
         guard let source else {
             return
         }
@@ -322,9 +279,8 @@ public final class PlaybackModel {
         }
     }
 
-    /// Try Again after a failure, from where playback stopped.
     public func retry() {
-        guard case .failed = state else {
+        guard isFailed else {
             return
         }
 
@@ -333,89 +289,94 @@ public final class PlaybackModel {
         reloadSource()
 
         if nextMedia == nil {
+            itemScope.nextTask?.cancel()
             itemScope.nextTask = Task { await loadNextMedia(after: media) }
         }
     }
 
     // MARK: Track selection
 
-    public func selectAudioTrack(_ index: Int, at position: Double? = nil) {
+    public func selectAudioTrack(_ index: Int) {
         guard let source, source.selectedAudioIndex != index else {
             return
         }
 
-        let resolvedPosition = position ?? engine?.currentTime
-
-        if source.playMethod == .directPlay,
-            let engine,
-            let track = source.audioTracks.first(where: { $0.index == index })
-        {
-            itemScope.trackSwitchTask?.cancel()
-            itemScope.trackSwitchTask = Task {
-                if await engine.selectNativeAudioTrack(track), !Task.isCancelled, self.source == source {
-                    var updated = source
-
-                    updated.selectedAudioIndex = index
-                    state = .ready(updated)
-                    reporter.updateSource(updated)
-                    reporter.updatePosition(resolvedPosition ?? engine.currentTime)
-                    reporter.progress(isPaused: !engine.isPlaying)
-                    Log.info("play.tracks_switched_natively", ["audioIndex": index, "itemId": media.itemId])
-                    return
-                }
-
-                guard !Task.isCancelled, self.source == source else {
-                    return
-                }
-
-                switchTracksThroughHls(from: source, at: resolvedPosition, audio: index, subtitle: source.selectedSubtitleIndex)
+        let tryNative: (@MainActor () async -> Bool)? =
+            if source.playMethod == .directPlay, let track = source.audioTracks.first(where: { $0.index == index }) {
+                { await self.engine.selectNativeAudioTrack(track) }
+            } else {
+                nil
             }
-            return
-        }
 
-        switchTracksThroughHls(from: source, at: resolvedPosition, audio: index, subtitle: source.selectedSubtitleIndex)
+        selectTrack(
+            from: source,
+            audio: index,
+            subtitle: source.selectedSubtitleIndex,
+            logDetail: ("audioIndex", index),
+            tryNative: tryNative
+        )
     }
 
-    /// `nil` turns subtitles off.
-    public func selectSubtitleTrack(_ index: Int?, at position: Double? = nil) {
+    public func selectSubtitleTrack(_ index: Int?) {
         guard let source, source.selectedSubtitleIndex != index else {
             return
         }
 
-        let resolvedPosition = position ?? engine?.currentTime
         let track = index.flatMap { id in source.subtitleTracks.first { $0.index == id } }
         let canTryNative = source.playMethod == .directPlay && (track == nil || (track?.isExternal == false && track?.isText == true))
-
-        if canTryNative, let engine {
-            itemScope.trackSwitchTask?.cancel()
-            itemScope.trackSwitchTask = Task {
-                if await engine.selectNativeSubtitleTrack(track), !Task.isCancelled, self.source == source {
-                    var updated = source
-
-                    updated.selectedSubtitleIndex = index
-                    state = .ready(updated)
-                    reporter.updateSource(updated)
-                    reporter.updatePosition(resolvedPosition ?? engine.currentTime)
-                    reporter.progress(isPaused: !engine.isPlaying)
-                    Log.info("play.tracks_switched_natively", ["itemId": media.itemId, "subtitleIndex": index])
-                    return
-                }
-
-                guard !Task.isCancelled, self.source == source else {
-                    return
-                }
-
-                switchTracksThroughHls(from: source, at: resolvedPosition, audio: source.selectedAudioIndex, subtitle: index)
+        let tryNative: (@MainActor () async -> Bool)? =
+            if canTryNative {
+                { await self.engine.selectNativeSubtitleTrack(track) }
+            } else {
+                nil
             }
+
+        selectTrack(
+            from: source,
+            audio: source.selectedAudioIndex,
+            subtitle: index,
+            logDetail: ("subtitleIndex", index),
+            tryNative: tryNative
+        )
+    }
+
+    private func selectTrack(
+        from source: PlaybackSource,
+        audio: Int?,
+        subtitle: Int?,
+        logDetail: (String, Int?),
+        tryNative: (@MainActor () async -> Bool)?
+    ) {
+        let position = engine.currentTime
+
+        guard let tryNative else {
+            switchTracksThroughHls(from: source, at: position, audio: audio, subtitle: subtitle)
             return
         }
 
-        switchTracksThroughHls(from: source, at: resolvedPosition, audio: source.selectedAudioIndex, subtitle: index)
+        itemScope.trackSwitchTask?.cancel()
+        itemScope.trackSwitchTask = Task {
+            if await tryNative(), !Task.isCancelled, self.source == source {
+                var updated = source
+
+                updated.selectedAudioIndex = audio
+                updated.selectedSubtitleIndex = subtitle
+                state = .ready(updated)
+                reporter.updateSource(updated)
+                reporter.updatePosition(engine.currentTime)
+                reporter.progress(isPaused: !engine.isPlaying)
+                Log.info("play.tracks_switched_natively", ["itemId": media.itemId, logDetail.0: logDetail.1])
+                return
+            }
+
+            guard !Task.isCancelled, self.source == source else {
+                return
+            }
+
+            switchTracksThroughHls(from: source, at: position, audio: audio, subtitle: subtitle)
+        }
     }
 
-    /// Replaces the current source with an HLS one at the current position,
-    /// with the given tracks. Not a failure: the old source reports a normal
-    /// stop and the new one a fresh start.
     private func switchTracksThroughHls(from source: PlaybackSource, at position: Double?, audio: Int?, subtitle: Int?) {
         Log.info("play.tracks_selected", ["audioIndex": audio, "itemId": media.itemId, "subtitleIndex": subtitle])
         reporter.updatePosition(position)
@@ -423,15 +384,12 @@ public final class PlaybackModel {
         let resume = reporter.currentPosition ?? source.media.resumePositionSeconds
 
         itemScope.options.allowsDirect = false
-        itemScope.options.audioStreamIndex = audio
-        itemScope.options.mediaSourceId = source.mediaSourceId
-        itemScope.options.subtitleStreamIndex = subtitle ?? -1
+        itemScope.options.selectTracks(mediaSourceId: source.mediaSourceId, audio: audio, subtitle: subtitle)
         endReport(endedNaturally: false)
         carryPosition(resume)
         reloadSource()
     }
 
-    /// Narrows `itemScope.options` to the next rung; `false` once none is left.
     private func applyNextFallback(after source: PlaybackSource) -> Bool {
         if source.playMethod != .transcode {
             itemScope.options.allowsDirect = false
@@ -443,15 +401,11 @@ public final class PlaybackModel {
             return false
         }
 
-        // Keep the tracks that were playing through the change of source.
-        itemScope.options.audioStreamIndex = source.selectedAudioIndex
-        itemScope.options.mediaSourceId = source.mediaSourceId
-        itemScope.options.subtitleStreamIndex = source.selectedSubtitleIndex ?? -1
+        itemScope.options.selectTracks(mediaSourceId: source.mediaSourceId, audio: source.selectedAudioIndex, subtitle: source.selectedSubtitleIndex)
 
         return true
     }
 
-    /// The next source starts here, and preview offers Resume from here.
     private func carryPosition(_ position: Double) {
         media.resumePositionSeconds = position
 
@@ -471,6 +425,7 @@ public final class PlaybackModel {
     private func load(_ media: CurrentMedia) {
         itemScope.cancelAllTasks()
         itemScope = ItemScope()
+        creditsDismissed = false
 
         self.media = media
         state = .loading
@@ -496,8 +451,6 @@ public final class PlaybackModel {
         itemScope.segmentsTask = Task { await loadSegments(media) }
     }
 
-    /// Best-effort: without segments there is simply no skip prompt and Up
-    /// Next falls back to the final 30 seconds.
     private func loadSegments(_ media: CurrentMedia) async {
         do {
             let segments = try await client.mediaSegments(itemId: media.itemId)
@@ -509,12 +462,14 @@ public final class PlaybackModel {
             itemScope.segments = segments
             Log.info("play.media_segments_ready", ["itemId": media.itemId, "segmentCount": segments.count])
         } catch {
+            guard !Task.isCancelled else {
+                return
+            }
+
             Log.info("play.media_segments_unavailable", ["error": error, "itemId": media.itemId])
         }
     }
 
-    /// Best-effort, once per media source: without a manifest scrubbing
-    /// simply has no preview.
     private func loadTrickplayIfNeeded(for source: PlaybackSource) {
         guard let mediaSourceId = source.mediaSourceId, mediaSourceId != itemScope.trickplayMediaSourceId else {
             return
@@ -566,7 +521,7 @@ public final class PlaybackModel {
             }
 
             Log.error("play.playback_source_lookup_failed", ["error": error, "itemId": media.itemId])
-            requiresSignIn = (error as? JellyfinHTTPError)?.status == 401
+            requiresSignIn = error.isUnauthorized
             state = .failed(errorMessage(error, fallback: String(localized: "Unable to start playback.", bundle: .module)))
         }
     }
@@ -612,8 +567,6 @@ public final class PlaybackModel {
         }
     }
 
-    /// Near the end, resolve the up-next source once (best-effort) so the
-    /// swap does not wait on a PlaybackInfo round trip.
     private func prefetchNextSourceIfNeeded() {
         guard isNearEnd, let nextMedia, itemScope.prefetchItemId != nextMedia.itemId else {
             return
@@ -631,6 +584,10 @@ public final class PlaybackModel {
                 prefetchedSource = source
                 Log.info("play.next_source_prefetched", ["itemId": nextMedia.itemId, "playSessionId": source.playSessionId])
             } catch {
+                guard !Task.isCancelled else {
+                    return
+                }
+
                 Log.info("play.next_source_prefetch_failed", ["error": error, "itemId": nextMedia.itemId])
             }
         }
@@ -638,8 +595,6 @@ public final class PlaybackModel {
 
     private func playNext(_ next: CurrentMedia) {
         itemScope.pendingNaturalEnd = false
-        // The previous session's stop is reported before the next source
-        // reaches the player.
         endReport(endedNaturally: false)
         session.currentMedia = next
         load(next)
@@ -649,7 +604,7 @@ public final class PlaybackModel {
         state = .ready(source)
         loadTrickplayIfNeeded(for: source)
         reporter.start(source)
-        engine?.load(source)
+        engine.load(source)
     }
 
     private func endReport(endedNaturally: Bool, failed: Bool = false) {
@@ -662,7 +617,6 @@ public final class PlaybackModel {
         }
     }
 
-    /// Only partially watched playback sets `lastActive`.
     private func persistLastActive(_ media: CurrentMedia, _ position: Double) {
         guard position > 0, lastActiveWrittenItemId != media.itemId else {
             return

@@ -1,21 +1,11 @@
 import Foundation
 
-/// The cap when the connection cannot be measured, and the most any
-/// measurement asks for.
 let maxPlaybackBitrate = 120_000_000
 private let minPlaybackBitrate = 1_000_000
-/// Each download only runs when the previous one came in above its threshold:
-/// a small download on a fast link mostly measures latency.
 private let bitrateTestSteps: [(bytes: Int, nextAbove: Double)] = [(500_000, 5_000_000), (2_000_000, 25_000_000), (8_000_000, .infinity)]
-/// Headroom for the variance a short download does not show.
 private let bitrateTestHeadroom = 0.7
-/// Devices move between networks, so a measurement does not last for ever.
 let bitrateMeasurementLifetime = Duration.seconds(600)
 
-/// Whether `host` addresses the local network (loopback, RFC 1918 IPv4,
-/// IPv4/IPv6 link-local, IPv6 ULA, `.local` mDNS, or a single-label
-/// hostname). Local servers skip `/Playback/BitrateTest` and use the
-/// device's upper bitrate limit immediately.
 func isLocalNetworkHost(_ host: String?) -> Bool {
     guard var host = host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !host.isEmpty else {
         return false

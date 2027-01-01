@@ -23,7 +23,6 @@
     "Connects to %@." : {},
     "Connects to %@. Type http:// first if your server doesn't use HTTPS." : {},
     "Couldn't find something to watch" : {},
-    "Enter a valid Jellyfin server URL." : {},
     "Enter the code and select Authorize." : {},
     "Finding something to watch" : {},
     "Go to your profile settings and choose Quick Connect." : {},
@@ -58,7 +57,6 @@
     "Sign in as %@" : {},
     "Signed in" : {},
     "Signed out" : {},
-    "Something to watch" : {},
     "Something went wrong signing in." : {},
     "Starting playback..." : {},
     "Starts in %lld seconds" : {},
@@ -75,7 +73,8 @@
     "Watch Credits" : {},
     "Who's watching?" : {},
     "Your code" : {},
-    "signed in" : {}
+    "signed in" : {},
+    "the selected user" : {}
   },
   "version" : "1.0"
 }

@@ -1,9 +1,6 @@
 import MeercastKit
 import SwiftUI
 
-/// The single suggestion, presented as a hero: full-bleed show artwork with
-/// title art, metadata, resume progress, and one primary action. Account
-/// actions live in the avatar menu.
 struct PreviewView: View {
     private enum Focus: Hashable {
         case play
@@ -32,9 +29,8 @@ struct PreviewView: View {
             .background(Theme.background)
             .overlay(alignment: .top) { header }
             .defaultFocus($focus, .play)
-            // While the suggestion loads, the avatar is the only focusable view
-            // and takes focus; hand it to Play once there is something to play.
-            .onChange(of: current != nil || preview.loadError != nil) { _, hasAction in
+            // While loading, the avatar is the only focusable view; move focus to Play once ready.
+            .onChange(of: !preview.isLoading) { _, hasAction in
                 if hasAction {
                     focus = .play
                 }
@@ -44,15 +40,17 @@ struct PreviewView: View {
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active, playingMedia == nil {
+                    refreshTask?.cancel()
                     refreshTask = Task { await preview.refreshIfStale() }
                 }
             }
-            // Playback owns the suggestion from here; a late refresh must not
-            // swap it underneath the player.
             .onChange(of: playingMedia) { _, media in
                 if media != nil {
                     refreshTask?.cancel()
                 }
+            }
+            .onDisappear {
+                refreshTask?.cancel()
             }
             .playerPresentation(media: $playingMedia, session: preview.session) {
                 preview.playbackRequiresSignIn()
@@ -61,8 +59,6 @@ struct PreviewView: View {
 
     // MARK: Layout
 
-    /// The details in a leading column at the bottom of the screen, over the
-    /// artwork. They scroll when they are taller than the screen.
     private var hero: some View {
         GeometryReader { geometry in
             ScrollView {
@@ -71,8 +67,7 @@ struct PreviewView: View {
                     .padding(.horizontal, Theme.heroInset)
                     .padding(.bottom, Theme.heroInset)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    // The buttons sit far left of the avatar; a full-width
-                    // focus section lets "down" from the avatar reach them.
+                    // Full-width focus section bridges horizontal distance between avatar and buttons.
                     .focusSection()
                     .padding(.top, Theme.headerHeight)
                     .frame(maxWidth: .infinity, minHeight: geometry.size.height, alignment: .bottomLeading)
@@ -81,7 +76,6 @@ struct PreviewView: View {
         }
     }
 
-    /// The backdrop behind the hero, full screen and still.
     private var backdrop: some View {
         artwork
             .overlay { scrim }
@@ -116,11 +110,9 @@ struct PreviewView: View {
 
     @ViewBuilder
     private var artwork: some View {
-        // Sized by its container and clipped, so the filled image never
-        // widens the layout.
         Color.clear
             .overlay {
-                if current == nil, preview.loadError == nil {
+                if preview.isLoading {
                     Theme.surface
                         .shimmer(isActive: true)
                 } else {
@@ -149,8 +141,6 @@ struct PreviewView: View {
         }
         .padding(.horizontal, Theme.heroInset)
         .padding(.top, 8)
-        // The avatar sits far right of the buttons; a full-width focus
-        // section lets "up" from any button reach it.
         .focusSection()
     }
 
@@ -195,16 +185,11 @@ struct PreviewView: View {
                 PreviewSkeleton()
             }
         }
-        .animation(.default, value: current?.itemId)
+        .animation(.motionFade, value: current?.itemId)
     }
 
-    /// The suggestion's details. They enter staggered when the first
-    /// suggestion arrives; a Shuffle only swaps their contents.
     private func content(_ current: CurrentMedia) -> some View {
         VStack(alignment: .leading, spacing: Theme.detailSpacing) {
-            // Shuffle fades the old suggestion out before the new one
-            // fades in. The actions keep their identity, so focus stays
-            // on Shuffle.
             swapping(current) {
                 VStack(alignment: .leading, spacing: Theme.detailSpacing) {
                     titleBlock(current)
@@ -245,12 +230,7 @@ struct PreviewView: View {
         ZStack(alignment: .bottomLeading) {
             content()
                 .id(current.itemId)
-                .transition(
-                    .asymmetric(
-                        insertion: .opacity.animation(.easeOut(duration: Motion.swapIn).delay(Motion.swapOut)),
-                        removal: .opacity.animation(.easeIn(duration: Motion.swapOut))
-                    )
-                )
+                .transition(.motionSwap)
         }
     }
 
@@ -274,9 +254,6 @@ struct PreviewView: View {
         }
     }
 
-    /// The suggestion could not load: say why and offer the way out. A token
-    /// the server rejects needs a fresh sign-in; an empty library needs
-    /// something tagged first; anything else may pass.
     private func errorState(_ message: String) -> some View {
         VStack(alignment: .leading, spacing: Theme.detailSpacing) {
             Label {
@@ -334,21 +311,14 @@ struct PreviewView: View {
         }
     }
 
-    /// Title art when the show has a logo; the series or item name otherwise.
-    /// Episodes add an "S1 · E2 · Episode" line under it.
-    @ViewBuilder
     private func titleBlock(_ current: CurrentMedia) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let logoURL = current.logoURL {
-                ArtworkImage(url: logoURL, contentMode: .fit) {
-                    titleText(current.headline)
-                }
-                // A fixed-height box, so the layout does not shift when the
-                // logo finishes loading.
-                .frame(maxWidth: Theme.logoMaxWidth, alignment: .bottomLeading)
-                .frame(height: Theme.logoMaxHeight, alignment: .bottomLeading)
-                .accessibilityLabel(current.headline)
-            } else {
+            TitleArtwork(
+                logoURL: current.logoURL,
+                headline: current.headline,
+                maxWidth: Theme.logoMaxWidth,
+                height: Theme.logoMaxHeight
+            ) {
                 titleText(current.headline)
             }
 
@@ -375,22 +345,18 @@ struct PreviewView: View {
                 Log.info("preview.play_pressed", ["itemId": current.itemId])
                 playingMedia = current
             } label: {
-                // A new suggestion gives the play symbol a small bounce, and
-                // "Play" and "Resume" morph into each other.
                 ActionLabel(title: current.resumePositionSeconds > 0 ? "Resume" : "Play", systemImage: "play.fill")
-                    .contentTransition(.interpolate)
+                    .interpolateTextTransition()
                     .symbolEffect(.bounce, value: current.itemId)
                     .padding(.horizontal, 12)
             }
             .primaryActionStyle()
             .focused($focus, equals: .play)
 
-            // Never disabled while shuffling: disabling the focused button
-            // would throw tvOS focus off it. The model ignores repeat presses.
+            // Disabling a focused button throws tvOS focus off it; the model ignores repeat presses.
             Button {
                 Task { await preview.shuffle() }
             } label: {
-                // The symbol bounces as it returns with the new pick.
                 ActionLabel(title: "Shuffle", systemImage: "shuffle")
                     .symbolEffect(.bounce, value: preview.isShuffling)
                     .opacity(preview.isShuffling ? 0 : 1)
@@ -408,12 +374,10 @@ struct PreviewView: View {
     }
 }
 
-/// Placeholder shapes in the hero's layout while the first suggestion
-/// loads, shimmering unless Reduce Motion is on.
 private struct PreviewSkeleton: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.detailSpacing) {
-            Text("Something to watch")
+            Text(verbatim: "Something to watch")
                 .font(Theme.titleFont)
             Text(verbatim: "2024 · 45 min · TV-14")
                 .font(Theme.metadataFont)

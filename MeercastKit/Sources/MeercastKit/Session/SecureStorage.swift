@@ -1,20 +1,19 @@
 import Foundation
 import Security
 
-/// Secret key-value storage. Production uses the Keychain; tests inject an
-/// in-memory store so they never touch the developer's keychain.
 public protocol SecureStorage: Sendable {
     func data(forKey key: String) throws -> Data?
     func setData(_ data: Data, forKey key: String) throws
     func removeData(forKey key: String) throws
 }
 
-public struct KeychainError: Error, Equatable, Sendable, CustomStringConvertible {
+public struct KeychainError: Error, Equatable, Sendable, CustomStringConvertible, LogDescribableError {
     public let status: OSStatus
 
-    /// "Keychain error -34018". Security's own message for the status follows
-    /// the device's language, so it stays out of logs.
+    /// Security's own message for the status follows the device's language,
+    /// so logs use the numeric code instead.
     public var description: String { "Keychain error \(status)" }
+    var logDescription: String { description }
 }
 
 public struct KeychainStorage: SecureStorage {
@@ -87,10 +86,8 @@ public struct KeychainStorage: SecureStorage {
 
 let deviceIdStorageKey = "meercast.jellyfin.deviceId"
 
-/// The stable Jellyfin `DeviceId` for this app install. It lives under its
-/// own key so clearing server sessions never changes the device identity.
-/// There is no per-launch fallback: if the identity cannot be stored, setup
-/// fails rather than registering an unstable device with Jellyfin.
+/// Stable app-install `DeviceId`; kept under its own key so clearing server
+/// sessions never registers a duplicate device with Jellyfin.
 func loadOrCreateDeviceId(_ storage: any SecureStorage) throws -> String {
     do {
         if let data = try storage.data(forKey: deviceIdStorageKey), let deviceId = String(data: data, encoding: .utf8), !deviceId.isEmpty {

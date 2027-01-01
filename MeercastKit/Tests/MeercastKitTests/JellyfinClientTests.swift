@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 
 @testable import MeercastKit
@@ -46,7 +47,7 @@ private func routeItems(
 
 @Suite struct ServerUrlTests {
     @Test func normalizesUserEnteredServerUrls() throws {
-        #expect(try normalizeServerUrl("  https://demo.jellyfin.org/stable/  ") == "https://demo.jellyfin.org/stable")
+        #expect(try normalizeServerUrl("  HTTPS://Demo.Jellyfin.ORG/stable/  ") == "https://demo.jellyfin.org/stable")
         #expect(try normalizeServerUrl("jellyfin.local") == "https://jellyfin.local")
         #expect(try normalizeServerUrl("192.0.2.10:8096") == "https://192.0.2.10:8096")
         #expect(try normalizeServerUrl("http://192.0.2.10:8096") == "http://192.0.2.10:8096")
@@ -174,6 +175,20 @@ private func routeItems(
         #expect(request.value("limit") == "100")
         // The resume-hit path stays minimal: no queue page prefetch.
         #expect(mock.requests("GET", "/Items").isEmpty)
+    }
+
+    @Test func ignoresPlayedResumeItemsWithResidualTicks() async throws {
+        mock.on(
+            "GET", "/UserItems/Resume",
+            json: items([
+                item("played-residual", ticks: 500, played: true),
+                item("actually-resumable", ticks: 100),
+            ])
+        )
+
+        let current = try await mock.client().startupMedia(lastActiveItemId: nil, recentItemIds: [], recentSeriesIds: [])
+
+        #expect(current.itemId == "actually-resumable")
     }
 
     @Test func qualifiesAnUntaggedResumeEpisodeThroughItsTaggedSeries() async throws {
@@ -360,19 +375,19 @@ private func routeItems(
     }
 
     @Test func neverResolvesToTheCurrentlyPlayingEpisode() async throws {
-        routeItems(mock, queue: [item("e2", series: "show", season: 1, episode: 2)])
+        routeItems(mock, queue: [item("show", type: "Series")])
         mock.on(
             "GET", "/Shows/show/Episodes",
             json: items([
-                item("e1", series: "show", season: 1, episode: 1, played: true),
+                item("e1", series: "show", season: 1, episode: 1),
                 item("current", series: "show", season: 1, episode: 2, ticks: 50),
-                item("e2", series: "show", season: 1, episode: 3),
+                item("e3", series: "show", season: 1, episode: 3),
             ])
         )
 
         let next = try await mock.client().rankedNextMedia(after: media("current", seriesId: "show"), context: PlaybackQueueContext())
 
-        #expect(next?.itemId == "e2")
+        #expect(next?.itemId == "e3")
     }
 
     @Test func skipsASeriesWhoseRemainingEpisodesAreAllExcluded() async throws {
@@ -563,14 +578,21 @@ private func routeItems(
     }
 
     @Test func capsTheBitrateAtTheMeasuredConnectionAndMeasuresOnce() async throws {
+        let clock = Mutex(ContinuousClock.now)
+
         mock.on("POST", "/Items/item-1/PlaybackInfo", json: playbackInfo())
-        // About 4 Mbit/s: half a megabyte in a second.
+        // Advance the injected clock by 1 s per download (~4 Mbit/s for 500 KB).
         mock.on("GET", "/Playback/BitrateTest") { request in
-            Thread.sleep(forTimeInterval: 1)
+            clock.withLock { $0 += .seconds(1) }
             return MockJellyfin.Response(body: Data(count: Int(request.value("size") ?? "") ?? 0))
         }
 
-        let client = mock.client()
+        let client = JellyfinClient(
+            api: mock.api(accessToken: "access-token"),
+            userId: "user-1",
+            decodesHEVC: true,
+            monotonicNow: { clock.withLock { $0 } }
+        )
 
         _ = try await client.playbackSource(for: media())
         _ = try await client.playbackSource(for: media())
@@ -582,7 +604,6 @@ private func routeItems(
         #expect((1_000_000..<5_000_000).contains(bitrate))
         #expect(request.value("maxStreamingBitrate") == String(bitrate))
         #expect(profile["MaxStreamingBitrate"] as? Int == bitrate)
-        // The slow first download ends the measurement, and it is reused.
         #expect(mock.requests("GET", "/Playback/BitrateTest").count == 1)
     }
 
@@ -609,10 +630,17 @@ private func routeItems(
             #expect(!isLocalNetworkHost(remote))
         }
 
-        let localApi = try JellyfinAPI(
-            serverUrl: "http://jellyfin.local:8096", deviceId: "device-id", accessToken: "token", urlSession: MockJellyfin.urlSession)
+        let localMock = MockJellyfin(host: "jellyfin-\(UUID().uuidString.lowercased()).local")
 
-        #expect(await measuredPlaybackBitrate(localApi) == maxPlaybackBitrate)
+        localMock.on("POST", "/Items/item-1/PlaybackInfo", json: playbackInfo())
+        localMock.on("GET", "/Playback/BitrateTest") { _ in MockJellyfin.Response(body: Data(count: 100)) }
+
+        _ = try await localMock.client().playbackSource(for: media())
+
+        let request = try #require(localMock.requests("POST", "/Items/item-1/PlaybackInfo").first)
+
+        #expect(request.json["MaxStreamingBitrate"] as? Int == 120_000_000)
+        #expect(localMock.requests("GET", "/Playback/BitrateTest").isEmpty)
     }
 
     @Test func boundsHowLongAnApiRequestMayWait() async throws {
@@ -622,8 +650,7 @@ private func routeItems(
         #expect(mock.requests("POST", "/Items/item-1/PlaybackInfo").first?.timeoutInterval == 15)
     }
 
-    /// A direct-playable file with two audio tracks and one subtitle, for
-    /// which Jellyfin prefers the given streams; HLS once direct play is off.
+    /// A direct-playable file with two audio tracks and two subtitles (text + image).
     private func routeTrackNegotiation(defaultAudio: Int = 1, defaultSubtitle: Int? = nil, hlsStatus: Int = 200) {
         mock.on("POST", "/Items/item-1/PlaybackInfo") { request in
             let streams: [[String: Any]] = [
@@ -708,8 +735,7 @@ private func routeItems(
         var options = PlaybackOptions()
 
         options.allowsDirect = false
-        options.mediaSourceId = "ms"
-        options.subtitleStreamIndex = 3
+        options.selectTracks(mediaSourceId: "ms", audio: nil, subtitle: 3)
 
         _ = try await mock.client().playbackSource(for: media(), options: options)
 
@@ -726,8 +752,7 @@ private func routeItems(
         var options = PlaybackOptions()
 
         options.allowsDirect = false
-        options.mediaSourceId = "ms"
-        options.subtitleStreamIndex = 4
+        options.selectTracks(mediaSourceId: "ms", audio: nil, subtitle: 4)
 
         _ = try await mock.client().playbackSource(for: media(), options: options)
 
@@ -752,9 +777,7 @@ private func routeItems(
 
         options.allowsDirect = false
         options.allowsVideoCopy = false
-        options.audioStreamIndex = 2
-        options.mediaSourceId = "ms"
-        options.subtitleStreamIndex = -1
+        options.selectTracks(mediaSourceId: "ms", audio: 2, subtitle: nil)
 
         let source = try await mock.client().playbackSource(for: media(), options: options)
         let request = try #require(mock.requests("POST", "/Items/item-1/PlaybackInfo").first)
@@ -951,6 +974,16 @@ private func routeItems(
         #expect(CurrentMedia(itemId: "e", runtimeSeconds: 2_880, title: "E").progress == nil)
         #expect(CurrentMedia(itemId: "e", resumePositionSeconds: 900, title: "E").remainingLabel == nil)
     }
+
+    @Test func titlesEpisodesAndStandaloneItems() {
+        let episode = CurrentMedia(itemId: "e", episodeNumber: 2, seasonNumber: 1, seriesName: "Mad Men", title: "Ladies Room")
+        let movie = CurrentMedia(itemId: "m", title: "Alien")
+
+        #expect(episode.headline == "Mad Men")
+        #expect(episode.episodeLine == "S1 · E2 · Ladies Room")
+        #expect(movie.headline == "Alien")
+        #expect(movie.episodeLine == nil)
+    }
 }
 
 @Suite struct MediaSegmentTests {
@@ -976,16 +1009,6 @@ private func routeItems(
             ]
         )
         #expect(mock.requests("GET", "/MediaSegments/item-1").first?.values("includeSegmentTypes") == ["Intro", "Recap", "Outro"])
-    }
-
-    @Test func titlesEpisodesAndStandaloneItems() {
-        let episode = CurrentMedia(itemId: "e", episodeNumber: 2, seasonNumber: 1, seriesName: "Mad Men", title: "Ladies Room")
-        let movie = CurrentMedia(itemId: "m", title: "Alien")
-
-        #expect(episode.headline == "Mad Men")
-        #expect(episode.episodeLine == "S1 · E2 · Ladies Room")
-        #expect(movie.headline == "Alien")
-        #expect(movie.episodeLine == nil)
     }
 }
 

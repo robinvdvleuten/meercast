@@ -4,8 +4,6 @@ import SwiftUI
 
 struct UndecodableImageError: Error {}
 
-/// Decodes compressed image bytes eagerly off the main actor using ImageIO so
-/// rendering (or cropping trickplay tiles) never stalls the UI thread.
 func decodedCGImage(_ data: Data) async throws -> CGImage {
     guard
         let source = CGImageSourceCreateWithData(data as CFData, nil),
@@ -17,10 +15,6 @@ func decodedCGImage(_ data: Data) async throws -> CGImage {
     return image
 }
 
-/// Shared off-main-actor image loader and decoded bitmap cache for remote
-/// Jellyfin artwork (backdrops, logos, thumbnails, avatars). Uses its own
-/// dedicated `URLSession` and `URLCache` instead of mutating `URLCache.shared`,
-/// deduplicates concurrent loads for the same URL, and supports prefetching.
 final class ImageLoader: Sendable {
     static let shared = ImageLoader()
 
@@ -37,19 +31,16 @@ final class ImageLoader: Sendable {
         decodedCache = DecodedImageCache(totalCostLimit: 64 * 1024 * 1024)
     }
 
-    /// Synchronous decoded cache lookup so already-loaded artwork renders on
-    /// the first frame with zero placeholder flash.
     func cachedImage(for url: URL) -> CGImage? {
         decodedCache.image(for: url)
     }
 
-    /// Loads and eagerly decodes `url`, coalescing concurrent callers.
     func image(for url: URL) async throws -> CGImage {
         if let cached = decodedCache.image(for: url) {
             return cached
         }
 
-        let task = await inFlight.task(for: url) { [session, decodedCache] in
+        return try await inFlight.load(for: url) { [session, decodedCache] in
             let (data, response) = try await session.data(from: url)
 
             if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
@@ -61,11 +52,8 @@ final class ImageLoader: Sendable {
             decodedCache.insert(decoded, for: url)
             return decoded
         }
-
-        return try await task.value
     }
 
-    /// Best-effort prefetch for upcoming artwork (such as Up Next tiles).
     func prefetch(_ urls: [URL]) {
         for url in urls where decodedCache.image(for: url) == nil {
             Task(priority: .utility) { [self] in
@@ -96,22 +84,22 @@ private final class DecodedImageCache: @unchecked Sendable {
 private actor InFlightLoads {
     private var tasks: [URL: Task<CGImage, any Error>] = [:]
 
-    func task(for url: URL, create: @escaping @Sendable () async throws -> CGImage) -> Task<CGImage, any Error> {
+    func load(for url: URL, create: @escaping @Sendable () async throws -> CGImage) async throws -> CGImage {
         if let existing = tasks[url] {
-            return existing
+            return try await existing.value
         }
 
-        let task = Task {
-            defer { Task { self.remove(url) } }
-            return try await create()
-        }
+        let task = Task { try await create() }
 
         tasks[url] = task
-        return task
-    }
 
-    private func remove(_ url: URL) {
-        tasks[url] = nil
+        defer {
+            if tasks[url] == task {
+                tasks[url] = nil
+            }
+        }
+
+        return try await task.value
     }
 }
 

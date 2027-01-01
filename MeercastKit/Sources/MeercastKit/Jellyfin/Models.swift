@@ -1,14 +1,7 @@
 import Foundation
 
-// Wire models for the subset of the Jellyfin API this app uses. Property
-// names mirror the Jellyfin OpenAPI schema (PascalCase on the wire). Optional
-// item metadata is only present when the request asks for it; see the
-// `ItemRequest` fields in `JellyfinClient.swift`.
-
-// Jellyfin enum values this app reads or sends, from the stable OpenAPI schema
-// (`BaseItemKind`, `ImageType`, `MediaStreamType`, `SubtitleDeliveryMethod`).
-// Wire models keep these fields as `String?` so a value a newer server adds
-// never fails decoding; code compares through `rawValue`.
+// Wire fields stay `String?` and compare through `rawValue` so a value a newer
+// Jellyfin server adds never fails decoding.
 
 enum BaseItemKind: String {
     case episode = "Episode"
@@ -36,20 +29,9 @@ public enum SubtitleDeliveryMethod: String, Sendable {
     case hls = "Hls"
 }
 
-struct ServerInfo: Decodable, Equatable, Sendable {
-    var serverName: String?
-    var version: String?
-
-    enum CodingKeys: String, CodingKey {
-        case serverName = "ServerName"
-        case version = "Version"
-    }
-}
-
 public struct PublicUser: Decodable, Hashable, Identifiable, Sendable {
     public var id: String?
     public var name: String?
-    /// Cache tag of the user's profile photo; `nil` when there is none.
     public var primaryImageTag: String?
 
     public init(id: String?, name: String?, primaryImageTag: String? = nil) {
@@ -77,16 +59,6 @@ struct QuickConnectResult: Decodable, Sendable {
     }
 }
 
-struct AuthenticationResult: Decodable, Sendable {
-    var accessToken: String?
-    var user: PublicUser?
-
-    enum CodingKeys: String, CodingKey {
-        case accessToken = "AccessToken"
-        case user = "User"
-    }
-}
-
 struct UserItemData: Decodable, Equatable, Sendable {
     var lastPlayedDate: String?
     var playbackPositionTicks: Int64?
@@ -99,7 +71,6 @@ struct UserItemData: Decodable, Equatable, Sendable {
     }
 }
 
-/// The `BaseItemDto` fields read by queue selection and preview.
 struct JellyfinItem: Decodable, Equatable, Sendable {
     var backdropImageTags: [String]?
     var communityRating: Double?
@@ -120,8 +91,7 @@ struct JellyfinItem: Decodable, Equatable, Sendable {
     var seriesId: String?
     var seriesName: String?
     var tags: [String]?
-    /// Scrub thumbnails per media source id, then per width (as a string);
-    /// only returned with `fields=Trickplay` (Jellyfin 10.9+).
+    /// Keyed by media source id, then width; requires `fields=Trickplay` (Jellyfin 10.9+).
     var trickplay: [String: [String: TrickplayInfo]?]?
     var type: String?
     var userData: UserItemData?
@@ -152,9 +122,6 @@ struct JellyfinItem: Decodable, Equatable, Sendable {
     }
 }
 
-/// `TrickplayInfoDto`: one width's thumbnail sheets. Sizes are pixels, the
-/// grid is thumbnails per row (`TileWidth`) and per column (`TileHeight`),
-/// and `Interval` is milliseconds between thumbnails.
 struct TrickplayInfo: Decodable, Equatable, Sendable {
     var height: Int?
     var interval: Int?
@@ -207,9 +174,8 @@ struct MediaStream: Decodable, Sendable {
 
 struct MediaSourceInfo: Decodable, Sendable {
     var container: String?
-    /// The streams Jellyfin chose for this user and request; a subtitle index
-    /// below zero means off.
     var defaultAudioStreamIndex: Int?
+    /// A negative subtitle index means off.
     var defaultSubtitleStreamIndex: Int?
     var id: String?
     var mediaStreams: [MediaStream]?
@@ -260,8 +226,6 @@ struct PlaybackInfoResponse: Decodable, Sendable {
         case playSessionId = "PlaySessionId"
     }
 }
-
-// Request bodies with explicit PascalCase keys matching the Jellyfin OpenAPI schema.
 
 struct QuickConnectDto: Encodable {
     var secret: String
@@ -387,10 +351,25 @@ struct PlaybackInfoDto: Encodable {
         case subtitleStreamIndex = "SubtitleStreamIndex"
         case userId = "UserId"
     }
+
+    var queryItems: [URLQueryItem] {
+        var query = Query()
+
+        query.add("allowAudioStreamCopy", allowAudioStreamCopy)
+        query.add("allowVideoStreamCopy", allowVideoStreamCopy)
+        query.add("audioStreamIndex", audioStreamIndex)
+        query.add("enableDirectPlay", enableDirectPlay)
+        query.add("enableDirectStream", enableDirectStream)
+        query.add("enableTranscoding", enableTranscoding)
+        query.add("maxStreamingBitrate", maxStreamingBitrate)
+        query.add("mediaSourceId", mediaSourceId)
+        query.add("subtitleStreamIndex", subtitleStreamIndex)
+        query.add("userId", userId)
+
+        return query.items
+    }
 }
 
-/// Shared shape of the playstate start/progress/stop bodies; fields a
-/// given report does not use stay `nil` and are omitted.
 struct PlaystateInfo: Encodable {
     var audioStreamIndex: Int?
     var canSeek: Bool?

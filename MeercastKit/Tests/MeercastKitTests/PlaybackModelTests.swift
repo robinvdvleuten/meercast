@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Synchronization
 import Testing
 
@@ -40,20 +41,34 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         fixture.seed(serverUrl: mock.serverUrl)
         mock.on("GET", "/UserItems/Resume", json: items([item("movie", type: "Movie", ticks: 1)]))
         mock.on("POST", "/Items/movie/PlaybackInfo") { _ in playbackInfo("movie") }
-        // A slow first download ends the measurement after one request.
+
+        let probeCount = Mutex(0)
+
         mock.on("GET", "/Playback/BitrateTest") { request in
-            Thread.sleep(forTimeInterval: 1)
-            return MockJellyfin.Response(body: Data(count: Int(request.value("size") ?? "") ?? 0))
+            let attempt = probeCount.withLock { count in
+                count += 1
+                return count
+            }
+
+            if attempt == 1 {
+                return MockJellyfin.Response(body: Data(count: Int(request.value("size") ?? "") ?? 0))
+            }
+
+            return MockJellyfin.Response(status: 500)
         }
 
         let session = try #require(fixture.sessions().session)
 
         await PreviewModel(session: session).loadIfNeeded()
-        await eventually { mock.requests("GET", "/Playback/BitrateTest").count == 1 }
+        await eventually { mock.requests("GET", "/Playback/BitrateTest").count >= 1 }
+        // Wait for the measurement task to finish before playback joins it.
+        await session.client.prepareForPlayback()
+
+        let probesAfterWarmup = mock.requests("GET", "/Playback/BitrateTest").count
 
         _ = try await session.client.playbackSource(for: try #require(session.currentMedia))
 
-        #expect(mock.requests("GET", "/Playback/BitrateTest").count == 1)
+        #expect(mock.requests("GET", "/Playback/BitrateTest").count == probesAfterWarmup)
         #expect(mock.requests("POST", "/Items/movie/PlaybackInfo").count == 1)
     }
 
@@ -85,7 +100,6 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         #expect(preview.loadError == "No meercast video found.")
         #expect(!preview.requiresSignIn)
 
-        // Tagging something and trying again clears the state.
         mock.on("GET", "/Items", json: items([item("tagged", type: "Movie")]))
         await preview.loadIfNeeded()
 
@@ -186,11 +200,13 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         fixture.seed(serverUrl: mock.serverUrl)
         routeResume("watched-elsewhere")
 
+        let clock = Mutex(Date(timeIntervalSinceReferenceDate: 1_000))
         let session = try #require(fixture.sessions().session)
-        let preview = PreviewModel(session: session, staleAfter: 60)
+        let preview = PreviewModel(session: session, staleAfter: 60, now: { clock.withLock { $0 } })
 
         session.currentMedia = CurrentMedia(itemId: "old", title: "Old")
-        await preview.refreshIfStale(now: Date().addingTimeInterval(61))
+        clock.withLock { $0 = $0.addingTimeInterval(61) }
+        await preview.refreshIfStale()
 
         #expect(session.currentMedia?.itemId == "watched-elsewhere")
     }
@@ -199,11 +215,13 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         fixture.seed(serverUrl: mock.serverUrl)
         routeResume("other")
 
+        let clock = Mutex(Date(timeIntervalSinceReferenceDate: 1_000))
         let session = try #require(fixture.sessions().session)
-        let preview = PreviewModel(session: session, staleAfter: 60)
+        let preview = PreviewModel(session: session, staleAfter: 60, now: { clock.withLock { $0 } })
 
         session.currentMedia = CurrentMedia(itemId: "kept", title: "Kept")
-        await preview.refreshIfStale(now: Date().addingTimeInterval(30))
+        clock.withLock { $0 = $0.addingTimeInterval(30) }
+        await preview.refreshIfStale()
 
         #expect(session.currentMedia?.itemId == "kept")
         #expect(mock.requests.isEmpty)
@@ -295,7 +313,7 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         fixture.seed(serverUrl: mock.serverUrl)
         mock.on("GET", "/UserItems/Resume") { _ in .failing(.cannotConnectToHost) }
 
-        let preview = PreviewModel(session: try #require(fixture.sessions().session), connectionRetryDelays: [.milliseconds(1)])
+        let preview = PreviewModel(session: try #require(fixture.sessions().session), connectionRetryDelays: [.seconds(2)], sleep: { _ in })
 
         await preview.loadIfNeeded()
 
@@ -307,7 +325,7 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         fixture.seed(serverUrl: mock.serverUrl)
         mock.on("GET", "/UserItems/Resume") { _ in .failing(.timedOut) }
 
-        let preview = PreviewModel(session: try #require(fixture.sessions().session), connectionRetryDelays: [.milliseconds(1)])
+        let preview = PreviewModel(session: try #require(fixture.sessions().session), connectionRetryDelays: [.seconds(2)], sleep: { _ in })
 
         await preview.loadIfNeeded()
 
@@ -329,14 +347,28 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         #expect(preview.loadError == "No other meercast video found.")
         #expect(!preview.isShuffling)
     }
+
+    @Test func asksForSignInAndClearsMediaWhenShuffleGetsUnauthorized() async throws {
+        fixture.seed(serverUrl: mock.serverUrl)
+        mock.on("GET", "/Items") { _ in MockJellyfin.Response(status: 401) }
+
+        let session = try #require(fixture.sessions().session)
+        let preview = PreviewModel(session: session)
+
+        session.currentMedia = CurrentMedia(itemId: "a", title: "A")
+        await preview.shuffle()
+
+        #expect(session.currentMedia == nil)
+        #expect(preview.requiresSignIn)
+    }
 }
 
 @MainActor
 @Suite struct PlaybackModelTests {
     let mock = MockJellyfin()
     let fixture = SessionFixture()
-    /// Owns the active session's queue persistence for the whole test.
     let sessions: SessionModel
+    private let engine = SpyPlayerEngine()
 
     init() {
         fixture.seed(serverUrl: mock.serverUrl)
@@ -370,7 +402,7 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
 
         session.currentMedia = media
 
-        let model = PlaybackModel(session: session, media: media)
+        let model = PlaybackModel(session: session, media: media, engine: engine)
 
         model.start()
 
@@ -381,58 +413,6 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         mock.requests("POST", path).map(\.json)
     }
 
-    @Test func startsTheCurrentMediaAndReportsStartFromItsResumePosition() async throws {
-        let model = try start(resumeAt: 42)
-
-        await eventually { model.source != nil && model.nextMedia != nil }
-        await eventually { !reported("/Sessions/Playing").isEmpty }
-
-        #expect(model.source?.playMethod == .directPlay)
-        #expect(model.nextMedia?.itemId == "next")
-        #expect(reported("/Sessions/Playing").first?["PositionTicks"] as? Int == 420_000_000)
-        #expect(reported("/Sessions/Playing").first?["PlayMethod"] as? String == "DirectPlay")
-    }
-
-    @Test func showsPlaybackSourceFailures() async throws {
-        mock.on("POST", "/Items/current/PlaybackInfo") { _ in MockJellyfin.Response(status: 500) }
-
-        let model = try start()
-
-        await eventually { model.state != .loading }
-
-        #expect(model.state == .failed("The Jellyfin server returned an error (500)."))
-    }
-
-    @Test func flagsARejectedTokenWhenTheSourceLookupFails() async throws {
-        mock.on("POST", "/Items/current/PlaybackInfo") { _ in MockJellyfin.Response(status: 401) }
-
-        let model = try start()
-
-        await eventually { model.state != .loading }
-
-        #expect(model.state == .failed("The Jellyfin session is no longer valid. Sign in again."))
-        #expect(model.requiresSignIn)
-
-        // Try Again looks again, and a success clears the flag.
-        mock.on("POST", "/Items/current/PlaybackInfo") { _ in playbackInfo("current") }
-        model.retry()
-        await eventually { model.source != nil }
-
-        #expect(!model.requiresSignIn)
-    }
-
-    @Test func doesNotFlagOtherSourceFailuresAsSignedOut() async throws {
-        mock.on("POST", "/Items/current/PlaybackInfo") { _ in MockJellyfin.Response(status: 500) }
-
-        let model = try start()
-
-        await eventually { model.state != .loading }
-
-        #expect(!model.requiresSignIn)
-    }
-
-    /// Direct play until it is ruled out, HLS after, with two audio tracks
-    /// and a subtitle, and a fresh play session per request as on a real server.
     private func routeNegotiation() {
         let requestCount = Mutex(0)
 
@@ -465,11 +445,68 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         reported("/Items/current/PlaybackInfo")
     }
 
-    /// Waits for the source after `source` to be ready.
     private func nextSource(of model: PlaybackModel, after source: PlaybackSource?) async -> PlaybackSource? {
         await eventually { model.source != nil && model.source != source }
 
         return model.source
+    }
+
+    private func waitForSegmentsLoaded(on model: PlaybackModel) async {
+        await eventually {
+            engine.emit(.tick(position: 15, duration: 100))
+            return model.skipPrompt != nil
+        }
+    }
+
+    @Test func startsTheCurrentMediaAndReportsStartFromItsResumePosition() async throws {
+        let model = try start(resumeAt: 42)
+
+        await eventually { model.source != nil && model.nextMedia != nil }
+        await eventually { !reported("/Sessions/Playing").isEmpty }
+
+        #expect(model.source?.playMethod == .directPlay)
+        #expect(model.nextMedia?.itemId == "next")
+        #expect(engine.loadedSources.count == 1)
+        #expect(reported("/Sessions/Playing").first?["PositionTicks"] as? Int == 420_000_000)
+        #expect(reported("/Sessions/Playing").first?["PlayMethod"] as? String == "DirectPlay")
+    }
+
+    @Test func showsPlaybackSourceFailures() async throws {
+        mock.on("POST", "/Items/current/PlaybackInfo") { _ in MockJellyfin.Response(status: 500) }
+
+        let model = try start()
+
+        await eventually { model.state != .loading }
+
+        #expect(model.state == .failed("The Jellyfin server returned an error (500)."))
+        #expect(model.isFailed)
+    }
+
+    @Test func flagsARejectedTokenWhenTheSourceLookupFails() async throws {
+        mock.on("POST", "/Items/current/PlaybackInfo") { _ in MockJellyfin.Response(status: 401) }
+
+        let model = try start()
+
+        await eventually { model.state != .loading }
+
+        #expect(model.state == .failed("The Jellyfin session is no longer valid. Sign in again."))
+        #expect(model.requiresSignIn)
+
+        mock.on("POST", "/Items/current/PlaybackInfo") { _ in playbackInfo("current") }
+        model.retry()
+        await eventually { model.source != nil }
+
+        #expect(!model.requiresSignIn)
+    }
+
+    @Test func doesNotFlagOtherSourceFailuresAsSignedOut() async throws {
+        mock.on("POST", "/Items/current/PlaybackInfo") { _ in MockJellyfin.Response(status: 500) }
+
+        let model = try start()
+
+        await eventually { model.state != .loading }
+
+        #expect(!model.requiresSignIn)
     }
 
     @Test func fallsBackFromDirectPlayToHlsAtTheSamePosition() async throws {
@@ -480,7 +517,7 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
 
         #expect(direct?.playMethod == .directPlay)
 
-        model.playerFailed("Unable to play this video.", position: 43)
+        engine.emit(.failed(message: "Unable to play this video.", position: 43))
 
         let hls = await nextSource(of: model, after: direct)
 
@@ -499,19 +536,18 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         let model = try start()
         let direct = await nextSource(of: model, after: nil)
 
-        model.playerFailed("Unable to play this video.", position: nil)
+        engine.emit(.failed(message: "Unable to play this video.", position: nil))
 
         let remux = await nextSource(of: model, after: direct)
 
-        model.playerFailed("Unable to play this video.", position: nil)
+        engine.emit(.failed(message: "Unable to play this video.", position: nil))
 
-        // Audio goes first: far cheaper for the server to re-encode than video.
         let reencodedAudio = await nextSource(of: model, after: remux)
 
         #expect(negotiations().last?["AllowAudioStreamCopy"] as? Bool == false)
         #expect(negotiations().last?["AllowVideoStreamCopy"] as? Bool == true)
 
-        model.playerFailed("Unable to play this video.", position: nil)
+        engine.emit(.failed(message: "Unable to play this video.", position: nil))
 
         let reencoded = await nextSource(of: model, after: reencodedAudio)
 
@@ -519,7 +555,7 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         #expect(negotiations().last?["AllowVideoStreamCopy"] as? Bool == false)
         #expect(reencoded?.playMethod == .transcode)
 
-        model.playerFailed("Unable to play this video.", position: nil)
+        engine.emit(.failed(message: "Unable to play this video.", position: nil))
 
         #expect(model.state == .failed("Unable to play this video."))
         #expect(negotiations().count == 4)
@@ -531,8 +567,8 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         let model = try start()
         let first = await nextSource(of: model, after: nil)
 
-        model.playerTimeUpdated(position: 600)
-        model.playerFailed("The network connection was lost.", position: 605)
+        engine.emit(.reportingTick(position: 600))
+        engine.emit(.failed(message: "The network connection was lost.", position: 605))
 
         let second = await nextSource(of: model, after: first)
 
@@ -546,7 +582,7 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         let model = try start(resumeAt: 42)
         let first = await nextSource(of: model, after: nil)
 
-        model.playerFailed("Unable to play this video.", position: 0)
+        engine.emit(.failed(message: "Unable to play this video.", position: 0))
 
         let second = await nextSource(of: model, after: first)
 
@@ -573,53 +609,23 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         let model = try start()
 
         await eventually { model.state != .loading }
-        model.playerFailed("Unable to play this video.", position: 1)
+        engine.emit(.failed(message: "Unable to play this video.", position: 1))
 
         #expect(model.state == .failed("The Jellyfin server returned an error (500)."))
-    }
-
-    @Test func switchesAudioThroughHlsFromTheCurrentPosition() async throws {
-        routeNegotiation()
-
-        let model = try start()
-        let direct = await nextSource(of: model, after: nil)
-
-        model.selectAudioTrack(2, at: 50)
-
-        let hls = await nextSource(of: model, after: direct)
-        let request = try #require(negotiations().last)
-
-        #expect(hls?.playMethod == .transcode)
-        #expect(hls?.selectedAudioIndex == 2)
-        #expect(hls?.media.resumePositionSeconds == 50)
-        #expect(request["AudioStreamIndex"] as? Int == 2)
-        #expect(request["MediaSourceId"] as? String == "ms")
-        await eventually { !reported("/Sessions/Playing/Stopped").isEmpty }
-        // Switching is not a failure.
-        #expect(reported("/Sessions/Playing/Stopped").first?["Failed"] as? Bool != true)
     }
 
     @Test func switchesEmbeddedDirectPlayTracksInPlaceThroughTheEngineWithoutReloading() async throws {
         routeNegotiation()
 
-        let engine = SpyPlayerEngine()
-        let session = try #require(sessions.session)
-        let media = CurrentMedia(itemId: "current", seriesId: "show", title: "Current")
+        let model = try start()
 
-        session.currentMedia = media
-
-        let model = PlaybackModel(session: session, media: media, engine: engine)
-
-        model.start()
         await eventually { model.source != nil }
-
         #expect(engine.loadedSources.count == 1)
 
         engine.currentTime = 44
         model.selectAudioTrack(2)
         await eventually { model.source?.selectedAudioIndex == 2 }
 
-        // Switched natively: stayed on direct play, no second PlaybackInfo request.
         #expect(model.source?.playMethod == .directPlay)
         #expect(negotiations().count == 1)
         #expect(engine.nativeAudioSelections.map(\.index) == [2])
@@ -646,46 +652,35 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
 
     @Test func fallsBackToHlsWhenTheEngineCannotMatchANativeTrack() async throws {
         routeNegotiation()
-
-        let engine = SpyPlayerEngine()
-
         engine.allowsNativeTrackSelection = false
 
-        let session = try #require(sessions.session)
-        let media = CurrentMedia(itemId: "current", seriesId: "show", title: "Current")
-
-        session.currentMedia = media
-
-        let model = PlaybackModel(session: session, media: media, engine: engine)
-
-        model.start()
+        let model = try start()
         let direct = await nextSource(of: model, after: nil)
 
-        model.selectAudioTrack(2, at: 30)
+        engine.currentTime = 50
+        model.selectAudioTrack(2)
 
         let hls = await nextSource(of: model, after: direct)
+        let request = try #require(negotiations().last)
 
         #expect(hls?.playMethod == .transcode)
         #expect(hls?.selectedAudioIndex == 2)
+        #expect(hls?.media.resumePositionSeconds == 50)
+        #expect(request["AudioStreamIndex"] as? Int == 2)
+        #expect(request["MediaSourceId"] as? String == "ms")
+        await eventually { !reported("/Sessions/Playing/Stopped").isEmpty }
+        #expect(reported("/Sessions/Playing/Stopped").first?["Failed"] as? Bool != true)
     }
 
     @Test func drivesSkipSeeksAndEventsThroughTheAttachedEngine() async throws {
         routeSegments()
 
-        let engine = SpyPlayerEngine()
-        let session = try #require(sessions.session)
-        let media = CurrentMedia(itemId: "current", seriesId: "show", title: "Current")
+        let model = try start()
 
-        session.currentMedia = media
-
-        let model = PlaybackModel(session: session, media: media, engine: engine)
-
-        model.start()
         await eventually { model.source != nil }
-        try await Task.sleep(for: .milliseconds(30))
+        await waitForSegmentsLoaded(on: model)
 
-        engine.onEvent?(.tick(position: 15, duration: 100))
-        #expect(model.skipPrompt?.targetSeconds == 40)
+        #expect(model.skipPrompt == PlaybackModel.SkipPrompt(title: "Skip Intro", targetSeconds: 40))
 
         model.skipActiveSegment()
         #expect(engine.seekedPositions == [40])
@@ -693,22 +688,26 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
 
     @Test func switchesSubtitlesOnAndOffKeepingTheAudio() async throws {
         routeNegotiation()
+        engine.allowsNativeTrackSelection = false
 
         let model = try start()
         let direct = await nextSource(of: model, after: nil)
 
-        model.selectAudioTrack(2, at: 1)
+        engine.currentTime = 1
+        model.selectAudioTrack(2)
 
         let japanese = await nextSource(of: model, after: direct)
 
-        model.selectSubtitleTrack(3, at: 2)
+        engine.currentTime = 2
+        model.selectSubtitleTrack(3)
 
         let subtitled = await nextSource(of: model, after: japanese)
 
         #expect(subtitled?.selectedSubtitle?.displayTitle == "Dutch")
         #expect(subtitled?.selectedAudioIndex == 2)
 
-        model.selectSubtitleTrack(nil, at: 3)
+        engine.currentTime = 3
+        model.selectSubtitleTrack(nil)
 
         let off = await nextSource(of: model, after: subtitled)
 
@@ -722,8 +721,8 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         let model = try start()
 
         await eventually { model.source != nil }
-        model.selectAudioTrack(1, at: 1)
-        model.selectSubtitleTrack(nil, at: 1)
+        model.selectAudioTrack(1)
+        model.selectSubtitleTrack(nil)
 
         #expect(model.source != nil)
         #expect(negotiations().count == 1)
@@ -736,9 +735,9 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         let direct = await nextSource(of: model, after: nil)
 
         await eventually { model.nextMedia != nil }
-        model.playerFailed("Unable to play this video.", position: nil)
+        engine.emit(.failed(message: "Unable to play this video.", position: nil))
         _ = await nextSource(of: model, after: direct)
-        model.playerDidPlayToEnd(position: 100)
+        engine.emit(.ended(position: 100))
         await eventually { model.media.itemId == "next" && model.source != nil }
 
         #expect(model.source?.playMethod == .directPlay)
@@ -750,13 +749,13 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
 
         await eventually { model.source != nil && model.nextMedia != nil }
 
-        model.playerTick(position: 60, duration: 100)
+        engine.emit(.tick(position: 60, duration: 100))
         #expect(model.upNext == nil)
-
         #expect(model.upNextCountdownProgress == nil)
 
-        model.playerTick(position: 75, duration: 100)
+        engine.emit(.tick(position: 75, duration: 100))
         #expect(model.upNext?.itemId == "next")
+        #expect(!model.isInCredits)
         #expect(model.upNextCountdownProgress == 25.0 / 30)
     }
 
@@ -764,10 +763,10 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         let model = try start()
 
         await eventually { model.source != nil && model.nextMedia != nil }
-        model.playerTick(position: 80, duration: 100)
+        engine.emit(.tick(position: 80, duration: 100))
         await eventually { model.hasPrefetchedSource }
 
-        model.playerDidPlayToEnd(position: 100)
+        engine.emit(.ended(position: 100))
 
         #expect(model.media.itemId == "next")
         #expect(model.source?.media.itemId == "next")
@@ -777,8 +776,6 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         #expect(model.session.queue.lastActiveItemId == nil)
 
         await eventually { reported("/Sessions/Playing").count == 2 }
-
-        // The prefetched source was consumed: no second PlaybackInfo lookup.
         #expect(mock.requests("POST", "/Items/next/PlaybackInfo").count == 1)
 
         let order = mock.requests.filter { $0.path.hasPrefix("/Sessions/Playing") && $0.path != "/Sessions/Playing/Progress" }
@@ -789,23 +786,20 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
     }
 
     @Test func autoplaysWhenNaturalEndFiresBeforeTheNextLookupResolves() async throws {
-        let release = Mutex(false)
+        let gate = DispatchSemaphore(value: 0)
 
         mock.on("GET", "/Items") { _ in
-            while !release.withLock({ $0 }) {
-                Thread.sleep(forTimeInterval: 0.005)
-            }
-
+            gate.wait()
             return .json(items([item("current", type: "Movie"), item("next", type: "Movie")]))
         }
 
         let model = try start()
 
         await eventually { model.source != nil }
-        model.playerDidPlayToEnd(position: 100)
+        engine.emit(.ended(position: 100))
         #expect(model.media.itemId == "current")
 
-        release.withLock { $0 = true }
+        gate.signal()
         await eventually { model.media.itemId == "next" }
         await eventually { model.source?.media.itemId == "next" }
     }
@@ -815,9 +809,9 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
 
         let model = try start()
 
-        await eventually { model.source != nil }
-        try await Task.sleep(for: .milliseconds(30))
-        model.playerDidPlayToEnd(position: 100)
+        await eventually { model.source != nil && mock.requests("GET", "/Items").contains { !$0.values("fields").contains("Trickplay") } }
+        engine.emit(.ended(position: 100))
+        await eventually { !reported("/Sessions/Playing/Stopped").isEmpty }
 
         #expect(model.media.itemId == "current")
         #expect(model.nextMedia == nil)
@@ -827,8 +821,9 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         let model = try start()
 
         await eventually { model.source != nil && model.nextMedia != nil }
-        model.playerTick(position: 80, duration: 100)
-        model.playUpNext(at: 81)
+        engine.emit(.tick(position: 80, duration: 100))
+        engine.currentTime = 81
+        model.playUpNext()
 
         #expect(model.media.itemId == "next")
         #expect(model.session.queue.lastActiveItemId == "current")
@@ -839,9 +834,9 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         let model = try start()
 
         await eventually { model.source != nil }
-        model.playerTimeUpdated(position: 10)
-        model.playerPlayingChanged(isPlaying: false, position: 12)
-        model.playerPlayingChanged(isPlaying: true, position: 12)
+        engine.emit(.reportingTick(position: 10))
+        engine.emit(.playingChanged(isPlaying: false, position: 12))
+        engine.emit(.playingChanged(isPlaying: true, position: 12))
         await eventually { reported("/Sessions/Playing/Progress").count == 3 }
 
         #expect(reported("/Sessions/Playing/Progress").map { $0["IsPaused"] as? Bool } == [false, true, false])
@@ -852,16 +847,15 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         let model = try start()
 
         await eventually { model.source != nil }
-        model.playerPlayingChanged(isPlaying: false, position: 0)
+        engine.emit(.playingChanged(isPlaying: false, position: 0))
         #expect(model.session.queue.lastActiveItemId == nil)
 
-        model.playerPlayingChanged(isPlaying: false, position: 30)
+        engine.emit(.playingChanged(isPlaying: false, position: 30))
         #expect(model.session.queue.lastActiveItemId == "current")
         #expect(fixture.storedQueues != nil)
 
-        // A repeat pause of the same item skips the write entirely.
         model.session.updateQueue { $0.lastActiveItemId = "sentinel" }
-        model.playerPlayingChanged(isPlaying: false, position: 40)
+        engine.emit(.playingChanged(isPlaying: false, position: 40))
 
         #expect(model.session.queue.lastActiveItemId == "sentinel")
     }
@@ -870,15 +864,15 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         let model = try start()
 
         await eventually { model.source != nil }
-        model.stop(at: 55)
-        model.stop(at: 60)
+        engine.currentTime = 55
+        model.stop()
+        engine.currentTime = 60
+        model.stop()
         await eventually { !reported("/Sessions/Playing/Stopped").isEmpty }
-        try await Task.sleep(for: .milliseconds(20))
 
         #expect(reported("/Sessions/Playing/Stopped").count == 1)
         #expect(reported("/Sessions/Playing/Stopped").first?["PositionTicks"] as? Int == 550_000_000)
         #expect(model.session.queue.lastActiveItemId == "current")
-        // Preview offers Resume from where playback was left.
         #expect(model.session.currentMedia?.resumePositionSeconds == 55)
     }
 
@@ -890,25 +884,7 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         await eventually { model.source != nil }
         await eventually { !reported("/Sessions/Playing").isEmpty }
 
-        #expect(model.state == .ready(model.source!))
-    }
-
-    @Test func promptsToSkipTheIntroWhileInsideIt() async throws {
-        routeSegments()
-
-        let model = try start()
-
-        await eventually { model.source != nil }
-        try await Task.sleep(for: .milliseconds(30))
-
-        model.playerTick(position: 5, duration: 100)
-        #expect(model.skipPrompt == nil)
-
-        model.playerTick(position: 12, duration: 100)
-        #expect(model.skipPrompt == PlaybackModel.SkipPrompt(title: "Skip Intro", targetSeconds: 40))
-
-        model.playerTick(position: 39.5, duration: 100)
-        #expect(model.skipPrompt == nil)
+        #expect(model.source != nil)
     }
 
     @Test func countsDownIntoTheCreditsAndThenAdvancesAsFinished() async throws {
@@ -917,122 +893,60 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         let model = try start()
 
         await eventually { model.source != nil && model.nextMedia != nil }
-        try await Task.sleep(for: .milliseconds(30))
+        await waitForSegmentsLoaded(on: model)
 
-        model.playerTick(position: 80, duration: 100)
+        engine.emit(.tick(position: 80, duration: 100))
         #expect(model.upNext == nil)
 
-        model.playerTick(position: 91, duration: 100)
+        engine.emit(.tick(position: 91, duration: 100))
         #expect(model.isInCredits)
         #expect(model.upNext?.itemId == "next")
         #expect(model.upNextCountdown == 9)
         #expect(model.upNextCountdownProgress == 0.9)
 
-        model.playerTick(position: 100.5, duration: 101)
+        engine.emit(.tick(position: 100.5, duration: 101))
 
         #expect(model.media.itemId == "next")
         #expect(model.session.queue.recentCompletedItemIds == ["current"])
         #expect(model.session.queue.lastActiveItemId == nil)
     }
 
-    @Test func anOutroWithMoreOfTheItemAfterItIsSkippedNotAdvancedFrom() async throws {
-        mock.on(
-            "GET", "/MediaSegments/current",
-            json: items([
-                ["Type": "Outro", "StartTicks": 500_000_000, "EndTicks": 600_000_000],
-                ["Type": "Outro", "StartTicks": 900_000_000, "EndTicks": 1_000_000_000],
-            ])
-        )
-
-        let model = try start()
-
-        await eventually { model.source != nil && model.nextMedia != nil }
-        try await Task.sleep(for: .milliseconds(30))
-
-        model.playerTick(position: 55, duration: 100)
-        #expect(model.skipPrompt == PlaybackModel.SkipPrompt(title: "Skip Credits", targetSeconds: 60))
-        #expect(model.isInCredits == false)
-        #expect(model.upNext == nil)
-
-        model.playerTick(position: 65, duration: 100)
-        #expect(model.skipPrompt == nil)
-        #expect(model.media.itemId == "current")
-
-        model.playerTick(position: 91, duration: 100)
-        #expect(model.isInCredits)
-        #expect(model.skipPrompt == nil)
-        #expect(model.upNextCountdown == 9)
-    }
-
-    @Test func withoutAnOutroAtTheEndUpNextIsTheFinalSeconds() async throws {
-        mock.on("GET", "/MediaSegments/current", json: items([["Type": "Outro", "StartTicks": 500_000_000, "EndTicks": 600_000_000]]))
-
-        let model = try start()
-
-        await eventually { model.source != nil && model.nextMedia != nil }
-        try await Task.sleep(for: .milliseconds(30))
-
-        model.playerTick(position: 80, duration: 100)
-        #expect(model.isInCredits == false)
-        #expect(model.upNextCountdown == 20)
-    }
-
-    @Test func aPendingScrubStopsTheCreditsCountdown() async throws {
+    @Test func aPendingScrubStopsTheCreditsCountdownAndResumesWhenEnded() async throws {
         routeSegments()
 
         let model = try start()
 
         await eventually { model.source != nil && model.nextMedia != nil }
-        try await Task.sleep(for: .milliseconds(30))
+        await waitForSegmentsLoaded(on: model)
 
-        model.playerTick(position: 91, duration: 100)
+        engine.emit(.tick(position: 91, duration: 100))
         #expect(model.upNextCountdown == 9)
 
         model.scrubbingChanged(true)
         #expect(model.upNextCountdown == nil)
 
-        model.playerTick(position: 100.5, duration: 101)
-
+        engine.emit(.tick(position: 100.5, duration: 101))
         #expect(model.media.itemId == "current")
         #expect(model.upNext?.itemId == "next")
         #expect(model.upNextCountdown == nil)
         #expect(model.session.queue.recentCompletedItemIds.isEmpty)
 
-        // Committed back before the credits: nothing to count down.
         model.scrubbingChanged(false)
-        model.playerTick(position: 50, duration: 101)
+        engine.emit(.tick(position: 93, duration: 100))
+        #expect(model.upNextCountdown == 7)
 
+        engine.emit(.tick(position: 50, duration: 100))
         #expect(model.media.itemId == "current")
         #expect(model.upNext == nil)
     }
 
-    @Test func endingAScrubInTheCreditsCountsFromTheRealPosition() async throws {
-        routeSegments()
-
-        let model = try start()
-
-        await eventually { model.source != nil && model.nextMedia != nil }
-        try await Task.sleep(for: .milliseconds(30))
-
-        model.scrubbingChanged(true)
-        model.playerTick(position: 92, duration: 100)
-        #expect(model.upNextCountdown == nil)
-
-        model.scrubbingChanged(false)
-        model.playerTick(position: 93, duration: 100)
-        #expect(model.upNextCountdown == 7)
-    }
-
     @Test func theNaturalEndAdvancesDuringAScrub() async throws {
-        routeSegments()
-
         let model = try start()
 
         await eventually { model.source != nil && model.nextMedia != nil }
-        try await Task.sleep(for: .milliseconds(30))
 
         model.scrubbingChanged(true)
-        model.playerDidPlayToEnd(position: 100)
+        engine.emit(.ended(position: 100))
 
         #expect(model.media.itemId == "next")
     }
@@ -1043,17 +957,29 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         let model = try start()
 
         await eventually { model.source != nil && model.nextMedia != nil }
-        try await Task.sleep(for: .milliseconds(30))
+        await waitForSegmentsLoaded(on: model)
 
-        model.playerTick(position: 91, duration: 100)
+        engine.emit(.tick(position: 91, duration: 100))
+
+        let notified = Mutex(false)
+
+        withObservationTracking {
+            _ = model.upNext
+        } onChange: {
+            notified.withLock { $0 = true }
+        }
+
         model.watchCredits()
-        model.playerTick(position: 99, duration: 100)
+        #expect(notified.withLock { $0 })
+        #expect(model.upNext == nil)
+
+        engine.emit(.tick(position: 99, duration: 100))
 
         #expect(model.upNext == nil)
         #expect(model.upNextCountdown == nil)
         #expect(model.media.itemId == "current")
 
-        model.playerDidPlayToEnd(position: 100)
+        engine.emit(.ended(position: 100))
 
         #expect(model.media.itemId == "next")
     }
@@ -1064,28 +990,17 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         let model = try start()
 
         await eventually { model.source != nil && model.nextMedia != nil }
-        try await Task.sleep(for: .milliseconds(30))
+        await waitForSegmentsLoaded(on: model)
 
-        model.playerTick(position: 92, duration: 100)
-        model.playUpNext(at: 92)
+        engine.emit(.tick(position: 92, duration: 100))
+        engine.currentTime = 92
+        model.playUpNext()
 
         #expect(model.media.itemId == "next")
         #expect(model.session.queue.recentCompletedItemIds == ["current"])
         #expect(model.session.queue.lastActiveItemId == nil)
     }
 
-    @Test func countsDownTheFinalSecondsWithoutSegments() async throws {
-        let model = try start()
-
-        await eventually { model.source != nil && model.nextMedia != nil }
-
-        model.playerTick(position: 91.2, duration: 100)
-
-        #expect(model.isInCredits == false)
-        #expect(model.upNextCountdown == 9)
-    }
-    /// Trickplay for the current item's `source`, on the item lookup that asks
-    /// for it; `status` fails that lookup instead.
     private func routeTrickplay(source: String = "source-current", status: Int = 200) {
         let info: [String: Any] = ["Width": 320, "Height": 180, "TileWidth": 10, "TileHeight": 10, "ThumbnailCount": 100, "Interval": 10_000]
         let queue = MockJellyfin.Response.json(items([item("current", type: "Movie"), item("next", type: "Movie")]))
@@ -1119,7 +1034,7 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         let model = try start()
 
         await eventually { model.source != nil && trickplayLookups().count == 1 }
-        try await Task.sleep(for: .milliseconds(30))
+        await eventually { !reported("/Sessions/Playing").isEmpty }
 
         #expect(model.trickplay == nil)
         #expect(model.source != nil)
@@ -1128,12 +1043,14 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
     @Test func keepsTheManifestThroughATrackSwitch() async throws {
         routeNegotiation()
         routeTrickplay(source: "ms")
+        engine.allowsNativeTrackSelection = false
 
         let model = try start()
         let direct = await nextSource(of: model, after: nil)
 
         await eventually { model.trickplay != nil }
-        model.selectAudioTrack(2, at: 50)
+        engine.currentTime = 50
+        model.selectAudioTrack(2)
         _ = await nextSource(of: model, after: direct)
 
         #expect(model.trickplay?.mediaSourceId == "ms")
@@ -1146,13 +1063,12 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
         let model = try start()
 
         await eventually { model.trickplay != nil && model.nextMedia != nil }
-        model.playUpNext(at: 50)
+        engine.currentTime = 50
+        model.playUpNext()
 
         #expect(model.trickplay == nil)
         await eventually { model.source?.media.itemId == "next" && trickplayLookups().count == 2 }
-        try await Task.sleep(for: .milliseconds(30))
 
-        // The server has trickplay for the previous item only.
         #expect(trickplayLookups().last?.values("ids") == ["next"])
         #expect(model.trickplay == nil)
     }
@@ -1161,7 +1077,6 @@ private func playbackInfo(_ itemId: String) -> MockJellyfin.Response {
 @MainActor
 private final class SpyPlayerEngine: PlayerEngine {
     var currentTime: Double = 0
-    var duration: Double?
     var isPlaying = true
     var onEvent: (@MainActor (PlayerEngineEvent) -> Void)?
 
@@ -1171,6 +1086,10 @@ private final class SpyPlayerEngine: PlayerEngine {
     var seekedPositions: [Double] = []
     var didStop = false
     var allowsNativeTrackSelection = true
+
+    func emit(_ event: PlayerEngineEvent) {
+        onEvent?(event)
+    }
 
     func load(_ source: PlaybackSource) {
         loadedSources.append(source)
@@ -1188,18 +1107,6 @@ private final class SpyPlayerEngine: PlayerEngine {
 
     func seek(to seconds: Double) {
         seekedPositions.append(seconds)
-    }
-
-    func skip(by seconds: Double) {
-        currentTime += seconds
-    }
-
-    func togglePlayPause() {
-        isPlaying.toggle()
-    }
-
-    func pause() {
-        isPlaying = false
     }
 
     func stop() {

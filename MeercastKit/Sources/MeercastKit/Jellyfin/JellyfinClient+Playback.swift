@@ -3,16 +3,10 @@ import Foundation
 // MARK: - Playback negotiation, metadata, and playstate reporting
 
 extension JellyfinClient {
-    /// Negotiates a playable source: direct play, then direct stream, then
-    /// HLS. Jellyfin only offers HLS once direct play is ruled out, so tracks
-    /// a direct source cannot play take a second request; if that fails, what
-    /// the first one found is still better than nothing.
-    ///
-    /// Text subtitles also take TS. Jellyfin 12.4 times them for TS, whose
-    /// segments it offsets by 10 seconds, so with fMP4 they show 10 seconds
-    /// late. That costs a re-encode for HEVC, which TS cannot carry. Jellyfin's
-    /// master branch sends the right timing for fMP4; drop this once the
-    /// supported servers do.
+    /// Jellyfin only returns a `TranscodingUrl` once direct play is disabled, so
+    /// non-default tracks take a second request. Text subtitles also require TS
+    /// because Jellyfin 12.4 offsets them by 10 s for TS segments, making them
+    /// 10 s late in fMP4 (remove once servers send `VttTimestampMapMpegts`).
     public func playbackSource(for media: CurrentMedia, options: PlaybackOptions = PlaybackOptions()) async throws -> PlaybackSource {
         let maxBitrate = await maxStreamingBitrate()
         let source = try await negotiatedSource(for: media, options, maxBitrate: maxBitrate)
@@ -27,47 +21,38 @@ extension JellyfinClient {
 
         streamed.allowsDirect = false
         streamed.requiresTSSegments = showsTextSubtitle
-        streamed.audioStreamIndex = source.selectedAudioIndex
-        streamed.mediaSourceId = source.mediaSourceId
-        streamed.subtitleStreamIndex = source.selectedSubtitleIndex ?? -1
+        streamed.selectTracks(mediaSourceId: source.mediaSourceId, audio: source.selectedAudioIndex, subtitle: source.selectedSubtitleIndex)
 
         do {
             return try await negotiatedSource(for: media, streamed, maxBitrate: maxBitrate)
         } catch {
+            guard !Task.isCancelled else {
+                throw error
+            }
+
             Log.info("jellyfin.track_stream_unavailable", ["error": error, "itemId": media.itemId])
             return source
         }
     }
 
     private func negotiatedSource(for media: CurrentMedia, _ options: PlaybackOptions, maxBitrate: Int) async throws -> PlaybackSource {
-        var query = Query()
-
-        query.add("allowAudioStreamCopy", options.allowsAudioCopy)
-        query.add("allowVideoStreamCopy", options.allowsVideoCopy)
-        query.add("audioStreamIndex", options.audioStreamIndex)
-        query.add("enableDirectPlay", options.allowsDirect)
-        query.add("enableDirectStream", options.allowsDirect)
-        query.add("enableTranscoding", true)
-        query.add("maxStreamingBitrate", maxBitrate)
-        query.add("mediaSourceId", options.mediaSourceId)
-        query.add("subtitleStreamIndex", options.subtitleStreamIndex)
-        query.add("userId", userId)
+        let body = PlaybackInfoDto(
+            allowAudioStreamCopy: options.allowsAudioCopy,
+            allowVideoStreamCopy: options.allowsVideoCopy,
+            audioStreamIndex: options.audioStreamIndex,
+            deviceProfile: avPlayerDeviceProfile(decodesHEVC: decodesHEVC, maxBitrate: maxBitrate, requiresTSSegments: options.requiresTSSegments),
+            enableDirectPlay: options.allowsDirect,
+            enableDirectStream: options.allowsDirect,
+            maxStreamingBitrate: maxBitrate,
+            mediaSourceId: options.mediaSourceId,
+            subtitleStreamIndex: options.wireSubtitleStreamIndex,
+            userId: userId
+        )
 
         let info: PlaybackInfoResponse = try await api.post(
             "/Items/\(media.itemId)/PlaybackInfo",
-            query: query.items,
-            body: PlaybackInfoDto(
-                allowAudioStreamCopy: options.allowsAudioCopy,
-                allowVideoStreamCopy: options.allowsVideoCopy,
-                audioStreamIndex: options.audioStreamIndex,
-                deviceProfile: avPlayerDeviceProfile(decodesHEVC: decodesHEVC, maxBitrate: maxBitrate, requiresTSSegments: options.requiresTSSegments),
-                enableDirectPlay: options.allowsDirect,
-                enableDirectStream: options.allowsDirect,
-                maxStreamingBitrate: maxBitrate,
-                mediaSourceId: options.mediaSourceId,
-                subtitleStreamIndex: options.subtitleStreamIndex,
-                userId: userId
-            )
+            query: body.queryItems,
+            body: body
         )
 
         guard let source = selectPlaybackSource(media, info.mediaSources ?? [], options, playSessionId: info.playSessionId) else {
@@ -77,16 +62,10 @@ extension JellyfinClient {
         return source
     }
 
-    /// Starts the bitrate measurement `playbackSource` needs (for remote
-    /// servers), so pressing Play does not wait for it. Local servers return
-    /// immediately at the device limit. Never throws.
     public func prepareForPlayback() async {
         _ = await maxStreamingBitrate()
     }
 
-    /// The connection's capacity, measured against remote servers and shared by
-    /// concurrent callers. Never throws: without a measurement Jellyfin gets
-    /// the device's upper limit.
     private func maxStreamingBitrate() async -> Int {
         if let bitrateMeasurement, bitrateMeasurement.startedAt.duration(to: monotonicNow()) < bitrateMeasurementLifetime {
             return await bitrateMeasurement.task.value
@@ -101,8 +80,6 @@ extension JellyfinClient {
         return await task.value
     }
 
-    /// Intro, recap, and outro (credits) segments of an item, ordered by
-    /// start. Servers without media segment support answer 404.
     public func mediaSegments(itemId: String) async throws -> [MediaSegment] {
         var query = Query()
 
@@ -124,11 +101,6 @@ extension JellyfinClient {
             .sorted { $0.startSeconds < $1.startSeconds }
     }
 
-    /// Where a media source's scrub thumbnails are, at the width closest to
-    /// `preferredWidth` (the wider one on a tie); `nil` when the server has
-    /// none for it. Asked for on its own because it is keyed by the media
-    /// source `PlaybackInfo` picks, and carrying it on every queue and
-    /// episode page would cost far more than this one lookup.
     public func trickplayManifest(
         itemId: String,
         mediaSourceId: String,
@@ -179,7 +151,6 @@ extension JellyfinClient {
         }
     }
 
-    /// One trickplay sheet's JPEG bytes. Servers without it answer 404.
     public func trickplaySheet(_ sheet: TrickplaySheet) async throws -> Data {
         var query = Query()
 

@@ -251,4 +251,24 @@ import Testing
         #expect(sessions.recentServers.first?.name == "Renamed")
         #expect(fixture.sessions().recentServers == sessions.recentServers)
     }
+
+    @Test func forgetActiveUserUpdatesInMemoryStateEvenWhenStorageFails() {
+        fixture.seed(serverUrl: serverUrl, users: [("user-1", "Robin"), ("user-2", "Sam")])
+
+        let sessions = fixture.sessions()
+
+        fixture.storage.failWrites = true
+        sessions.forgetActiveUser()
+
+        #expect(sessions.session == nil)
+        #expect(sessions.savedUsers.map(\.id) == ["user-2"])
+        #expect(sessions.restoreError == "Unable to securely store the Jellyfin session.")
+    }
+
+    @Test func deletesCorruptRecentServersData() {
+        fixture.defaults.set(Data("nope".utf8), forKey: SessionStorage.recentServersKey)
+
+        #expect(fixture.sessions().recentServers.isEmpty)
+        #expect(fixture.defaults.data(forKey: SessionStorage.recentServersKey) == nil)
+    }
 }

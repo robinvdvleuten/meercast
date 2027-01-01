@@ -1,11 +1,11 @@
+import AVFoundation
+import AVKit
 import MeercastKit
+import Observation
 import SwiftUI
+import UIKit
 
 extension View {
-    /// Presents the player for `media` while it is non-nil, modally and full
-    /// screen via SwiftUI `.fullScreenCover`, closed with Menu.
-    /// `onSignInRequired` runs after dismissal when the server rejected the
-    /// user's token during playback. Publishes `PlayerIsUpKey` while up.
     func playerPresentation(media: Binding<CurrentMedia?>, session: ActiveSession, onSignInRequired: @escaping () -> Void) -> some View {
         fullScreenCover(item: media) { initialMedia in
             PlayerScreen(session: session, media: initialMedia, onSignInRequired: onSignInRequired)
@@ -15,8 +15,6 @@ extension View {
     }
 }
 
-/// Whether a `playerPresentation` has its player up, so a return from the
-/// background never replays the launch ident behind it.
 struct PlayerIsUpKey: PreferenceKey {
     static let defaultValue = false
 
@@ -25,9 +23,6 @@ struct PlayerIsUpKey: PreferenceKey {
     }
 }
 
-/// Owns one playback session's `PlaybackModel` and `PlayerDriver` inside
-/// `.fullScreenCover`, prefetches Up Next artwork, and runs teardown once on
-/// dismissal.
 private struct PlayerScreen: View {
     let onSignInRequired: () -> Void
 
@@ -76,401 +71,546 @@ private struct PlayerScreen: View {
     }
 }
 
-/// Loading and failure, centred over the video.
-struct PlayerStatusView: View {
-    let playback: PlaybackModel
+@MainActor
+@Observable
+private final class PlayerInteractionState {
+    var isTransportFocused = false
+    var isTrackControlFocused = false
+    var isTrackMenuOpen = false
 
-    var body: some View {
-        Group {
-            switch playback.state {
-            case .loading:
-                StatusRow(text: "Starting playback...")
-                    .padding(20)
-                    .background(.ultraThinMaterial, in: .rect(cornerRadius: 16))
-            case .failed(let message):
-                Text(message)
-                    .foregroundStyle(Theme.danger)
-                    .padding(20)
-                    .background(.ultraThinMaterial, in: .rect(cornerRadius: 16))
-            case .ready:
-                Color.clear
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    var isControlsHeld: Bool {
+        isTrackControlFocused || isTrackMenuOpen
     }
 }
 
-/// What plays next, built from the item's own artwork and metadata: its still
-/// or backdrop, title art, episode line, ratings, resume progress, and the
-/// countdown, with `footer` (the Play Now and Watch Credits buttons) last.
-private struct UpNextTile<Footer: View>: View {
-    let media: CurrentMedia
+private struct TVPlayerContainer: UIViewControllerRepresentable {
     let playback: PlaybackModel
-    @ViewBuilder let footer: Footer
+    let driver: PlayerDriver
+    let onClose: () -> Void
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: Theme.upNextSpacing) {
-            HStack(alignment: .top) {
-                Text("Up Next")
-                    .font(Theme.badgeFont)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(.black.opacity(0.55), in: .capsule)
-
-                Spacer(minLength: 0)
-
-                if let seconds = playback.upNextCountdown, let progress = playback.upNextCountdownProgress {
-                    CountdownRing(seconds: seconds, progress: progress, size: Theme.upNextRingSize, style: .scrim) {
-                        Text(seconds, format: .number)
-                            .font(.system(size: Theme.upNextRingSize * 0.4, weight: .semibold))
-                            .monospacedDigit()
-                            .numericTextTransition(countsDown: true)
-                            .animation(.motionQuick, value: seconds)
-                    }
-                }
-            }
-
-            Spacer(minLength: 0)
-            titleArt
-
-            if let episodeLine = media.episodeLine {
-                Text(episodeLine)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-            }
-
-            MediaMetadataLine(media: media)
-                .font(.footnote.weight(.medium))
-                .lineLimit(1)
-
-            if let progress = media.progress, let remainingLabel = media.remainingLabel {
-                ResumeProgressRow(progress: progress, remainingLabel: remainingLabel)
-                    .font(.footnote.weight(.medium))
-            }
-
-            footer
-        }
-        .foregroundStyle(.white)
-        .padding(Theme.upNextPadding)
-        .frame(width: Theme.upNextTileWidth, alignment: .leading)
-        // Its own height, not the screen's, and taller if the text needs it.
-        .frame(minHeight: Theme.upNextTileHeight, idealHeight: Theme.upNextTileHeight)
-        .fixedSize(horizontal: false, vertical: true)
-        .background { artwork }
-        .clipShape(.rect(cornerRadius: Theme.upNextCornerRadius))
-        .overlay {
-            RoundedRectangle(cornerRadius: Theme.upNextCornerRadius).stroke(.white.opacity(0.15))
-        }
-        .shadow(color: .black.opacity(0.4), radius: 16, y: 6)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Up Next: \(media.headline)")
+    func makeUIViewController(context: Context) -> TVPlayerViewController {
+        TVPlayerViewController(playback: playback, driver: driver, onClose: onClose)
     }
 
-    private var artwork: some View {
-        ZStack {
-            Theme.surface
+    func updateUIViewController(_ controller: TVPlayerViewController, context: Context) {}
 
-            if let url = media.landscapeArtworkURL {
-                ArtworkImage(url: url, contentMode: .fill, shimmers: true)
-            }
+    static func dismantleUIViewController(_ controller: TVPlayerViewController, coordinator: ()) {
+        controller.teardown()
+    }
+}
 
-            // Keeps the title and metadata readable over any artwork.
-            LinearGradient(
-                stops: [.init(color: .clear, location: 0.2), .init(color: .black.opacity(0.9), location: 0.8)],
-                startPoint: .top,
-                endPoint: .bottom
+/// Hosts `driver.player` in an `AVPlayerLayer` with focusable SwiftUI controls
+/// over it (`AVPlayerViewController.contentOverlayView` cannot take focus),
+/// pauses on background entry, matches display mode via `AVDisplayManager`, and
+/// handles remote scrub/Menu gestures that SwiftUI has no hooks for.
+final class TVPlayerViewController: UIViewController, UIGestureRecognizerDelegate {
+    private let playback: PlaybackModel
+    private let driver: PlayerDriver
+    private let controlsModel = PlayerControlsModel()
+    private let interaction = PlayerInteractionState()
+    private let trickplaySheets: TrickplaySheetCache<CGImage>
+    private let onClose: () -> Void
+    private var controls: UIHostingController<TVPlayerControls>?
+    private var holdLeft: UILongPressGestureRecognizer?
+    private var holdRight: UILongPressGestureRecognizer?
+    private var holdTask: Task<Void, Never>?
+    private var displayManager: AVDisplayManager?
+    private var currentItemObservation: NSKeyValueObservation?
+    private var displayCriteriaTask: Task<Void, Never>?
+    private var displayCriteriaItem: ObjectIdentifier?
+    private var backgroundObserver: (any NSObjectProtocol)?
+
+    init(playback: PlaybackModel, driver: PlayerDriver, onClose: @escaping () -> Void) {
+        self.playback = playback
+        self.driver = driver
+        self.onClose = onClose
+
+        let client = playback.session.client
+
+        trickplaySheets = TrickplaySheetCache { sheet in
+            try await decodedCGImage(await client.trickplaySheet(sheet))
+        }
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    override func loadView() {
+        let video = PlayerLayerView(backgroundColor: .black, allowsInteraction: true)
+
+        video.playerLayer.player = driver.player
+        view = video
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+
+        let controls = UIHostingController(
+            rootView: TVPlayerControls(
+                playback: playback,
+                driver: driver,
+                controls: controlsModel,
+                interaction: interaction,
+                trickplaySheets: trickplaySheets
             )
+        )
+
+        controls.view.backgroundColor = .clear
+        controls.view.frame = view.bounds
+        controls.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addChild(controls)
+        view.addSubview(controls.view)
+        controls.didMove(toParent: self)
+        self.controls = controls
+        addScrubGestures()
+        addMenuGesture()
+
+        // A bare `AVPlayerLayer` does not pause automatically when backgrounded.
+        backgroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.driver.pause()
+            }
         }
     }
 
-    @ViewBuilder
-    private var titleArt: some View {
-        if let logoURL = media.logoURL {
-            ArtworkImage(url: logoURL, contentMode: .fit) {
-                headline
+    override var preferredFocusEnvironments: [any UIFocusEnvironment] {
+        controls.map { [$0] } ?? []
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+
+        guard displayManager == nil else {
+            return
+        }
+
+        displayManager = view.window?.avDisplayManager
+        currentItemObservation = driver.player.observe(\.currentItem, options: [.initial, .new]) { [weak self] _, _ in
+            Task { @MainActor in
+                self?.currentItemChanged()
             }
-            // A fixed-height box, so the tile does not shift when the logo
-            // finishes loading.
-            .frame(maxWidth: Theme.upNextTileWidth * 0.6, alignment: .bottomLeading)
-            .frame(height: Theme.upNextLogoHeight, alignment: .bottomLeading)
-            .accessibilityLabel(media.headline)
+        }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+
+        if isBeingDismissed || isMovingFromParent || parent?.isBeingDismissed == true {
+            teardown()
+        }
+    }
+
+    func teardown() {
+        currentItemObservation = nil
+        displayCriteriaTask?.cancel()
+        displayCriteriaTask = nil
+        holdTask?.cancel()
+        holdTask = nil
+        trickplaySheets.request(nil)
+        displayManager?.preferredDisplayCriteria = nil
+        displayManager = nil
+
+        if let backgroundObserver {
+            NotificationCenter.default.removeObserver(backgroundObserver)
+        }
+
+        backgroundObserver = nil
+    }
+
+    // MARK: Menu
+
+    /// Recognized in UIKit so the press never falls through to leave the app.
+    private func addMenuGesture() {
+        let menu = UITapGestureRecognizer(target: self, action: #selector(menuPressed))
+
+        menu.allowedPressTypes = [NSNumber(value: UIPress.PressType.menu.rawValue)]
+        view.addGestureRecognizer(menu)
+    }
+
+    @objc private func menuPressed() {
+        if interaction.isTrackMenuOpen {
+            interaction.isTrackMenuOpen = false
+            controlsModel.heldChanged(interaction.isControlsHeld, at: .now)
+            return
+        }
+
+        if controlsModel.menuPressed(isFailed: playback.isFailed, at: .now) {
+            onClose()
+        }
+    }
+
+    // MARK: Scrubbing
+
+    private func addScrubGestures() {
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
+
+        pan.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirect.rawValue)]
+        pan.delegate = self
+        view.addGestureRecognizer(pan)
+
+        for press in [UIPress.PressType.leftArrow, .rightArrow] {
+            let hold = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
+
+            hold.allowedPressTypes = [NSNumber(value: press.rawValue)]
+            // Presses only so a thumb resting on the touch surface is not a hold.
+            hold.allowedTouchTypes = []
+            hold.delegate = self
+            view.addGestureRecognizer(hold)
+
+            if press == .leftArrow {
+                holdLeft = hold
+            } else {
+                holdRight = hold
+            }
+        }
+    }
+
+    private var acceptsScrubInput: Bool {
+        interaction.isTransportFocused && playback.source != nil
+    }
+
+    private func beginScrub() {
+        controlsModel.beginScrub(at: driver.currentTime, duration: driver.duration)
+        controlsModel.reveal(at: .now)
+    }
+
+    @objc private func panned(_ pan: UIPanGestureRecognizer) {
+        switch pan.state {
+        case .began:
+            beginScrub()
+        case .changed:
+            let dx = pan.translation(in: view).x
+
+            pan.setTranslation(.zero, in: view)
+            controlsModel.moveScrub(byFraction: dx / max(view.bounds.width, 1))
+            controlsModel.reveal(at: .now)
+        default:
+            break
+        }
+    }
+
+    @objc private func held(_ hold: UILongPressGestureRecognizer) {
+        switch hold.state {
+        case .began:
+            let forward = hold === holdRight
+
+            beginScrub()
+            controlsModel.stepScrub(forward: forward, at: .now)
+            holdTask?.cancel()
+            holdTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    do {
+                        try await Task.sleep(for: PlayerControlsModel.holdStepInterval)
+                    } catch {
+                        return
+                    }
+
+                    guard let self else {
+                        return
+                    }
+
+                    self.controlsModel.stepScrub(forward: forward, at: .now)
+                    self.controlsModel.reveal(at: .now)
+                }
+            }
+        case .ended, .cancelled, .failed:
+            holdTask?.cancel()
+            holdTask = nil
+        default:
+            break
+        }
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive press: UIPress) -> Bool {
+        acceptsScrubInput
+    }
+
+    /// Swipes require visible controls (a thumb brushing the remote while
+    /// watching must not scrub) and must be mostly horizontal so vertical
+    /// swipes stay with the focus engine.
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard acceptsScrubInput else {
+            return false
+        }
+
+        guard let pan = gestureRecognizer as? UIPanGestureRecognizer else {
+            return true
+        }
+
+        let velocity = pan.velocity(in: view)
+
+        return controlsModel.isVisible(isFailed: playback.isFailed) && abs(velocity.x) > abs(velocity.y)
+    }
+
+    // MARK: Display mode matching
+
+    /// Keeps the previous item's display criteria until the new item's load
+    /// so consecutive items in the same format do not switch TV modes twice.
+    private func currentItemChanged() {
+        let item = driver.player.currentItem
+        let id = item.map(ObjectIdentifier.init)
+
+        guard id != displayCriteriaItem else {
+            return
+        }
+
+        displayCriteriaItem = id
+        displayCriteriaTask?.cancel()
+
+        guard let item else {
+            displayManager?.preferredDisplayCriteria = nil
+            return
+        }
+
+        let asset = item.asset
+
+        displayCriteriaTask = Task { [weak self] in
+            let criteria: AVDisplayCriteria?
+
+            do {
+                criteria = try await asset.load(.preferredDisplayCriteria)
+            } catch {
+                Log.warn("video.display_criteria_unavailable", ["error": error])
+                criteria = nil
+            }
+
+            guard !Task.isCancelled, let self, self.displayCriteriaItem == id else {
+                return
+            }
+
+            self.displayManager?.preferredDisplayCriteria = criteria
+        }
+    }
+}
+
+private struct TVPlayerControls: View {
+    let playback: PlaybackModel
+    let driver: PlayerDriver
+    let controls: PlayerControlsModel
+    let interaction: PlayerInteractionState
+    let trickplaySheets: TrickplaySheetCache<CGImage>
+
+    @FocusState private var focus: PlayerFocus?
+
+    private var controlsVisible: Bool {
+        controls.isVisible(isFailed: playback.isFailed)
+    }
+
+    private var barVisible: Bool {
+        controlsVisible && playback.source != nil
+    }
+
+    private var showsTrackMenu: Bool {
+        barVisible && playback.source?.offersTrackChoice == true
+    }
+
+    private var isPlayingForControls: Bool {
+        driver.isPlaying && playback.source != nil
+    }
+
+    private var previewSheet: TrickplaySheet? {
+        guard let position = controls.scrubPosition, let trickplay = playback.trickplay else {
+            return nil
+        }
+
+        return trickplay.sheet(at: position)
+    }
+
+    private var preferredFocus: PlayerFocus {
+        if playback.isFailed {
+            .retry
+        } else if playback.skipPrompt != nil {
+            .skip
+        } else if playback.upNext != nil {
+            playback.isInCredits ? .playNow : .upNext
         } else {
-            headline
+            .transport
         }
     }
 
-    private var headline: some View {
-        Text(media.headline)
-            .font(.title3.bold())
-            .lineLimit(2)
+    private var transportButton: some View {
+        // Fade the label instead of the button: the tvOS focus engine never
+        // moves focus to a view at opacity 0.
+        Button(action: selectPressed) {
+            TransportBar(
+                trickplay: playback.trickplay,
+                driver: driver,
+                controls: controls,
+                trickplaySheets: trickplaySheets
+            )
+            .opacity(barVisible ? 1 : 0)
+        }
+        .buttonStyle(SelfFocusedButtonStyle())
+        .focused($focus, equals: .transport)
+        .accessibilityLabel("Playback position")
+        .accessibilityValue(accessibilityPosition)
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: skip(forward: true)
+            case .decrement: skip(forward: false)
+            @unknown default: break
+            }
+        }
     }
-}
-
-/// What plays next as one row: a thumbnail, the title, and the countdown
-/// with a play glyph. It covers little of the picture, for the final seconds
-/// of an item without credits, when what is on screen is still the item.
-struct UpNextCompactCard: View {
-    let media: CurrentMedia
-    let playback: PlaybackModel
-
-    // The card is the label of a button with no system focus effect
-    // (`SelfFocusedButtonStyle`), so it lifts and rings itself.
-    @Environment(\.isFocused) private var isFocused
 
     var body: some View {
-        MaxWidthLayout(maxWidth: Theme.upNextCompactMaxWidth) {
-            HStack(spacing: Theme.upNextCompactSpacing) {
-                thumbnail
+        VStack(alignment: .trailing, spacing: Theme.transportSpacing * 2) {
+            Spacer(minLength: 0)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Up Next")
-                        .font(Theme.badgeFont)
-                        .foregroundStyle(.white.opacity(0.7))
+            VStack(spacing: Theme.transportSpacing) {
+                HStack(alignment: .bottom, spacing: Theme.transportSpacing) {
+                    TransportTitle(media: playback.media)
+                        .opacity(barVisible ? 1 : 0)
 
-                    Text(media.headline)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
+                    Spacer(minLength: 0)
+
+                    PlayerActionsView(playback: playback, focus: $focus)
+                        .layoutPriority(1)
                 }
 
-                // The play glyph is the card's call to action, so it shows
-                // even when the time left, and so the countdown, is unknown.
-                CountdownRing(
-                    seconds: playback.upNextCountdown,
-                    progress: playback.upNextCountdownProgress,
-                    size: Theme.upNextCompactRingSize,
-                    style: .accent
-                ) {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: Theme.upNextCompactRingSize * 0.36, weight: .semibold))
-                }
-                // As tall as the thumbnail, so the ring sits as far from
-                // the capsule's end as the thumbnail does from its start.
-                .frame(width: Theme.upNextCompactThumbnailHeight, height: Theme.upNextCompactThumbnailHeight)
-            }
-            .padding(Theme.upNextCompactPadding)
-        }
-        .foregroundStyle(.white)
-        .background(.ultraThinMaterial, in: .capsule)
-        .overlay {
-            Capsule().stroke(isFocused ? .white : .white.opacity(0.15), lineWidth: isFocused ? 4 : 1)
-        }
-        .scaleEffect(isFocused ? 1.08 : 1)
-        .shadow(color: .black.opacity(isFocused ? 0.6 : 0.4), radius: isFocused ? 20 : 12, y: isFocused ? 10 : 4)
-        .animation(.easeOut(duration: 0.15), value: isFocused)
-    }
-
-    private var thumbnail: some View {
-        ZStack {
-            Theme.surface
-
-            if let url = media.landscapeArtworkURL {
-                ArtworkImage(url: url, contentMode: .fill)
-            }
-        }
-        .frame(width: Theme.upNextCompactThumbnailHeight * 16 / 9, height: Theme.upNextCompactThumbnailHeight)
-        .clipShape(.capsule)
-    }
-}
-
-/// Sizes its content to fit, up to `maxWidth`. Unlike `frame(maxWidth:)`, it
-/// also stops a long title in content measured at its ideal size.
-private struct MaxWidthLayout: Layout {
-    let maxWidth: CGFloat
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = min(proposal.width ?? .infinity, maxWidth)
-
-        return subviews.first?.sizeThatFits(ProposedViewSize(width: width, height: proposal.height)) ?? .zero
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
-    }
-}
-
-/// `content` in a circle, ringed by an arc that drains as the next item
-/// nears, when the time left is known: the number on the tile, a play glyph
-/// on the compact card.
-private struct CountdownRing<Content: View>: View {
-    enum Style {
-        /// A dark circle with a coral arc, over artwork.
-        case scrim
-        /// A coral circle with a white arc, as a call to action.
-        case accent
-    }
-
-    let seconds: Int?
-    let progress: Double?
-    let size: CGFloat
-    let style: Style
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        content
-            .frame(width: size, height: size)
-            .background(fill, in: .circle)
-            .overlay {
-                if let progress {
-                    Circle()
-                        .stroke(.white.opacity(0.25), lineWidth: size * 0.08)
-                    Circle()
-                        .trim(from: 0, to: progress)
-                        .stroke(arc, style: StrokeStyle(lineWidth: size * 0.08, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                        // One tick per second, so the ring moves continuously.
-                        .animation(.linear(duration: 1), value: progress)
-                }
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(seconds.map { Text("Starts in \($0) seconds") } ?? Text(verbatim: ""))
-            .accessibilityHidden(seconds == nil)
-    }
-
-    private var fill: Color {
-        switch style {
-        case .scrim: .black.opacity(0.55)
-        case .accent: .accentColor
-        }
-    }
-
-    private var arc: Color {
-        switch style {
-        case .scrim: .accentColor
-        case .accent: .white
-        }
-    }
-}
-
-/// The buttons Meercast adds to the player, whatever its controls do: Try
-/// Again after a failure, Skip Intro or Recap, and Up Next (a compact card
-/// before the credits, the tile with Play Now and Watch Credits in them), in
-/// the system focus styles and each bound to `focus`.
-struct PlayerActionsView: View {
-    let playback: PlaybackModel
-    let focus: FocusState<PlayerFocus?>.Binding
-
-    @Environment(\.motion) private var motion
-
-    var body: some View {
-        VStack(alignment: .trailing, spacing: 12) {
-            if case .failed = playback.state {
-                overlayButton(ActionLabel(title: "Try Again", systemImage: "arrow.clockwise"), .retry) {
-                    playback.retry()
-                }
+                transportButton
             }
 
-            if let skipPrompt = playback.skipPrompt {
-                overlayButton(ActionLabel(verbatim: skipPrompt.title, systemImage: "forward.end.fill"), .skip) {
-                    playback.skipActiveSegment()
+            if showsTrackMenu, let source = playback.source {
+                HStack {
+                    Menu {
+                        TrackMenuSections(source: source, playback: playback)
+                    } label: {
+                        ActionLabel(title: "Audio and Subtitles", systemImage: "text.bubble")
+                    }
+                    .menuStyle(.button)
+                    .secondaryActionStyle()
+                    .focused($focus, equals: .tracks)
+
+                    Spacer(minLength: 0)
                 }
                 .transition(.opacity)
             }
-
-            // The large tile only over the credits: before them, the
-            // picture is still the item, so Up Next stays one compact row.
-            if let upNext = playback.upNext, playback.isInCredits {
-                UpNextTile(media: upNext, playback: playback) {
-                    HStack(spacing: 10) {
-                        Button {
-                            playback.playUpNext()
-                        } label: {
-                            ActionLabel(title: "Play Now", systemImage: "play.fill")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .primaryActionStyle()
-                        .focused(focus, equals: .playNow)
-
-                        Button {
-                            playback.watchCredits()
-                        } label: {
-                            ActionLabel(title: "Watch Credits")
-                        }
-                        .secondaryActionStyle()
-                        .focused(focus, equals: .watchCredits)
-                    }
-                    .padding(.top, 4)
-                }
-                .transition(.motionMove(edge: .trailing, motion))
-            } else if let upNext = playback.upNext {
-                Button {
-                    playback.playUpNext()
-                } label: {
-                    UpNextCompactCard(media: upNext, playback: playback)
-                }
-                .buttonStyle(SelfFocusedButtonStyle())
-                .focused(focus, equals: .upNext)
-                .accessibilityLabel("Up Next: \(upNext.headline)")
-                .accessibilityValue(playback.upNextCountdown.map { Text("Starts in \($0) seconds") } ?? Text(verbatim: ""))
-                .accessibilityHint("Play Now")
-                .transition(.motionMove(edge: .trailing, motion))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay {
+            PlayerStatusView(playback: playback)
+        }
+        .background(alignment: .bottom) {
+            LinearGradient(colors: [.clear, .black.opacity(0.8)], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+                .frame(height: Theme.transportScrimHeight)
+                .opacity(barVisible ? 1 : 0)
+        }
+        .defaultFocus($focus, preferredFocus)
+        .onChange(of: preferredFocus) { _, preferred in
+            if preferred == .retry || !controlsVisible {
+                focus = preferred
             }
         }
-        .foregroundStyle(.white)
-        .animation(.motionQuick, value: playback.skipPrompt)
-        .animation(.motionQuick, value: playback.upNext)
-        .animation(.motionQuick, value: playback.isInCredits)
-    }
+        .onChange(of: focus, initial: true) { old, new in
+            interaction.isTransportFocused = new == .transport
+            interaction.isTrackControlFocused = new == .tracks
 
-    private func overlayButton(_ label: ActionLabel, _ target: PlayerFocus, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            label
+            // An open SwiftUI Menu moves focus outside this view hierarchy while
+            // the trigger row remains mounted; a removed row is not an open menu.
+            if new == nil, old == .tracks, showsTrackMenu {
+                interaction.isTrackMenuOpen = true
+            } else if new != nil {
+                interaction.isTrackMenuOpen = false
+            } else {
+                focus = preferredFocus
+            }
+
+            controls.heldChanged(interaction.isControlsHeld, at: .now)
         }
-        .secondaryActionStyle()
-        .focused(focus, equals: target)
-    }
-}
-
-/// The player's focusable buttons, for `@FocusState`.
-enum PlayerFocus: Hashable {
-    /// The transport bar, which stays focusable while hidden: Select plays,
-    /// pauses or ends a scrub, left and right skip or scrub.
-    case transport
-    case retry
-    case skip
-    case upNext
-    case playNow
-    case watchCredits
-    /// The Audio and Subtitles menu under the transport bar.
-    case tracks
-}
-
-/// The Audio and Subtitles menu's content, in the transport row's menu: an
-/// Audio section when there is a choice, and Subtitles with Off, each with
-/// the current track checked.
-struct TrackMenuSections: View {
-    let source: PlaybackSource
-    let playback: PlaybackModel
-
-    var body: some View {
-        if source.audioTracks.count > 1 {
-            Section("Audio") {
-                ForEach(source.audioTracks, id: \.index) { track in
-                    choice(track.title, isSelected: track.index == source.selectedAudioIndex) {
-                        playback.selectAudioTrack(track.index)
-                    }
+        .onChange(of: showsTrackMenu) { _, shows in
+            if !shows {
+                if focus == .tracks || interaction.isTrackMenuOpen {
+                    focus = .transport
                 }
+
+                interaction.isTrackMenuOpen = false
+                controls.heldChanged(interaction.isControlsHeld, at: .now)
             }
         }
-
-        if !source.subtitleTracks.isEmpty {
-            Section("Subtitles") {
-                choice(String(localized: "Off"), isSelected: source.selectedSubtitleIndex == nil) {
-                    playback.selectSubtitleTrack(nil)
-                }
-
-                ForEach(source.subtitleTracks, id: \.index) { track in
-                    choice(track.title, isSelected: track.index == source.selectedSubtitleIndex) {
-                        playback.selectSubtitleTrack(track.index)
-                    }
-                }
+        .onChange(of: controls.isScrubbing, initial: true) { _, isScrubbing in
+            playback.scrubbingChanged(isScrubbing)
+        }
+        .onChange(of: playback.media.itemId) {
+            controls.cancelScrub(at: .now)
+        }
+        .onChange(of: playback.source == nil) { _, isLoading in
+            if isLoading {
+                controls.cancelScrub(at: .now)
             }
         }
+        .onChange(of: previewSheet, initial: true) { _, sheet in
+            trickplaySheets.request(sheet)
+        }
+        .onChange(of: isPlayingForControls, initial: true) { _, isPlaying in
+            controls.playingChanged(isPlaying, at: .now)
+        }
+        .onAppear {
+            controls.reveal(at: .now)
+        }
+        .onPlayPauseCommand(perform: selectPressed)
+        .onMoveCommand(perform: movePressed)
+        .task(id: controls.hideDeadline) {
+            guard let deadline = controls.hideDeadline else {
+                return
+            }
+
+            try? await Task.sleep(until: deadline, clock: .continuous)
+
+            if !Task.isCancelled {
+                controls.hideIfDue(at: .now)
+            }
+        }
+        .animation(.motionControlFade, value: controlsVisible)
     }
 
-    /// A toggle gets the menu's native checkmark and, unlike an inline
-    /// picker, keeps its section's header. Choosing the current track
-    /// again does nothing in the model.
-    private func choice(_ title: String, isSelected: Bool, select: @escaping () -> Void) -> some View {
-        Toggle(title, isOn: Binding(get: { isSelected }, set: { _ in select() }))
+    private var accessibilityPosition: Text {
+        let format = TimeFormat(duration: driver.duration)
+
+        return Text("\(format.string(driver.currentTime)) of \(format.string(driver.duration ?? 0))")
+    }
+
+    private func selectPressed() {
+        if let target = controls.commitScrub(at: .now) {
+            driver.seek(to: target)
+        } else {
+            driver.togglePlayPause()
+        }
+
+        controls.reveal(at: .now)
+    }
+
+    private func movePressed(_ direction: MoveCommandDirection) {
+        let forward: Bool
+
+        switch direction {
+        case .left: forward = false
+        case .right: forward = true
+        default:
+            controls.reveal(at: .now)
+            return
+        }
+
+        if controls.isScrubbing {
+            controls.stepScrub(forward: forward, at: .now)
+        } else if focus == .transport || !controlsVisible {
+            skip(forward: forward)
+        }
+
+        controls.reveal(at: .now)
+    }
+
+    private func skip(forward: Bool) {
+        guard playback.source != nil else {
+            return
+        }
+
+        driver.skip(by: forward ? PlayerControlsModel.skipSeconds : -PlayerControlsModel.skipSeconds)
     }
 }
