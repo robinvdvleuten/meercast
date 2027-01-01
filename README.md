@@ -6,7 +6,7 @@
 
   <h1>Meercast</h1>
 
-  <a href="https://github.com/meercast/meercast/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/meercast/meercast/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/robinvdvleuten/meercast/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/robinvdvleuten/meercast/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="tvOS 18+" src="https://img.shields.io/badge/tvOS-18+-orange">
   <img alt="Swift 6" src="https://img.shields.io/badge/Swift-6-orange">
   <a href="LICENSE"><img alt="Apache-2.0" src="https://img.shields.io/badge/License-Apache_2.0-orange"></a>
@@ -50,7 +50,7 @@ Everyone on the server shares the same line-up, but each profile's channel follo
 Requirements: macOS with Xcode and Swift 6, [mise](https://mise.jdx.dev) for the pinned tools (XcodeGen, actionlint, zizmor, Vale). The app targets tvOS 18.
 
 ```bash
-git clone https://github.com/meercast/meercast.git
+git clone https://github.com/robinvdvleuten/meercast.git
 ```
 
 ```bash
