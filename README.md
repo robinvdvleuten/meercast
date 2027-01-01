@@ -9,6 +9,7 @@
   <a href="https://github.com/meercast/meercast/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/meercast/meercast/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="tvOS 18+" src="https://img.shields.io/badge/tvOS-18+-orange">
   <img alt="Swift 6" src="https://img.shields.io/badge/Swift-6-orange">
+  <a href="LICENSE"><img alt="Apache-2.0" src="https://img.shields.io/badge/License-Apache_2.0-orange"></a>
 </div>
 
 <p align="center">
@@ -111,3 +112,17 @@ Issues and pull requests are welcome. Before opening a pull request:
 ## Acknowledgements
 
 Meercast is an independent project and is not affiliated with [Jellyfin](https://jellyfin.org).
+
+## License
+
+Copyright (C) Robin van der Vleuten
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at [http://www.apache.org/licenses/LICENSE-2.0](http://www.apache.org/licenses/LICENSE-2.0)
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
